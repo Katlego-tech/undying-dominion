@@ -182,8 +182,9 @@ A plain start runs matches too, beside the free-for-all: its **match world** is 
 the default map, with its lobby open, and plays matches of `--match-minutes` (10 by default; `0`
 leaves it out). A `join` with `"mode": "match"` lands in its lobby, and everything below holds there
 as on a `--match` server. With no match world, that join answers `Matches are off on this server`.
-The title screen's Match tile is not open yet, so for now players reach a match by a `--match`
-server's address, or a bot joins the match world with `"mode": "match"`.
+The title screen's **Match** tile opens its lobby, and reads *Under way* or *Results* while it
+can't be joined. There, **Leave to title** in the lobby and on the results, or the match bar's
+**Leave** (after a confirm; you're out of that match), goes back to the title screen.
 
 ```bash
 java -jar target/undying-dominion-0.1.0-SNAPSHOT-jar-with-dependencies.jar --match 10
