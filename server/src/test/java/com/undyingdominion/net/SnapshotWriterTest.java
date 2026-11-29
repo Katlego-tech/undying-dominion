@@ -6,6 +6,7 @@ import com.undyingdominion.game.GameRules;
 import com.undyingdominion.game.Player;
 import com.undyingdominion.game.Unit;
 import com.undyingdominion.game.UnitType;
+import com.undyingdominion.story.KitFixture;
 import com.undyingdominion.world.GameMap;
 import com.undyingdominion.world.Obstacle;
 import com.undyingdominion.world.Position;
@@ -64,6 +65,27 @@ class SnapshotWriterTest {
 
         assertEquals(1, first.getJSONObject("you").getJSONArray("notices").length());
         assertEquals(0, second.getJSONObject("you").getJSONArray("notices").length());
+    }
+
+    @Test
+    void youListsWhatTheNecromancerHasNotLearned() {
+        GameEngine engine = new GameEngine(MAP, GameRules.defaults().maxNeutrals(0), new Random(3));
+        int id = engine.allocatePlayerId();
+        engine.submit(new Command.Join(id, "Vesper", KitFixture.necromancer()));
+        engine.tick();
+        Player vesper = engine.getPlayer(id);
+        Player rook = join(engine, "Rook");
+
+        JSONObject you = new JSONObject(SnapshotWriter.state(engine, vesper, new JSONArray())).getJSONObject("you");
+        assertEquals(List.of("LICH", KitFixture.SKILL), you.getJSONArray("locked").toList(), "roster order");
+        assertEquals(List.of(), new JSONObject(SnapshotWriter.state(engine, rook, new JSONArray()))
+                .getJSONObject("you").getJSONArray("locked").toList(), "the shipped necromancer locks nothing");
+
+        engine.learn("LICH", true);
+        engine.learn(KitFixture.SKILL, true);
+        you = new JSONObject(SnapshotWriter.state(engine, vesper, new JSONArray())).getJSONObject("you");
+        assertEquals(List.of(), you.getJSONArray("locked").toList(), "[] once learned");
+        assertTrue(you.getJSONArray("notices").toList().containsAll(List.of("You learned Lich.", "You learned Grave Shield.")));
     }
 
     private static Player join(GameEngine engine, String name) {

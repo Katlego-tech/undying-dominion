@@ -536,7 +536,7 @@ The folder holds a `campaign.json` and the map files it names:
   },
   "chapters": [{
     "id": "nest", "title": "The Nest", "source": "Chapter one", "map": "maps/nest.properties",
-    "start": {"area": [2, 2, 5, 5], "soul": 100},
+    "start": {"area": [2, 2, 5, 5], "soul": 100, "level": 3},
     "briefing": ["Something is breeding under the hill."],
     "objective": {"kind": "KILL_BOSS", "unit": "SPIDER_QUEEN", "text": "Slay the Spider Queen"},
     "spawns": [{"unit": "CAVE_SPIDER", "area": [10, 2, 30, 20], "count": 12},
@@ -559,9 +559,22 @@ The folder holds a `campaign.json` and the map files it names:
   (`count`) or `SURVIVE` (`seconds`).
 - **Triggers** fire once: `AT_SECOND` (`seconds`), `BOSS_HP_BELOW` (`unit`, `percent`) or
   `TYPE_CLEARED` (`unit`, after it has appeared and every one has fallen). Each can `say` lines of
-  story and bring more `spawns`.
+  story, bring more `spawns`, and `unlock` locked summons and skills (below).
+- **The start** names the `area` where the necromancers rise, and optionally their `soul` (80 when
+  left out), a `level` and an `unlock` list. `level` (1 to 10) is a floor: a necromancer below it
+  is lifted to it as the chapter begins, with the xp that level takes, and one above it keeps their
+  level. A chapter that states none takes the highest of the chapters before it, so a host who
+  jumps to a later chapter gets the level the earlier ones set. `unlock` teaches locked summons
+  (unit type names) and skills (ability ids) from that chapter on, quietly. A trigger's `unlock`
+  teaches when it fires, with `You learned {label}.`, and is kept by every later chapter; a chapter
+  that is lost and started again has to fire it again. Until then the summon or skill is left out
+  of the command panel, and using it anyway says `{label} is not learned yet.`. What can be locked
+  is the campaign commander's `locked` list in `commanders/roster.json`, which names parts of its
+  own kit; the shipped necromancer locks nothing yet. Nothing about it is saved: a resumed save is
+  taught again from the campaign and the triggers it had fired.
 - **Spawns** are scattered across an `area` (kept clear of the start) or placed `at` exact tiles.
-  Loading fails on a creature placed inside a wall, so mistakes surface before anyone plays.
+  Loading fails on a creature placed inside a wall, a `level` outside 1 to 10, or an `unlock`
+  that names nothing locked, so mistakes surface before anyone plays.
 
 ## Saving
 

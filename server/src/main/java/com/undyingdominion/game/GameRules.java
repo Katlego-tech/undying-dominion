@@ -55,6 +55,8 @@ public final class GameRules {
     private boolean corpses = true;
     /** How many times a fallen commander rises again; -1 is unlimited. A match allows one. */
     private int rises = -1;
+    /** The level a necromancer is lifted to on entering this world, if below it (docs/design/chapter-start.md). */
+    private int startLevel = 1;
 
     public static GameRules defaults() {
         return new GameRules();
@@ -90,6 +92,7 @@ public final class GameRules {
     public int neutralSpawnClearance()     { return neutralSpawnClearance; }
     public boolean corpses()               { return corpses; }
     public int rises()                     { return rises; }
+    public int startLevel()                { return startLevel; }
 
     public GameRules startingSoul(int value)       { startingSoul = value; return this; }
     public GameRules soulRegenPerSecond(int value) { soulRegenPerSecond = value; return this; }
@@ -108,4 +111,5 @@ public final class GameRules {
     public GameRules corpses(boolean value)        { corpses = value; return this; }
     /** -1 = unlimited (default). */
     public GameRules rises(int rises)              { this.rises = rises; return this; }
+    public GameRules startLevel(int value)         { startLevel = value; return this; }
 }

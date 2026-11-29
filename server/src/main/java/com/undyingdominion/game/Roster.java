@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -126,6 +127,11 @@ public final class Roster {
         return byId.get(id);
     }
 
+    /** Every commander, campaign ones too, in file order. */
+    public List<Commander> all() {
+        return all;
+    }
+
     /** The commanders a player may pick outside the campaign, in file order. */
     public List<Commander> pvp() {
         return all.stream().filter(c -> !c.campaignOnly()).toList();
@@ -202,9 +208,28 @@ public final class Roster {
 
             at(id + ".passive");
             Passive passive = passive(object(c, "passive"));
+            Set<String> locked = locked(c, id, campaignOnly, retinue, abilityIds);
             at(id);
             return new Commander(id, name, string(c, "title"), role, string(c, "blurb"), unit, string(c, "energy"),
-                    string(c, "verb"), retinue, units, abilities, passive, campaignOnly);
+                    string(c, "verb"), retinue, units, abilities, passive, campaignOnly, locked);
+        }
+
+        /** The kit's parts a campaign teaches: a campaign commander's own summons and abilities only. */
+        private Set<String> locked(JSONObject c, String id, boolean campaignOnly, List<UnitType> retinue,
+                                   Set<String> abilityIds) {
+            JSONArray list = c.optJSONArray("locked");
+            if (list == null) return Set.of();
+            at(id + ".locked");
+            if (!campaignOnly) throw refuse("only a campaign commander can lock parts of its kit");
+            Set<String> locked = new LinkedHashSet<>();
+            for (int i = 0; i < list.length(); i++) {
+                at(id + ".locked[" + i + "]");
+                String name = list.optString(i, "");
+                boolean inKit = abilityIds.contains(name) || retinue.stream().anyMatch(t -> t.name().equals(name));
+                if (!inKit) throw refuse(name + " is not in the kit");
+                locked.add(name);
+            }
+            return locked;
         }
 
         private UnitType commanderUnit(JSONObject u) {

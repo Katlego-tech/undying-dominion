@@ -262,7 +262,9 @@ public final class SnapshotWriter {
             }
             you.put("ossuary", ossuary)
                     .put("ossuaryCap", player.ossuaryCap())
-                    .put("explodeStage", engine.explodeStage(player).name());
+                    .put("explodeStage", engine.explodeStage(player).name())
+                    // What the campaign hasn't taught yet; the client leaves it out (docs/design/chapter-start.md §6).
+                    .put("locked", new JSONArray(engine.lockedFor(player)));
         }
 
         JSONObject message = new JSONObject();

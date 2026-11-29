@@ -25,6 +25,10 @@ final class Abilities {
         // The server checks the kit before queueing a cast; a rise as someone else can come between.
         if (ability == null) return;
         String label = ability.label();
+        if (engine.isLocked(player, ability.id())) {
+            player.notice(label + " is not learned yet.");
+            return;
+        }
         Unit caster = engine.commanderOf(player);
         if (caster == null) {
             player.notice("The fallen cannot use " + label + ".");
