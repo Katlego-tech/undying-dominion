@@ -19,6 +19,8 @@ import java.util.function.BooleanSupplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -97,19 +99,16 @@ class HubAcceptanceTest {
     }
 
     @Test
-    void theCampaignWorldsAreCappedAndMatchesAreNotOpenYet() throws Exception {
+    void theCampaignWorldsAreCapped() throws Exception {
         dominion = hub("--max-campaigns", "1");
         join(new JSONObject().put("command", "join").put("name", "Lin").put("mode", "campaign")).awaitType("welcome");
         TestSocket second = join(new JSONObject().put("command", "join").put("name", "Ilse").put("mode", "campaign"));
         assertEquals("All the campaign worlds are taken. Try again soon.", second.awaitType("error").getString("message"));
-        second.send(new JSONObject().put("command", "join").put("name", "Ilse").put("mode", "match"));
-        assertEquals("Matches are coming", second.awaitType("error").getString("message"));
 
         JSONArray modes = modes();
         assertEquals(List.of("free-for-all", "campaign", "match"),
                 List.of(modes.getJSONObject(0).getString("id"), modes.getJSONObject(1).getString("id"), modes.getJSONObject(2).getString("id")));
         assertTrue(modes.getJSONObject(1).getBoolean("open"));
-        assertFalse(modes.getJSONObject(2).getBoolean("open"));
     }
 
     @Test
@@ -141,17 +140,21 @@ class HubAcceptanceTest {
         await("both players counted", () -> beacon().getInt("players") == 2);
 
         JSONObject beacon = beacon();
-        assertEquals(List.of("free-for-all", "campaign"), beacon.getJSONArray("modes").toList());
-        assertEquals(8 + 4, beacon.getInt("max"), "the free-for-all's seats and one per campaign world");
+        assertEquals(List.of("free-for-all", "campaign", "match"), beacon.getJSONArray("modes").toList());
+        assertEquals(8 + 4 + 8, beacon.getInt("max"), "the free-for-all's seats, one per campaign world, and the match world's");
+
+        TestSocket vesper = join(matchJoin("Vesper"));
+        vesper.awaitType("welcome");
+        await("the match player counted", () -> beacon().getInt("players") == 3);
     }
 
     @Test
-    void withoutACampaignTheBeaconOffersOnlyTheFreeForAll() throws Exception {
+    void withoutACampaignTheBeaconOffersTheFreeForAllAndTheMatch() throws Exception {
         dominion = raise("-p", "0", "--no-wild", "--no-beacon", "--db", dir.resolve("s.db").toString(),
                 "--campaign-folder", dir.resolve("nothing-here").toString());
         JSONObject beacon = beacon();
-        assertEquals(List.of("free-for-all"), beacon.getJSONArray("modes").toList());
-        assertEquals(8, beacon.getInt("max"));
+        assertEquals(List.of("free-for-all", "match"), beacon.getJSONArray("modes").toList());
+        assertEquals(8 + 8, beacon.getInt("max"));
     }
 
     @Test
@@ -177,6 +180,144 @@ class HubAcceptanceTest {
         JSONArray modes = modes();
         assertEquals(1, modes.length());
         assertEquals("campaign", modes.getJSONObject(0).getString("id"));
+    }
+
+    // --- the match world (modes.md §11) ---
+
+    @Test
+    void aMatchJoinLandsInTheLobby() throws Exception {
+        dominion = hub("--match-minutes", "1");
+        assertTrue(matchMode().similar(new JSONObject(
+                "{\"id\":\"match\",\"open\":true,\"phase\":\"lobby\",\"minutes\":1,\"players\":0,\"max\":8,\"endsIn\":null}")),
+                matchMode().toString());
+
+        TestSocket vesper = join(matchJoin("Vesper"));
+        JSONObject welcome = vesper.awaitType("welcome");
+        assertEquals(19, welcome.getJSONArray("roster").length(), "the lobby offers the commanders");
+        JSONObject lobby = vesper.awaitState(m -> m.has("match"));
+        assertEquals("lobby", lobby.getJSONObject("match").getString("phase"));
+        assertEquals("lobby", lobby.getJSONObject("paused").getString("reason"));
+        assertTrue(lobby.getJSONObject("match").getJSONArray("standings").getJSONObject(0).isNull("commander"),
+                "the join named no commander, so none is picked yet");
+
+        JSONObject entry = matchMode();
+        assertTrue(entry.getBoolean("open"));
+        assertEquals(1, entry.getInt("players"));
+        assertEquals(0, dominion.server().joinedCount(), "the free-for-all holds nobody");
+        assertEquals("match", dominion.hub().matchWorld().mode());
+        assertNotNull(dominion.hub().matchOf(dominion.hub().matchWorld()));
+        assertNull(dominion.hub().matchOf(dominion.server()), "the free-for-all runs no match");
+        assertNull(dominion.match(), "a hub is not a --match server");
+    }
+
+    @Test
+    void joinsAreRefusedWhileTheMatchRunsAndTheSameSocketCanJoinTheFreeForAll() throws Exception {
+        dominion = hub("--match-minutes", "1");
+        TestSocket vesper = join(matchJoin("Vesper"));
+        TestSocket corvin = join(matchJoin("Corvin"));
+        vesper.awaitType("welcome");
+        corvin.awaitType("welcome");
+        awaitBothInTheLobby(vesper);
+
+        assertEquals("The match begins: 1 minute. Each commander rises once.", hostStart());
+        awaitPhase(vesper, "running");
+
+        TestSocket ilsa = join(matchJoin("Ilsa"));
+        assertEquals("A match is under way. Join when it ends", ilsa.awaitType("error").getString("message"));
+        ilsa.send(new JSONObject().put("command", "join").put("name", "Ilsa"));
+        JSONObject welcome = ilsa.awaitType("welcome");
+        assertEquals(19, welcome.getJSONArray("roster").length());
+        await("Ilsa in the free-for-all", () -> dominion.server().joinedCount() == 1);
+
+        JSONObject entry = matchMode();
+        assertFalse(entry.getBoolean("open"));
+        assertEquals("A match is under way. Join when it ends", entry.getString("reason"));
+        assertEquals("running", entry.getString("phase"));
+        assertEquals(2, entry.getInt("players"));
+        assertTrue(entry.getInt("endsIn") <= 60 && entry.getInt("endsIn") > 0, entry.toString());
+    }
+
+    @Test
+    void aRejoinTokenLandsInTheMatchWorldBeforeAndAfterTheWorldSwaps() throws Exception {
+        dominion = hub("--match-minutes", "1", "--grace", "30");
+        TestSocket vesper = join(matchJoin("Vesper"));
+        TestSocket corvin = join(matchJoin("Corvin"));
+        String token = vesper.awaitType("welcome").getString("token");
+        corvin.awaitType("welcome");
+
+        vesper.abort();
+        await("Vesper away", () -> dominion.hub().matchWorld().isAway(vesper.playerId()));
+        TestSocket back = rejoin(token);
+        assertEquals(vesper.playerId(), back.awaitType("welcome").getInt("playerId"));
+        awaitPhase(back, "lobby");
+        awaitBothInTheLobby(back);
+
+        assertEquals("The match begins: 1 minute. Each commander rises once.", hostStart());
+        awaitPhase(back, "running");
+        back.abort();
+        await("Vesper away again", () -> dominion.hub().matchWorld().isAway(vesper.playerId()));
+        TestSocket again = rejoin(token);
+        assertEquals(vesper.playerId(), again.awaitType("welcome").getInt("playerId"));
+        awaitPhase(again, "running");
+        assertEquals(0, dominion.server().joinedCount(), "nobody strayed into the free-for-all");
+    }
+
+    @Test
+    void leavingARunningMatchLeavesTheOtherTheWinner() throws Exception {
+        dominion = hub("--match-minutes", "1", "--grace", "3600");
+        TestSocket vesper = join(matchJoin("Vesper"));
+        TestSocket corvin = join(matchJoin("Corvin"));
+        vesper.awaitType("welcome");
+        corvin.awaitType("welcome");
+        awaitBothInTheLobby(vesper);
+        hostStart();
+        awaitPhase(corvin, "running");
+
+        vesper.send(new JSONObject().put("command", "leave"));
+
+        assertEquals("Left the Dominion", vesper.awaitClose());
+        JSONObject over = corvin.awaitNotice("Corvin is the last one standing.");
+        assertEquals("Corvin", over.getJSONObject("match").getString("winner"));
+        assertEquals("over", matchMode().getString("phase"));
+    }
+
+    @Test
+    void theOtherWorldsAreUntouchedByARunningMatch() throws Exception {
+        dominion = hub("--match-minutes", "1");
+        TestSocket ash = join(new JSONObject().put("command", "join").put("name", "Ash"));
+        TestSocket lin = join(new JSONObject().put("command", "join").put("name", "Lin").put("mode", "campaign"));
+        TestSocket vesper = join(matchJoin("Vesper"));
+        TestSocket corvin = join(matchJoin("Corvin"));
+        for (TestSocket socket : List.of(ash, lin, vesper, corvin)) socket.awaitType("welcome");
+        awaitBothInTheLobby(vesper);
+        hostStart();
+        awaitPhase(vesper, "running");
+
+        for (TestSocket socket : List.of(ash, lin)) {
+            socket.drain();
+            JSONObject first = socket.awaitState(m -> true);
+            JSONObject later = socket.awaitState(m -> m.getLong("tick") > first.getLong("tick"));
+            for (JSONObject state : List.of(first, later)) {
+                assertFalse(state.has("match"), "no match in another world's state");
+                assertTrue(!state.has("paused") || state.isNull("paused"), "and no pause: " + state.opt("paused"));
+            }
+        }
+    }
+
+    @Test
+    void withNoMatchWorldMatchesAreOff() throws Exception {
+        dominion = hub("--match-minutes", "0");
+        TestSocket vesper = join(matchJoin("Vesper"));
+        assertEquals("Matches are off on this server", vesper.awaitType("error").getString("message"));
+        vesper.send(new JSONObject().put("command", "join").put("name", "Vesper"));
+        vesper.awaitType("welcome");
+
+        assertTrue(matchMode().similar(new JSONObject(
+                "{\"id\":\"match\",\"open\":false,\"reason\":\"Matches are off on this server\"}")), matchMode().toString());
+        assertEquals(List.of("free-for-all", "campaign"), beacon().getJSONArray("modes").toList());
+        assertEquals(8 + 4, beacon().getInt("max"));
+        assertNull(dominion.hub().matchWorld());
+        assertEquals(1, dominion.hub().worlds().size(), "the free-for-all alone");
     }
 
     // --- helpers ---
@@ -212,6 +353,42 @@ class HubAcceptanceTest {
                 HttpRequest.newBuilder(URI.create("http://localhost:" + dominion.server().port() + "/modes")).build(),
                 HttpResponse.BodyHandlers.ofString()).body();
         return new JSONObject(body).getJSONArray("modes");
+    }
+
+    private static JSONObject matchJoin(String name) {
+        return new JSONObject().put("command", "join").put("name", name).put("mode", "match");
+    }
+
+    private TestSocket rejoin(String token) {
+        TestSocket socket = TestSocket.rejoin(dominion.server().port(), token);
+        sockets.add(socket);
+        return socket;
+    }
+
+    /** The host's start, typed at the match world's console, and the line it printed. */
+    private String hostStart() throws Exception {
+        java.util.concurrent.CompletableFuture<String> reply = new java.util.concurrent.CompletableFuture<>();
+        assertTrue(dominion.hub().matchWorld().startMatch(reply::complete));
+        return reply.get(8, java.util.concurrent.TimeUnit.SECONDS);
+    }
+
+    /** Until the lobby's standings list both players: their joins have landed in its world. */
+    private static void awaitBothInTheLobby(TestSocket socket) {
+        socket.await("both in the lobby", m -> TestSocket.isState(m) && m.has("match")
+                && m.getJSONObject("match").getJSONArray("standings").length() == 2);
+    }
+
+    private static void awaitPhase(TestSocket socket, String phase) {
+        socket.await("the match " + phase, m -> TestSocket.isState(m) && m.has("match")
+                && m.getJSONObject("match").getString("phase").equals(phase));
+    }
+
+    private JSONObject matchMode() throws Exception {
+        JSONArray modes = modes();
+        for (int i = 0; i < modes.length(); i++) {
+            if (modes.getJSONObject(i).getString("id").equals("match")) return modes.getJSONObject(i);
+        }
+        return fail("no match entry");
     }
 
     private JSONObject campaignMode() throws Exception {

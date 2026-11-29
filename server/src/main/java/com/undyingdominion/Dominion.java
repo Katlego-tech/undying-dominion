@@ -35,7 +35,7 @@ import java.util.function.LongSupplier;
  * telling its story. {@code story} is null in a free-for-all. {@code beacon} is null with {@code --no-beacon}.
  * {@code hub} is set on a plain start, where {@code server} is the free-for-all among every mode
  * (docs/design/modes.md); it is null on a single-mode server. {@code match} is set with {@code --match}
- * (docs/design/matches.md), and null otherwise.
+ * (docs/design/matches.md), and null otherwise; a hub's own match world is the hub's ({@link Hub#matchWorld}).
  */
 public record Dominion(GameServer server, StoryDirector story, SaveService saves, Beacon beacon, Hub hub,
                        MatchDirector match) {
@@ -79,8 +79,19 @@ public record Dominion(GameServer server, StoryDirector story, SaveService saves
         else server.mode("campaign");
         if (match != null) server.mode("match");
         if (resumed != null) holdSeatFor(server, resumed);
+        // A hub's own match world (docs/design/modes.md §11.2), on the default map, its lobby paused till players gather.
+        MatchDirector hubMatch = null;
+        GameServer matchWorld = null;
+        if (options.hub() && options.hubMatchMinutes() > 0) {
+            Random matchRandom = options.seed() == null ? new Random() : new Random(options.seed() + 1);
+            hubMatch = new MatchDirector(MapConfig.load(ServerOptions.DEFAULT_MAP), MatchRules.of(options.hubMatchMinutes()),
+                    new SqliteMatchDao(Path.of(options.database())), mapName(ServerOptions.DEFAULT_MAP), matchRandom);
+            matchWorld = new GameServer(hubMatch.firstEngine(), options.maxPlayers(), Duration.ofSeconds(options.graceSeconds()),
+                    nanoClock).mode("match");
+            matchWorld.offerCommanders(Roster.builtIn());
+        }
         Hub hub = options.hub()
-                ? new Hub(server, Hub.campaignIn(options.hubCampaignFolder()), dao, options.maxCampaigns(),
+                ? new Hub(server, matchWorld, hubMatch, Hub.campaignIn(options.hubCampaignFolder()), dao, options.maxCampaigns(),
                         Duration.ofSeconds(options.graceSeconds()), nanoClock)
                 : null;
         try {
@@ -91,6 +102,11 @@ public record Dominion(GameServer server, StoryDirector story, SaveService saves
                 gateway.start(options.port());
                 server.servedBy(gateway);
                 server.startLoop();
+                if (matchWorld != null) {
+                    matchWorld.servedBy(gateway);
+                    matchWorld.startLoop();
+                    hubMatch.attach(matchWorld);
+                }
             }
         } catch (RuntimeException e) {
             if (hub != null) hub.close();

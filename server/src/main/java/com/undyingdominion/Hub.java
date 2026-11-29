@@ -1,6 +1,7 @@
 package com.undyingdominion;
 
 import com.undyingdominion.game.Player;
+import com.undyingdominion.match.MatchDirector;
 import com.undyingdominion.net.Gateway;
 import com.undyingdominion.net.GameServer;
 import com.undyingdominion.net.ProtocolException;
@@ -28,9 +29,10 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
 
 /**
- * Every mode at once (docs/design/modes.md): one free-for-all for everyone, and a private campaign
- * world for each player who starts or continues the story, made on demand, autosaved as
- * {@code {player}-auto} when they leave, and closed. The Gateway asks it where each player belongs.
+ * Every mode at once (docs/design/modes.md): one free-for-all for everyone, one match world with its
+ * lobby (§11), and a private campaign world for each player who starts or continues the story, made on
+ * demand, autosaved as {@code {player}-auto} when they leave, and closed. The Gateway asks it where
+ * each player belongs.
  */
 public final class Hub implements Gateway.Router {
 
@@ -41,7 +43,11 @@ public final class Hub implements Gateway.Router {
     /** A running campaign world, and the save it continues (null for a new campaign). */
     private record CampaignWorld(GameServer server, StoryDirector story, SaveService saves, String save) {}
 
+    static final String MATCHES_OFF = "Matches are off on this server";
+
     private final GameServer freeForAll;
+    private final GameServer matchWorld;
+    private final MatchDirector match;
     private final Campaign campaign;
     private final SaveDao dao;
     private final int maxCampaigns;
@@ -51,9 +57,23 @@ public final class Hub implements Gateway.Router {
     private final ScheduledExecutorService keeper =
             Executors.newSingleThreadScheduledExecutor(r -> Thread.ofPlatform().daemon().name("hub-keeper").unstarted(r));
 
-    /** {@code campaign} is null when the server has none to offer. */
+    /** A hub with no match world. {@code campaign} is null when the server has none to offer. */
     public Hub(GameServer freeForAll, Campaign campaign, SaveDao dao, int maxCampaigns, Duration grace, LongSupplier nanoClock) {
+        this(freeForAll, null, null, campaign, dao, maxCampaigns, grace, nanoClock);
+    }
+
+    /**
+     * {@code matchWorld} and the {@code match} directing it are both set, or both null for a hub with no
+     * match world. {@code campaign} is null when the server has none to offer.
+     */
+    public Hub(GameServer freeForAll, GameServer matchWorld, MatchDirector match, Campaign campaign,
+               SaveDao dao, int maxCampaigns, Duration grace, LongSupplier nanoClock) {
+        if ((matchWorld == null) != (match == null)) {
+            throw new IllegalArgumentException("A match world needs its director, and a director its world");
+        }
         this.freeForAll = freeForAll;
+        this.matchWorld = matchWorld;
+        this.match = match;
         this.campaign = campaign;
         this.dao = dao;
         this.maxCampaigns = maxCampaigns;
@@ -78,7 +98,10 @@ public final class Hub implements Gateway.Router {
         return switch (mode) {
             case "free-for-all" -> freeForAll;
             case "campaign" -> campaignWorld(join.optString("name", ""), join.has("save") ? join.optString("save") : null);
-            case "match" -> throw new ProtocolException("Matches are coming");
+            case "match" -> {
+                if (matchWorld == null) throw new ProtocolException(MATCHES_OFF);
+                yield matchWorld;
+            }
             default -> throw new ProtocolException("There is no " + mode + " here");
         };
     }
@@ -162,6 +185,7 @@ public final class Hub implements Gateway.Router {
     public List<GameServer> worlds() {
         List<GameServer> all = new ArrayList<>();
         all.add(freeForAll);
+        if (matchWorld != null) all.add(matchWorld);
         for (CampaignWorld c : campaigns) all.add(c.server());
         return all;
     }
@@ -171,9 +195,12 @@ public final class Hub implements Gateway.Router {
         return freeForAll;
     }
 
-    /** The modes a player can start here, for the LAN beacon: the free-for-all, and the campaign if there is one. */
+    /** The modes a player can start here, for the LAN beacon: the free-for-all, the campaign if there is one, the match if there is one. */
     public List<String> beaconModes() {
-        return campaign == null ? List.of("free-for-all") : List.of("free-for-all", "campaign");
+        List<String> modes = new ArrayList<>(List.of("free-for-all"));
+        if (campaign != null) modes.add("campaign");
+        if (matchWorld != null) modes.add("match");
+        return List.copyOf(modes);
     }
 
     /** Everyone playing on this server, in every world. */
@@ -181,18 +208,31 @@ public final class Hub implements Gateway.Router {
         return worlds().stream().mapToLong(GameServer::joinedCount).sum();
     }
 
-    /** How many this server can hold: the free-for-all's seats and, with a campaign, one player per campaign world. */
+    /**
+     * How many this server can hold: the free-for-all's seats, with a campaign one player per campaign
+     * world, and the match world's seats.
+     */
     public int capacity() {
-        return freeForAll.capacity() + (campaign == null ? 0 : maxCampaigns);
+        return freeForAll.capacity() + (campaign == null ? 0 : maxCampaigns) + (matchWorld == null ? 0 : matchWorld.capacity());
     }
 
-    /** The story a campaign world is telling, or null for the free-for-all or a world that has closed. */
+    /** The hub's match world, or null when it runs none ({@code --match-minutes 0}). */
+    public GameServer matchWorld() {
+        return matchWorld;
+    }
+
+    /** The director running matches in {@code world}: the match world's, or null for any other world. */
+    public MatchDirector matchOf(GameServer world) {
+        return world != null && world == matchWorld ? match : null;
+    }
+
+    /** The story a campaign world is telling, or null for the free-for-all, the match world or a world that has closed. */
     public StoryDirector storyOf(GameServer world) {
         for (CampaignWorld c : campaigns) if (c.server() == world) return c.story();
         return null;
     }
 
-    /** Where a world's saves go: a campaign world's own, or null for the free-for-all or a world that has closed. */
+    /** Where a world's saves go: a campaign world's own, or null for the free-for-all, the match world or a world that has closed. */
     public SaveService savesOf(GameServer world) {
         for (CampaignWorld c : campaigns) if (c.server() == world) return c.saves();
         return null;
@@ -220,11 +260,13 @@ public final class Hub implements Gateway.Router {
             modes.put(new JSONObject().put("id", "campaign").put("open", true).put("title", campaign.title())
                     .put("chapters", campaign.chapters().size()).put("playing", campaigns.size()).put("saves", saves));
         }
-        modes.put(new JSONObject().put("id", "match").put("open", false).put("reason", "Matches are coming"));
+        modes.put(match == null ? new JSONObject().put("id", "match").put("open", false).put("reason", MATCHES_OFF)
+                : match.modeEntry());
         return new JSONObject().put("modes", modes);
     }
 
     public void close() {
+        if (matchWorld != null) matchWorld.stop();
         for (CampaignWorld c : campaigns) c.server().stop();
         campaigns.clear();
         keeper.shutdownNow();

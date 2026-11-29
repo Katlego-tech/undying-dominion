@@ -38,7 +38,7 @@ import java.util.Set;
  *
  * <p>Everything here runs on the game loop thread: from the tick listener (a match world advancing),
  * the step listener (counting the lobby and the results, which are paused), or tasks run on the loop.
- * Only {@link #phase} and {@link #headline} are read from other threads.
+ * Only {@link #phase}, {@link #headline} and {@link #modeEntry} are read from other threads.
  */
 public final class MatchDirector {
 
@@ -56,6 +56,8 @@ public final class MatchDirector {
             .thenComparing(Standing::name, String.CASE_INSENSITIVE_ORDER);
 
     static final String JOINS_CLOSED = "A match is under way. Join when it ends";
+    /** SeatTable's refusal of a join into a full world. */
+    static final String NO_SPACE = "No more space in this world";
     static final String ALREADY_BEGUN = "The match has already begun";
     static final String PICK_FIRST = "Pick a commander first";
     static final String TOO_FEW = "A match needs at least 2 commanders";
@@ -80,6 +82,11 @@ public final class MatchDirector {
 
     private volatile Phase phase = Phase.LOBBY;
     private volatile String headline = "";
+    /** A phase and its {@code endsIn}, published together each step with the headline. */
+    private record Clock(Phase phase, Integer endsIn) {}
+
+    /** The clock as of the last step, for {@link #modeEntry}, so its phase and endsIn always agree. */
+    private volatile Clock published = new Clock(Phase.LOBBY, null);
     /** When the match or sudden-death clock runs out, in the match world's ticks. */
     private long phaseEndsAtTick = -1;
     private long startedAtTick;
@@ -207,6 +214,23 @@ public final class MatchDirector {
     /** {@code Match · {phase} · {m:ss} · {leader} {score}}, for the dashboard. Safe from any thread. */
     public String headline() {
         return headline;
+    }
+
+    /**
+     * This match world's entry in a hub's {@code GET /modes} (docs/design/modes.md §11.4): open exactly when
+     * a join would be accepted now, and otherwise the error that join would get. Safe from any thread.
+     */
+    public JSONObject modeEntry() {
+        Clock now = published;
+        return modeEntry(now.phase(), rules.minutes(), server.joinedCount(), server.capacity(), now.endsIn());
+    }
+
+    static JSONObject modeEntry(Phase phase, int minutes, long players, int max, Integer endsIn) {
+        String reason = phase != Phase.LOBBY ? JOINS_CLOSED : players >= max ? NO_SPACE : null;
+        JSONObject entry = new JSONObject().put("id", "match").put("open", reason == null);
+        if (reason != null) entry.put("reason", reason);
+        return entry.put("phase", label(phase)).put("minutes", minutes).put("players", players).put("max", max)
+                .put("endsIn", endsIn == null ? JSONObject.NULL : endsIn);
     }
 
     // ------------------------------------------------------------------ the rules, as tested in MatchDirectorTest
@@ -569,6 +593,7 @@ public final class MatchDirector {
     private void publishHeadline() {
         GameEngine engine = server.engine();
         Integer endsIn = endsIn(engine);
+        published = new Clock(phase, endsIn);
         int clock = endsIn == null ? rules.minutes() * 60 : endsIn;
         StringBuilder line = new StringBuilder("Match · ").append(label(phase))
                 .append(" · ").append(clock / 60).append(':').append(String.format("%02d", clock % 60));
