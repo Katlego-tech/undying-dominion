@@ -14,6 +14,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Queue;
 import java.util.Random;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Predicate;
@@ -59,6 +61,12 @@ public class GameEngine {
     private final Abilities abilities = new Abilities(this);
     /** Each player's sight, worked out at most once a tick, for units deciding whether they notice a stealthed enemy. */
     private final Map<Integer, Visibility> sightThisTick = new HashMap<>();
+    /**
+     * Locked summons and skills this world has been taught (docs/design/chapter-start.md §3). Per world, not
+     * per player, and never saved: a chapter's run teaches them again from the campaign and its fired triggers.
+     * Read by the snapshot as well as the loop.
+     */
+    private final Set<String> learned = ConcurrentHashMap.newKeySet();
 
     private record Scheduled(int unitId, Status status, int magnitude, int ticks, long atTick, int sourceUnitId) {}
 
@@ -236,6 +244,10 @@ public class GameEngine {
         Commander commander = player.commander();
         if (!commander.retinue().contains(type)) {
             player.notice(type.label + " doesn't answer to " + commander.name() + ".");
+            return;
+        }
+        if (isLocked(player, type.name())) {
+            player.notice(type.label + " is not learned yet.");
             return;
         }
         Unit necromancer = commanderOf(player);
@@ -1262,6 +1274,42 @@ public class GameEngine {
             if (commander != null && commander.getPosition().distanceTo(p) < distance) return true;
         }
         return false;
+    }
+
+    // ------------------------------------------------------------------ what a campaign has taught
+
+    /**
+     * Teaches a locked name (a unit type name or an ability id) to this world. With {@code tell}, each player
+     * whose commander had it locked hears "You learned {label}."; a name already learned changes nothing.
+     */
+    public void learn(String name, boolean tell) {
+        if (!learned.add(name) || !tell) return;
+        for (Player player : players.values()) {
+            Commander commander = player.commander();
+            if (commander.locked().contains(name)) player.notice("You learned " + labelOf(commander, name) + ".");
+        }
+    }
+
+    /** Whether this world has been taught the name, whoever's kit locks it. */
+    public boolean hasLearned(String name) {
+        return learned.contains(name);
+    }
+
+    public boolean isLocked(Player player, String name) {
+        return player.commander().locked().contains(name) && !learned.contains(name);
+    }
+
+    /** The player's commander's locked names not yet learned, in roster order; [] for none. */
+    public List<String> lockedFor(Player player) {
+        return player.commander().locked().stream().filter(name -> !learned.contains(name)).toList();
+    }
+
+    private static String labelOf(Commander commander, String name) {
+        for (UnitType type : commander.retinue()) {
+            if (type.name().equals(name)) return type.label;
+        }
+        Ability ability = commander.ability(name);
+        return ability != null ? ability.label() : name;
     }
 
     // ------------------------------------------------------------------ saving

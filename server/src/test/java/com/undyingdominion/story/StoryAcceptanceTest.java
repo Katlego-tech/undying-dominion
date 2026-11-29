@@ -11,6 +11,7 @@ import java.net.http.WebSocket;
 import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** A campaign played over a real WebSocket: briefing, objective in the state, victory, next chapter. */
@@ -86,6 +87,26 @@ class StoryAcceptanceTest {
                 && !m.getJSONObject("you").isNull("necromancerId") && socket.collect(0).isEmpty());
         assertEquals(1, back.getJSONObject("you").getInt("legion"), "the skeleton came through both jumps");
         assertEquals(level, back.getJSONObject("you").getInt("level"));
+    }
+
+    @Test
+    void aJumpToALaterChapterAppliesEverythingTaughtBefore() throws Exception {
+        StoryDirector director = new StoryDirector(KitFixture.campaign(), new Random(4));
+        server = new GameServer(director.firstEngine(), 4);
+        server.start(0);
+        director.attach(server);
+        socket = TestSocket.join(server.port(), "Vesper");
+        socket.awaitType("state", m -> m.has("story"));
+        assertFalse(server.engine().hasLearned("LICH"));
+
+        server.runOnLoop(() -> director.jumpTo(3));
+
+        JSONObject vault = socket.awaitState(m -> m.getJSONObject("story").getInt("chapter") == 3
+                && !m.getJSONObject("you").isNull("necromancerId"));
+        assertEquals(10, vault.getJSONObject("you").getInt("level"), "chapter 1's floor, carried to chapter 3");
+        assertEquals(4500, vault.getJSONObject("you").getInt("xp"));
+        assertTrue(server.engine().hasLearned(KitFixture.SKILL), "chapter 2's start unlock");
+        assertTrue(server.engine().hasLearned("LICH"), "chapter 2's trigger unlock, though that trigger never fired here");
     }
 
     @Test

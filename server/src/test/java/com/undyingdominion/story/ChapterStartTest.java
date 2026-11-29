@@ -172,10 +172,135 @@ class ChapterStartTest {
         assertEquals(5, player.getLevel());
     }
 
+    // ------------------------------------------------------------------ what's learned
+
+    @Test
+    void aLockedSummonIsRefusedUntilLearned() throws IOException {
+        Chapter gate = campaign.chapters().get(0);
+        GameEngine engine = engineFor(gate);
+        new ChapterRun(gate, engine, new Random(2));
+        Player vesper = join(engine, "Vesper");
+        vesper.takeNotices();
+        assertTrue(engine.isLocked(vesper, "LICH"));
+        int soul = vesper.getSoul();
+
+        engine.submit(new Command.Summon(vesper.getId(), UnitType.LICH));
+        engine.submit(new Command.Summon(vesper.getId(), UnitType.SKELETON_WARRIOR));
+        engine.tick();
+        assertTrue(vesper.takeNotices().contains("Lich is not learned yet."));
+        assertEquals(1, engine.legionSizeOf(vesper), "only the warrior answered");
+        assertEquals(soul - UnitType.SKELETON_WARRIOR.summonCost, vesper.getSoul() - regenSince(engine, 1),
+                "the refused Lich spent nothing");
+
+        engine.learn("LICH", false);
+        assertFalse(engine.isLocked(vesper, "LICH"));
+        engine.submit(new Command.Summon(vesper.getId(), UnitType.LICH));
+        engine.tick();
+        assertEquals(2, engine.legionSizeOf(vesper), "learned, the Lich comes");
+    }
+
+    @Test
+    void aLockedAbilityIsRefusedUntilLearned() throws IOException {
+        Chapter gate = campaign.chapters().get(0);
+        GameEngine engine = engineFor(gate);
+        new ChapterRun(gate, engine, new Random(2));
+        Player vesper = join(engine, "Vesper");
+        vesper.takeNotices();
+        int soul = vesper.getSoul();
+
+        engine.submit(new Command.Cast(vesper.getId(), KitFixture.SKILL, null, null));
+        engine.tick();
+        assertTrue(vesper.takeNotices().contains("Grave Shield is not learned yet."));
+        assertEquals(0, vesper.cooldownLeft(KitFixture.SKILL, engine.getTick()), "its cooldown didn't start");
+        assertEquals(soul, vesper.getSoul() - regenSince(engine, 1), "nothing was spent");
+
+        engine.learn(KitFixture.SKILL, false);
+        engine.submit(new Command.Cast(vesper.getId(), KitFixture.SKILL, null, null));
+        engine.tick();
+        assertTrue(vesper.cooldownLeft(KitFixture.SKILL, engine.getTick()) > 0, "learned, it's cast");
+    }
+
+    @Test
+    void aStartUnlockIsKeptByEveryLaterChapter() throws IOException {
+        for (int index : new int[] {1, 2}) {
+            Chapter chapter = campaign.chapters().get(index);
+            GameEngine engine = engineFor(chapter);
+            new ChapterRun(chapter, engine, new Random(2));
+            Player vesper = join(engine, "Vesper");
+            assertFalse(engine.isLocked(vesper, KitFixture.SKILL), chapter.id());
+            assertFalse(vesper.takeNotices().stream().anyMatch(n -> n.startsWith("You learned")),
+                    chapter.id() + ": a start unlock is learned without a notice");
+        }
+        Chapter vault = campaign.chapters().get(2);
+        GameEngine engine = engineFor(vault);
+        new ChapterRun(vault, engine, new Random(2));
+        Player vesper = join(engine, "Vesper");
+        assertEquals(List.of(), engine.lockedFor(vesper), "the crypt's trigger taught the Lich for every later chapter");
+
+        Chapter gate = campaign.chapters().get(0);
+        GameEngine first = engineFor(gate);
+        new ChapterRun(gate, first, new Random(2));
+        assertEquals(List.of("LICH", KitFixture.SKILL), first.lockedFor(join(first, "Rook")), "roster order");
+    }
+
+    @Test
+    void aTriggerTeachesMidChapterWithOneNotice() throws IOException {
+        Chapter crypt = campaign.chapters().get(1);
+        GameEngine engine = engineFor(crypt);
+        ChapterRun run = new ChapterRun(crypt, engine, new Random(2));
+        Player vesper = join(engine, "Vesper");
+        assertTrue(engine.isLocked(vesper, "LICH"));
+
+        List<String> heard = new java.util.ArrayList<>(vesper.takeNotices());
+        for (int i = 0; i < 40; i++) {
+            run.update();
+            engine.tick();
+            heard.addAll(vesper.takeNotices());
+        }
+        assertEquals(1, heard.stream().filter("You learned Lich."::equals).count(), heard.toString());
+        assertFalse(heard.contains("You learned Grave Shield."), "taught at the start, so never told");
+        assertFalse(engine.isLocked(vesper, "LICH"));
+        assertEquals(List.of("The bones remember a spell."), run.takeLines());
+
+        engine.learn("LICH", true);
+        engine.tick();
+        assertFalse(vesper.takeNotices().contains("You learned Lich."), "already learned: no second notice");
+    }
+
+    @Test
+    void aRestartedChapterRelearnsOnlyWhenItsTriggerFires() throws IOException {
+        Chapter crypt = campaign.chapters().get(1);
+        GameEngine lost = engineFor(crypt);
+        ChapterRun first = new ChapterRun(crypt, lost, new Random(2));
+        join(lost, "Vesper");
+        for (int i = 0; i < 60 && first.update() == ChapterRun.Outcome.PLAYING; i++) lost.tick();
+        assertEquals(ChapterRun.Outcome.LOST, first.outcome(), "the crypt's five seconds ran out");
+        assertTrue(lost.hasLearned("LICH"));
+
+        GameEngine again = engineFor(crypt);
+        ChapterRun second = new ChapterRun(crypt, again, new Random(2));
+        Player vesper = join(again, "Vesper");
+        assertTrue(again.isLocked(vesper, "LICH"), "a new world starts from the chapter's own start state");
+        assertFalse(again.isLocked(vesper, KitFixture.SKILL));
+        for (int i = 0; i < 25; i++) {
+            second.update();
+            again.tick();
+        }
+        assertFalse(again.isLocked(vesper, "LICH"), "relearned when the trigger fired again");
+    }
+
     // ------------------------------------------------------------------ helpers
 
     static GameEngine engineFor(Chapter chapter) throws IOException {
         return new GameEngine(campaign.loadMap(chapter), StoryDirector.rulesFor(chapter), new Random(2));
+    }
+
+    /** Soul regained over the last {@code ticks} ticks: a second's worth each time a whole second began. */
+    private static int regenSince(GameEngine engine, int ticks) {
+        int per = engine.getRules().ticksPerSecond();
+        int seconds = 0;
+        for (long t = engine.getTick() - ticks; t < engine.getTick(); t++) if (t % per == 0) seconds++;
+        return seconds * engine.getRules().soulRegenPerSecond();
     }
 
     /** Joins the kit's necromancer and lets the join land. */

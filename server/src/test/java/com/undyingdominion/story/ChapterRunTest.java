@@ -82,6 +82,7 @@ class ChapterRunTest {
         assertEquals(1, engine.getPlayer(fresh).getLevel());
         assertEquals(0, engine.getPlayer(fresh).getXp());
         assertEquals(90 + engine.getRules().soulRegenPerSecond(), engine.getPlayer(fresh).getSoul(), "the chapter's soul and a tick's regen");
+        assertEquals(List.of(), engine.lockedFor(engine.getPlayer(fresh)), "every summon and skill, as before");
     }
 
     @Test

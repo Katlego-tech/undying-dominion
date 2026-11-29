@@ -3,6 +3,14 @@ package com.undyingdominion.persistence;
 import com.undyingdominion.Dominion;
 import com.undyingdominion.ServerOptions;
 import com.undyingdominion.TestSocket;
+import com.undyingdominion.game.Command;
+import com.undyingdominion.game.GameEngine;
+import com.undyingdominion.game.GameRules;
+import com.undyingdominion.story.Campaign;
+import com.undyingdominion.story.ChapterRun;
+import com.undyingdominion.story.KitFixture;
+import com.undyingdominion.story.StoryDirector;
+import com.undyingdominion.story.StoryState;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.jupiter.api.AfterEach;
@@ -13,10 +21,13 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.fail;
@@ -250,6 +261,41 @@ class SaveGameAcceptanceTest {
         JSONObject after = back.await("a state", SaveGameAcceptanceTest::isState).getJSONObject("you");
         assertEquals(6, after.getInt("level"), "no floor: neither lifted nor lowered");
         assertEquals(2200, after.getInt("xp"));
+    }
+
+    @Test
+    void aResumedChapterKeepsWhatItsTriggersTaught() throws Exception {
+        Campaign kit = KitFixture.campaign();
+        Campaign.Chapter crypt = kit.chapters().get(1);
+        Random random = new Random(4);
+        GameEngine engine = new GameEngine(kit.loadMap(crypt),
+                GameRules.defaults().maxNeutrals(0).startingSoul(crypt.startingSoul()).startLevel(crypt.startLevel()), random);
+        ChapterRun run = new ChapterRun(crypt, engine, random);
+        engine.submit(new Command.Join(engine.allocatePlayerId(), "Vesper", KitFixture.necromancer()));
+        SaveGame early = null;
+        for (int i = 0; i < 30; i++) {
+            run.update();
+            engine.tick();
+            if (i == 5) early = saved(kit, random, run, engine);
+        }
+        assertTrue(engine.hasLearned("LICH"), "the crypt's trigger fired at two seconds");
+        SaveGame late = saved(kit, random, run, engine);
+
+        GameEngine resumed = StoryDirector.resume(kit, RandomState.restore(late.random()), late.story(), late.engine()).firstEngine();
+        assertTrue(resumed.hasLearned("LICH"), "taught by a trigger the save records as fired");
+        assertTrue(resumed.hasLearned(KitFixture.SKILL), "the chapter's start unlock");
+        assertEquals(10, resumed.getPlayer(1).getLevel());
+
+        StoryDirector before = StoryDirector.resume(kit, RandomState.restore(early.random()), early.story(), early.engine());
+        assertFalse(before.firstEngine().hasLearned("LICH"), "saved before the trigger: still to be taught");
+        assertTrue(before.firstEngine().hasLearned(KitFixture.SKILL));
+    }
+
+    /** A save of the crypt as it stands, through the codec, so only what a save holds comes back. */
+    private static SaveGame saved(Campaign kit, Random random, ChapterRun run, GameEngine engine) {
+        SaveGame save = new SaveGame(SaveGame.FORMAT, "kit", Instant.EPOCH, kit.folder().toString(), kit.title(), "test",
+                RandomState.of(random), new StoryState(1, -1, 0, run.capture()), engine.capture());
+        return SaveGameCodec.fromJson(SaveGameCodec.toJson(save));
     }
 
     @Test
