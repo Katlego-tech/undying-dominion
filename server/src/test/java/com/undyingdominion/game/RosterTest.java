@@ -314,6 +314,33 @@ class RosterTest {
         }
     }
 
+    @Test
+    void onlyACampaignCommanderMayLockPartsOfItsKit() throws IOException {
+        assertRefused("roster.json: HEXER.locked: only a campaign commander can lock parts of its kit",
+                h -> h.put("locked", new JSONArray().put(h.getJSONArray("abilities").getJSONObject(0).getString("id"))));
+        assertTrue(roster.necromancer().locked().isEmpty(), "nothing in the shipped kit is locked yet");
+        roster.pvp().forEach(c -> assertTrue(c.locked().isEmpty(), c.id()));
+    }
+
+    @Test
+    void lockedNamesMustBeInTheKit() throws IOException {
+        JSONObject necromancer = necromancer();
+        necromancer.put("locked", new JSONArray().put("LICH").put("WOLF"));
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> load(new JSONArray().put(necromancer)));
+        assertEquals("roster.json: NECROMANCER.locked[1]: WOLF is not in the kit", e.getMessage());
+
+        necromancer.put("locked", new JSONArray().put("fuse").put("LICH"));
+        assertEquals(Set.of("fuse", "LICH"), load(new JSONArray().put(necromancer)).necromancer().locked());
+    }
+
+    private static JSONObject necromancer() throws IOException {
+        JSONArray raw = rawRoster();
+        for (int i = 0; i < raw.length(); i++) {
+            if (raw.getJSONObject(i).getString("id").equals("NECROMANCER")) return raw.getJSONObject(i);
+        }
+        throw new AssertionError("no NECROMANCER in roster.json");
+    }
+
     private static Roster load(JSONArray array) {
         return Roster.load(new ByteArrayInputStream(array.toString().getBytes(StandardCharsets.UTF_8)));
     }
