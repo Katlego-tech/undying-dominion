@@ -630,17 +630,6 @@ export function initMatch(onLeave) {
   $('leave-confirm').addEventListener('mousedown', (e) => {
     if (!e.target.closest('button')) e.preventDefault();
   });
-  // An alertdialog: Tab stays between its two buttons, Escape is Stay, and no key reaches the field.
-  $('leave-confirm').addEventListener('keydown', (e) => {
-    e.stopPropagation();
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      closeLeaveConfirm(true);
-    } else if (e.key === 'Tab') {
-      e.preventDefault();
-      (document.activeElement === $('leave-go') ? $('leave-stay') : $('leave-go')).focus();
-    }
-  });
   $('ready-button').addEventListener('click', () => {
     const m = game.match;
     if (m?.phase !== 'lobby') return;
@@ -657,10 +646,41 @@ export function initMatch(onLeave) {
   });
 }
 
+/** Whether this server has a title screen to leave to: a hub (modes.md §11.6). main.js says. */
+let leaveOffered = false;
+
+/** Offers the match bar's Leave (on a hub), shown while the match runs or is in sudden death. */
+export function offerLeave(offered) {
+  leaveOffered = offered;
+  const phase = game.match?.phase;
+  $('mb-leave').hidden = !offered || !(phase === 'running' || phase === 'sudden-death');
+}
+
+/** The game behind the confirm: inert while it is open, so its controls can't be reached. */
+const BEHIND_CONFIRM = ['hud', 'world'];
+
+/**
+ * While the confirm is open, every key is the dialog's (caught on the way down, before the field's
+ * own keys hear it): Tab moves between its two buttons, even from outside it, and Escape is Stay.
+ */
+function confirmKeys(e) {
+  e.stopPropagation();
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    closeLeaveConfirm(true);
+  } else if (e.key === 'Tab') {
+    e.preventDefault();
+    (document.activeElement === $('leave-stay') ? $('leave-go') : $('leave-stay')).focus();
+  }
+}
+
 /** The match bar's Leave: asks first, with Stay focused (modes.md §11.14). The match runs on behind. */
 function openLeaveConfirm() {
+  if (!$('leave-confirm').hidden) return;
   $('leave-confirm').hidden = false;
   $('mb-leave').setAttribute('aria-expanded', 'true');
+  for (const id of BEHIND_CONFIRM) $(id).inert = true;
+  window.addEventListener('keydown', confirmKeys, true);
   $('leave-stay').focus();
 }
 
@@ -669,7 +689,9 @@ function closeLeaveConfirm(refocus) {
   if ($('leave-confirm').hidden) return;
   $('leave-confirm').hidden = true;
   $('mb-leave').setAttribute('aria-expanded', 'false');
-  if (refocus && !$('match-bar').hidden) $('mb-leave').focus();
+  for (const id of BEHIND_CONFIRM) $(id).inert = false;
+  window.removeEventListener('keydown', confirmKeys, true);
+  if (refocus && !$('mb-leave').hidden) $('mb-leave').focus();
 }
 
 function updateMatch() {
@@ -692,6 +714,8 @@ function updateMatch() {
   $('highlight').hidden = !highlighting;
   $('hud').classList.toggle('faded', highlighting);
   $('results').hidden = !results;
+  // The bar's Leave is for a match under way; the highlight has none, and the results their own.
+  $('mb-leave').hidden = !leaveOffered || !playing;
   // The match ended under the confirm: there is nothing left to leave mid-match.
   if (!playing) closeLeaveConfirm(false);
   document.querySelector('#scores h2').textContent = m || !playsNecromancer() ? 'Commanders' : 'Necromancers';

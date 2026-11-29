@@ -93,6 +93,15 @@ export function showTitle(modes, { onFreeForAll, onCampaign, onMatch }) {
   let campaignOpen = false;
   /** When the match entry was fetched, so its clock can count down until the next fetch. */
   let matchAt = performance.now();
+  /** Each /modes fetch's number: only the latest one sent is applied, so an older answer can't win. */
+  let fetches = 0;
+
+  /** Fetches /modes, numbered; resolves to its answer, or null when it failed or a newer one was sent. */
+  async function fetchModes() {
+    const mine = ++fetches;
+    const fresh = await loadModes();
+    return { fresh, latest: mine === fetches };
+  }
 
   /** The name, or null with the reason shown. */
   const name = () => {
@@ -124,8 +133,12 @@ export function showTitle(modes, { onFreeForAll, onCampaign, onMatch }) {
         el('span', 'meta', saves.length ? `Continue · ${saves.length} save${saves.length === 1 ? '' : 's'} on this server` : 'New campaign'));
       // The list is fetched again on opening: a save written as the player left may be newer than the page.
       const open = async () => {
-        const fresh = await loadModes();
-        if (fresh) fresh.forEach((m) => { byId[m.id] = m; });
+        const { fresh, latest } = await fetchModes();
+        // The saves are this fetch's own; the other tiles take it only if no newer fetch was sent.
+        if (fresh) {
+          fresh.forEach((m) => { if (latest || m.id === 'campaign') byId[m.id] = m; });
+          if (latest) matchAt = performance.now();
+        }
         campaignOpen = true;
         render();
       };
@@ -195,39 +208,57 @@ export function showTitle(modes, { onFreeForAll, onCampaign, onMatch }) {
     return tile;
   }
 
-  /** Draws the tiles, keeping an open Campaign tile as it is and the focus on the tile it was on. */
+  /**
+   * What each tile shows, as a key: a tile is drawn again only when its key changes, so a press or
+   * the focus on a tile that didn't change is never lost. The Match tile's clock isn't in its key;
+   * tick() counts it down in place.
+   */
+  function wanted() {
+    const tiles = [];
+    const c = byId.campaign;
+    if (c) tiles.push(['campaign', campaignOpen ? 'open' : JSON.stringify(c), campaignTile]);
+    const f = byId['free-for-all'];
+    if (f) tiles.push(['ffa', String(f.players), freeForAllTile]);
+    const m = byId.match;
+    if (m && !campaignOpen) {
+      tiles.push(['match', JSON.stringify([m.open, m.phase, m.minutes, m.players, m.reason]), matchTile]);
+    }
+    return tiles;
+  }
+
   function render() {
     const box = $('modes');
-    const focused = box.contains(document.activeElement) ? document.activeElement.closest('.mode') : null;
-    const focusedMode = focused?.dataset.mode;
-    const kept = campaignOpen ? box.querySelector('.mode.campaign.open') : null;
-    const tiles = [];
-    if (byId.campaign) tiles.push(kept ?? campaignTile());
-    if (byId['free-for-all']) tiles.push(freeForAllTile());
-    if (byId.match && !campaignOpen) tiles.push(matchTile());
-    tiles.forEach((tile) => { tile.dataset.mode ??= ['campaign', 'ffa', 'match'].find((c) => tile.classList.contains(c)); });
-    if (kept) {
-      // Moving the open tile would drop the focus inside it, so it stays put and only the rest are redrawn.
-      [...box.children].filter((tile) => tile !== kept).forEach((tile) => tile.remove());
-      box.append(...tiles.filter((tile) => tile !== kept));
-    } else {
-      box.replaceChildren(...tiles);
-    }
-    if (focusedMode && focused !== kept) {
-      const again = tiles.find((tile) => tile.dataset.mode === focusedMode);
+    const focused = box.contains(document.activeElement) ? document.activeElement : null;
+    const shown = Object.fromEntries([...box.children].map((tile) => [tile.dataset.mode, tile]));
+    const tiles = wanted().map(([mode, key, build]) => {
+      const old = shown[mode];
+      if (old?.dataset.key === key) return old;
+      const tile = build();
+      tile.dataset.mode = mode;
+      tile.dataset.key = key;
+      return tile;
+    });
+    // Drop the tiles drawn again or gone, then put each in place; the ones kept don't move.
+    [...box.children].forEach((tile) => { if (!tiles.includes(tile)) tile.remove(); });
+    tiles.forEach((tile, i) => { if (box.children[i] !== tile) box.insertBefore(tile, box.children[i] ?? null); });
+    // The focus was on a tile drawn again: onto its new self if that can take it, else the name box.
+    if (focused && !focused.isConnected) {
+      const again = tiles.find((tile) => tile.dataset.mode === focused.closest('.mode')?.dataset.mode);
       if (again && again.tabIndex >= 0) again.focus();
+      else $('title-name').focus();
     }
   }
 
   /** Asks the server again; an open Campaign tile keeps the saves it was opened with. */
   async function refresh() {
-    const fresh = await loadModes();
-    if (!fresh || live?.render !== render) return;
+    const { fresh, latest } = await fetchModes();
+    if (!fresh || !latest || live?.render !== render) return;
     for (const m of fresh) {
       if (!(m.id === 'campaign' && campaignOpen)) byId[m.id] = m;
     }
     matchAt = performance.now();
     render();
+    tick();
   }
 
   /** Between fetches, only the Match tile's meta changes: its clock counts down. */

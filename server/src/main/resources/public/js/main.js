@@ -4,7 +4,7 @@ import {
 import { createRenderer, TILE } from './render.js';
 import { createInput } from './input.js';
 import {
-  initHud, updateHud, notice, saveReply, showStory, initStory, initPause, initRiseAs, initMatch, matchNotice, lobbyError,
+  initHud, updateHud, notice, saveReply, showStory, initStory, initPause, initRiseAs, initMatch, matchNotice, lobbyError, offerLeave,
 } from './hud.js';
 import {
   initPicker, showPicker, chosenKit, closeRiseAs, risingAs,
@@ -29,6 +29,8 @@ let followedNecromancer = null;
 let hub = false;
 /** Leave to title was pressed: the socket's close goes back to the title, not to "severed". */
 let leaving = false;
+/** A join was sent and neither a welcome nor a refusal has come back yet. */
+let joinPending = false;
 const modesLoaded = loadModes().then((modes) => {
   hub = !!modes;
   return modes;
@@ -100,12 +102,18 @@ $('join-form').addEventListener('submit', (e) => {
   const commander = chosenKit();
   const join = commander ? { command: 'join', name, commander } : { command: 'join', name };
   if (hub) join.mode = 'free-for-all';
-  if (socket && socket.readyState === WebSocket.OPEN) {
-    socket.send(JSON.stringify(join));
-    return;
-  }
-  connect(join);
+  sendJoin(join);
 });
+
+/**
+ * Sends a join on the open socket, or on a new one when there is none or the old one is closing
+ * (the server lets a refused join's socket go once idle). Until it is answered, it is pending.
+ */
+function sendJoin(join) {
+  joinPending = true;
+  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(join));
+  else connect(join);
+}
 
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && risingAs()) closeRiseAs();
@@ -183,12 +191,12 @@ function joinFromTitle(join) {
   if (socket?.readyState === WebSocket.CONNECTING) return;
   game.name = join.name;
   lockLandscape();
-  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(join));
-  else connect(join);
+  sendJoin(join);
 }
 
 /** Why a join didn't take, where the player is looking: the title screen or the join form. */
 function joinRefused(text) {
+  joinPending = false;
   if (!$('title').hidden) titleError(text);
   else $('join-error').textContent = text;
   $('join-button').disabled = false;
@@ -208,17 +216,16 @@ $('leave-title').addEventListener('click', leaveToTitle);
 
 function connect(first) {
   const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
-  socket = new WebSocket(`${scheme}://${location.host}/ws`);
+  const ws = new WebSocket(`${scheme}://${location.host}/ws`);
+  socket = ws;
   game.send = (message) => {
     if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
   };
-  let opened = false;
-  socket.addEventListener('open', () => {
-    opened = true;
-    socket.send(JSON.stringify(first));
-  });
-  socket.addEventListener('message', (e) => handle(JSON.parse(e.data)));
-  socket.addEventListener('close', (e) => {
+  ws.addEventListener('open', () => ws.send(JSON.stringify(first)));
+  ws.addEventListener('message', (e) => handle(JSON.parse(e.data)));
+  ws.addEventListener('close', (e) => {
+    // A socket already replaced by a newer one has nothing left to say.
+    if (ws !== socket) return;
     if (leaving) {
       location.reload();
     } else if (joined) {
@@ -227,12 +234,11 @@ function connect(first) {
     } else if (rejoining) {
       // The session is kept, so a later refresh tries again.
       stopRejoining('Could not reach the Dominion. Is the server running?');
-    } else if (opened) {
-      // A refused join's socket, closed by the server once idle: the reason already shown stands,
-      // and the next join opens a new socket.
-    } else {
+    } else if (joinPending) {
       joinRefused('Could not reach the Dominion. Is the server running?');
     }
+    // Otherwise it is a refused join's socket, closed by the server once idle: the refusal already
+    // shown stands, and the next join opens a new socket.
   });
 }
 
@@ -263,6 +269,7 @@ function welcome(message) {
     followedNecromancer = null;
   }
   joined = true;
+  joinPending = false;
   rejoining = null;
   storeSession(message.token, message.name);
   game.playerId = message.playerId;
@@ -288,7 +295,8 @@ function welcome(message) {
   // A rejoin on page load can be welcomed before /modes answers, so wait for it.
   // Only a hub has a title screen to go back to (modes.md §11.6), so only there are there ways to leave.
   modesLoaded.then(() => {
-    for (const id of ['leave-title', 'lobby-leave', 'results-leave', 'mb-leave']) $(id).hidden = !hub;
+    for (const id of ['leave-title', 'lobby-leave', 'results-leave']) $(id).hidden = !hub;
+    offerLeave(hub);
   });
 }
 
