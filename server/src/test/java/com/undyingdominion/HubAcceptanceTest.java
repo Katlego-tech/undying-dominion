@@ -172,6 +172,28 @@ class HubAcceptanceTest {
     }
 
     @Test
+    void aCampaignThatWontLoadLogsTheRealCauseAsAnErrorAndTheHubStillStarts() throws Exception {
+        Path campaign = trialCampaign();
+        Path json = campaign.resolve("campaign.json");
+        Files.writeString(json, Files.readString(json).replace("\"soul\": 90}", "\"soul\": 90, \"level\": 11}"));
+
+        java.io.PrintStream err = System.err;
+        java.io.ByteArrayOutputStream captured = new java.io.ByteArrayOutputStream();
+        System.setErr(new java.io.PrintStream(captured, true, java.nio.charset.StandardCharsets.UTF_8));
+        try {
+            assertEquals(null, Hub.campaignIn(campaign));
+        } finally {
+            System.setErr(err);
+        }
+        String log = captured.toString(java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(log.contains("ERROR") && log.contains("yard: start.level must be 1 to 10, got 11"), log);
+
+        dominion = raise("-p", "0", "--no-wild", "--no-beacon", "--grace", "0", "--db", dir.resolve("s.db").toString(),
+                "--campaign-folder", campaign.toString());
+        assertEquals("No campaign on this server", campaignMode().getString("reason"));
+    }
+
+    @Test
     void anOldFlagStillGivesASingleModeServer() throws Exception {
         dominion = raise("-p", "0", "--no-beacon", "--db", dir.resolve("s.db").toString(), "--campaign", trialCampaign().toString());
         JSONArray modes = modes();

@@ -5,7 +5,9 @@ import com.undyingdominion.game.EngineState;
 import com.undyingdominion.game.GameEngine;
 import com.undyingdominion.game.Player;
 import com.undyingdominion.game.PlayerState;
+import com.undyingdominion.game.Unit;
 import com.undyingdominion.game.UnitType;
+import com.undyingdominion.world.Position;
 import com.undyingdominion.story.Campaign.Chapter;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -103,6 +105,22 @@ class ChapterStartTest {
                 "the chapter's soul, untouched by the lift, and the first tick's regen");
         assertEquals(GameEngine.ExplodeStage.SPLIT, engine.explodeStage(vesper));
         assertFalse(vesper.takeNotices().stream().anyMatch(n -> n.contains("level")), "the lift sends no notice");
+    }
+
+    @Test
+    void aNecromancerCarriedInBelowTheFloorGetsTheChaptersSoul() throws IOException {
+        Chapter crypt = campaign.chapters().get(1);
+        GameEngine engine = engineFor(crypt);
+        new ChapterRun(crypt, engine, new Random(2));
+        int id = engine.allocatePlayerId();
+        engine.submit(new Command.Join(id, "Vesper", KitFixture.necromancer()));
+        engine.submit(new Command.Restore(id, 1, 40, 3, 0, List.of(), List.of()));
+        engine.tick();
+
+        Player vesper = engine.getPlayer(id);
+        assertEquals(10, vesper.getLevel());
+        assertEquals(160 + engine.getRules().soulRegenPerSecond(), vesper.getSoul(),
+                "the chapter's 160, which is over level 1's cap of 100, and the first tick's regen");
     }
 
     @Test
@@ -265,6 +283,92 @@ class ChapterStartTest {
         engine.learn("LICH", true);
         engine.tick();
         assertFalse(vesper.takeNotices().contains("You learned Lich."), "already learned: no second notice");
+    }
+
+    @Test
+    void aSecondNecromancerJoiningMidChapterGetsTheFloorAndWhatTheWorldHasLearned() throws IOException {
+        Chapter crypt = campaign.chapters().get(1);
+        GameEngine engine = engineFor(crypt);
+        ChapterRun run = new ChapterRun(crypt, engine, new Random(2));
+        join(engine, "Vesper");
+        for (int i = 0; i < 25; i++) {
+            run.update();
+            engine.tick();
+        }
+        assertTrue(engine.hasLearned("LICH"), "the trigger fired before the second necromancer came");
+
+        Player rook = join(engine, "Rook");
+        assertEquals(10, rook.getLevel());
+        assertEquals(4500, rook.getXp());
+        assertEquals(List.of(), engine.lockedFor(rook), "the world's learned parts are theirs at once");
+        assertFalse(rook.takeNotices().stream().anyMatch(n -> n.startsWith("You learned")),
+                "learned before they came, so nothing to announce");
+    }
+
+    @Test
+    void theNecromancersOwnActionsAreRefusedWhileLockedAndWorkOnceLearned() throws IOException {
+        GameEngine engine = new GameEngine(campaign.loadMap(campaign.chapters().get(0)),
+                com.undyingdominion.game.GameRules.defaults().maxNeutrals(0), new Random(2));
+        int id = engine.allocatePlayerId();
+        engine.submit(new Command.Join(id, "Vesper", KitFixture.necromancerLocking("raise", "explode", "fuse")));
+        engine.tick();
+        Player vesper = engine.getPlayer(id);
+        vesper.takeNotices();
+        int soul = vesper.getSoul();
+
+        int gone = 999;
+        engine.submit(new Command.Raise(id, gone));
+        engine.submit(new Command.Explode(id, gone));
+        engine.submit(new Command.Collect(id, gone));
+        engine.submit(new Command.Fuse(id, List.of()));
+        engine.tick();
+        assertEquals(List.of("Raise is not learned yet.", "Corpse Explosion is not learned yet.",
+                "Corpse Explosion is not learned yet.", "Fuse is not learned yet."), vesper.takeNotices(),
+                "collecting a corpse only serves Corpse Explosion, so its lock covers it");
+        assertTrue(vesper.getSoul() >= soul, "nothing spent");
+
+        for (String name : List.of("raise", "explode", "fuse")) engine.learn(name, false);
+        engine.submit(new Command.Raise(id, gone));
+        engine.submit(new Command.Explode(id, gone));
+        engine.submit(new Command.Collect(id, gone));
+        engine.submit(new Command.Fuse(id, List.of()));
+        engine.tick();
+        List<String> heard = vesper.takeNotices();
+        assertFalse(heard.stream().anyMatch(n -> n.endsWith("is not learned yet.")), heard.toString());
+        assertEquals(4, heard.size(), "each went on to its own checks: " + heard);
+
+        Unit necromancer = engine.getUnit(vesper.getNecromancerId());
+        Position at = necromancer.getPosition();
+        Position spot = java.util.stream.IntStream.rangeClosed(-2, 2).boxed()
+                .flatMap(dx -> java.util.stream.IntStream.rangeClosed(-2, 2).mapToObj(dy -> new Position(at.x() + dx, at.y() + dy)))
+                .filter(p -> engine.getMap().inBounds(p.x(), p.y()) && engine.isFree(p)).findFirst().orElseThrow();
+        Unit wolf = engine.spawn(UnitType.WOLF, Unit.NEUTRAL, spot);
+        wolf.takeDamage(1000, necromancer.getId());
+        engine.tick();
+        int corpse = engine.getCorpses().iterator().next().id();
+        engine.submit(new Command.Raise(id, corpse));
+        engine.tick();
+        assertEquals(1, engine.raisedSizeOf(vesper), "learned, Raise raises");
+    }
+
+    @Test
+    void aKitThatLocksNothingActsAsBefore() throws IOException {
+        GameEngine engine = new GameEngine(campaign.loadMap(campaign.chapters().get(0)),
+                com.undyingdominion.game.GameRules.defaults().maxNeutrals(0), new Random(2));
+        Player vesper = join(engine, "Vesper");
+        int id = engine.allocatePlayerId();
+        engine.submit(new Command.Join(id, "Rook"));
+        engine.tick();
+        Player rook = engine.getPlayer(id);
+        rook.takeNotices();
+        engine.submit(new Command.Raise(id, 999));
+        engine.submit(new Command.Summon(id, UnitType.LICH));
+        engine.tick();
+        List<String> heard = rook.takeNotices();
+        assertFalse(heard.stream().anyMatch(n -> n.endsWith("is not learned yet.")), heard.toString());
+        assertEquals(List.of(), engine.lockedFor(rook));
+        assertEquals(1, engine.legionSizeOf(rook), "the shipped necromancer summons the Lich");
+        assertTrue(engine.isLocked(vesper, "LICH"), "while the kit fixture's necromancer still has it locked");
     }
 
     @Test

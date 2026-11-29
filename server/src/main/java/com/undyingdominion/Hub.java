@@ -67,7 +67,8 @@ public final class Hub implements Gateway.Router {
         try {
             return Campaign.load(folder);
         } catch (IOException | RuntimeException e) {
-            log.warn("No campaign on this server: {} would not load ({})", folder, e.getMessage());
+            // An error, not a warning: the host set a campaign up and it's broken. The hub still opens for free-for-all.
+            log.error("No campaign on this server: {} would not load ({})", folder, e.getMessage());
             return null;
         }
     }

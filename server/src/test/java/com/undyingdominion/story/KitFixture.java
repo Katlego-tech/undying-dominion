@@ -48,6 +48,13 @@ public final class KitFixture {
         return load(new JSONArray().put(necromancer));
     }
 
+    /** The built-in necromancer with these parts of its kit locked, and nothing else changed. */
+    public static Commander necromancerLocking(String... names) {
+        JSONObject necromancer = builtInNecromancer();
+        necromancer.put("locked", new JSONArray(names));
+        return load(new JSONArray().put(necromancer)).necromancer();
+    }
+
     public static Commander necromancer() {
         return roster().necromancer();
     }

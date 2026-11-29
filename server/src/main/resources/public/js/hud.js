@@ -100,7 +100,8 @@ export function initHud() {
   const locked = new Set(lockedNow());
   const abilities = [
     ['attack-move', 'Attack-move', 'C', cmd.beginAttackMove],
-    ...necromancy.filter(([id]) => !locked.has(id)),
+    // Collect only serves Corpse Explosion, so it goes with it.
+    ...necromancy.filter(([id]) => !locked.has(id === 'collect' ? 'explode' : id)),
     ['mend', 'Mend', 'M', cmd.mend],
     ['trap', 'Lay trap', 'T', cmd.layTrap],
     ['gather', 'Gather', 'G', () => cmd.gather(true)],

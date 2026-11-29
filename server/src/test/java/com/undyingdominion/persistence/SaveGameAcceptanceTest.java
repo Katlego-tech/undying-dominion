@@ -299,6 +299,25 @@ class SaveGameAcceptanceTest {
     }
 
     @Test
+    void resumingASaveWhoseCampaignNoLongerLoadsSaysWhy() throws Exception {
+        dominion = raise("-p", "0", "--campaign", campaign.toString(), "--db", db, "--seed", "4");
+        TestSocket vesper = join("Vesper");
+        vesper.send("{\"command\":\"save\",\"name\":\"crypt\"}");
+        vesper.awaitNotice("Saved \"crypt\": chapter 1, The Yard.");
+        vesper.abort();
+        dominion.close();
+        dominion = null;
+
+        Path json = campaign.resolve("campaign.json");
+        Files.writeString(json, Files.readString(json).replace("\"soul\": 90}", "\"soul\": 90, \"level\": 11}"));
+
+        IllegalArgumentException refused = assertThrows(IllegalArgumentException.class,
+                () -> Dominion.raise(ServerOptions.parse(new String[] {"-p", "0", "--resume", "crypt", "--db", db})));
+        assertEquals("The campaign for this save no longer loads: yard: start.level must be 1 to 10, got 11",
+                refused.getMessage());
+    }
+
+    @Test
     void resumeCannotBeCombinedWithACampaignOrAMap() {
         IllegalArgumentException refused = assertThrows(IllegalArgumentException.class,
                 () -> ServerOptions.parse(new String[] {"--resume", "crypt", "--campaign", campaign.toString()}));

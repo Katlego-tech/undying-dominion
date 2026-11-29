@@ -110,6 +110,45 @@ class StoryAcceptanceTest {
     }
 
     @Test
+    void aRejoinNeitherLiftsAgainNorRetellsWhatWasLearned() throws Exception {
+        StoryDirector director = new StoryDirector(KitFixture.campaign(), new Random(4));
+        server = new GameServer(director.firstEngine(), 4);
+        server.start(0);
+        director.attach(server);
+        socket = TestSocket.join(server.port(), "Vesper");
+        JSONObject welcome = socket.awaitType("welcome");
+        int id = welcome.getInt("playerId");
+        socket.awaitState(m -> !m.getJSONObject("you").isNull("necromancerId"));
+        // Played with the kit fixture's necromancer, which has the Lich locked; then taught it, as a trigger does.
+        server.runOnLoop(() -> {
+            server.engine().getPlayer(id).pick(KitFixture.necromancer());
+            server.engine().getPlayer(id).rise();
+        });
+        socket.awaitState(m -> m.getJSONObject("you").getJSONArray("locked").toList().contains("LICH"));
+        server.runOnLoop(() -> server.engine().learn("LICH", true));
+        JSONObject before = socket.awaitNotice("You learned Lich.");
+        com.undyingdominion.game.Player player = server.engine().getPlayer(id);
+
+        socket.abort();
+        socket = TestSocket.rejoin(server.port(), welcome.getString("token"));
+        assertEquals(id, socket.awaitType("welcome").getInt("playerId"));
+        JSONObject after = socket.awaitState(m -> true);
+        java.util.List<JSONObject> later = socket.collect(1500);
+
+        assertTrue(player == server.engine().getPlayer(id), "the rejoin claimed the same player; nothing joined anew");
+        for (String field : java.util.List.of("level", "xp", "legionCap")) {
+            assertEquals(before.getJSONObject("you").getInt(field), after.getJSONObject("you").getInt(field), field);
+        }
+        assertEquals(java.util.List.of(KitFixture.SKILL), after.getJSONObject("you").getJSONArray("locked").toList(),
+                "the Lich stays learned; Grave Shield is taught only from the crypt on");
+        java.util.List<JSONObject> all = new java.util.ArrayList<>(later);
+        all.add(after);
+        assertFalse(all.stream().filter(m -> m.getString("type").equals("state"))
+                        .anyMatch(m -> m.getJSONObject("you").getJSONArray("notices").toList().contains("You learned Lich.")),
+                "what was learned isn't announced again");
+    }
+
+    @Test
     void aResumedCampaignSaysWhichChapterItResumesAt() throws Exception {
         Campaign campaign = Campaign.load(ChapterRunTest.folder());
         assertEquals("Campaign \"" + campaign.title() + "\" begins with chapter 1: The Yard",
