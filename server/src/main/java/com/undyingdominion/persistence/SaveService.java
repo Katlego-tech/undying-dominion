@@ -153,8 +153,13 @@ public final class SaveService {
         String now;
         try {
             campaign = Campaign.load(folder);
-            now = CampaignFingerprint.of(campaign);
         } catch (IOException | RuntimeException e) {
+            // A campaign that won't load at all is broken, not merely changed: say what's wrong with it.
+            throw new IllegalArgumentException("The campaign for this save no longer loads: " + e.getMessage(), e);
+        }
+        try {
+            now = CampaignFingerprint.of(campaign);
+        } catch (IOException e) {
             throw new IllegalArgumentException("The campaign has changed since this save was made", e);
         }
         if (!now.equals(save.fingerprint())) {

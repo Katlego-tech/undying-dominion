@@ -10,6 +10,7 @@ import com.undyingdominion.Dominion;
 import com.undyingdominion.Hub;
 import com.undyingdominion.ServerOptions;
 import com.undyingdominion.game.Player;
+import com.undyingdominion.match.MatchDirector;
 import com.undyingdominion.net.AdminConsole;
 import com.undyingdominion.net.GameServer;
 import com.undyingdominion.story.StoryDirector;
@@ -83,23 +84,14 @@ public final class ServerTui {
 
         // On a hub every world gets its own snapshot and console, made when the world is first seen;
         // the dashboard draws and acts on whichever one [ and ] have chosen (docs/design/modes.md §7).
-        Supplier<List<GameServer>> worlds = () -> hub == null ? List.of(server) : hub.worlds();
+        Supplier<List<GameServer>> worlds = () -> worldsOf(dominion);
         Map<GameServer, AtomicReference<WorldSnapshot>> snapshots = new ConcurrentHashMap<>();
         Map<GameServer, AdminConsole> consoles = new HashMap<>();
         WorldWatch<GameServer> watch = new WorldWatch<>();
-        Function<GameServer, AtomicReference<WorldSnapshot>> snapshotOf = world -> snapshots.computeIfAbsent(world, w -> {
-            StoryDirector story = w == server ? dominion.story() : hub.storyOf(w);
-            AtomicReference<WorldSnapshot> latest = new AtomicReference<>(WorldSnapshot.EMPTY);
-            w.addTickListener(e -> {
-                if (e.getTick() % 2 == 0) latest.set(WorldSnapshot.of(e, w.lastTickMillis(),
-                        story == null ? null : story.headline(), w::isAway));
-            });
-            return latest;
-        });
+        Function<GameServer, AtomicReference<WorldSnapshot>> snapshotOf = world ->
+                snapshots.computeIfAbsent(world, w -> watchWorld(dominion, w));
         Function<GameServer, AdminConsole> consoleOf = world -> consoles.computeIfAbsent(world, w ->
-                new AdminConsole(w, InputStream.nullInputStream(), captured, () -> running.set(false))
-                        .withStory(w == server ? dominion.story() : hub.storyOf(w))
-                        .withSaves(w == server ? dominion.saves() : hub.savesOf(w)));
+                consoleFor(dominion, w, captured, () -> running.set(false)));
         Supplier<String> lanUrl = inviteLink(ServerTui::lanAddress, port, System::nanoTime);
 
         Dashboard[] holder = new Dashboard[1];
@@ -137,7 +129,7 @@ public final class ServerTui {
                     @Override
                     public void cycleWorld(int delta) {
                         GameServer world = watch.cycle(worlds.get(), delta);
-                        holder[0].flash("Watching " + worldLabel(world == server, snapshotOf.apply(world).get().players()) + ".");
+                        holder[0].flash("Watching " + worldLabel(world.mode(), snapshotOf.apply(world).get().players()) + ".");
                     }
                 });
         holder[0] = dashboard;
@@ -159,14 +151,14 @@ public final class ServerTui {
                 consoles.keySet().retainAll(all);
                 GameServer drawn = watch.current(all);
                 if (hub != null) {
-                    dashboard.setWorlds(all.stream().map(w -> worldLabel(w == server, snapshotOf.apply(w).get().players())).toList(),
+                    dashboard.setWorlds(all.stream().map(w -> worldLabel(w.mode(), snapshotOf.apply(w).get().players())).toList(),
                             all.indexOf(drawn));
                 }
                 dashboard.setSnapshot(snapshotOf.apply(drawn).get());
                 dashboard.setCapacity(drawn.capacity());
                 dashboard.setPaused(pauseLabel(drawn.pause()));
                 // Read each frame, not from the snapshot: the lobby and results are paused, and a paused world doesn't tick.
-                dashboard.setHeadline(dominion.match() == null ? null : dominion.match().headline());
+                dashboard.setHeadline(headlineOf(dominion, drawn));
                 // A drawing bug skips the frame; a terminal that's gone (IOException) closes the Dominion as before.
                 drawSafely(() -> {
                     try {
@@ -189,6 +181,56 @@ public final class ServerTui {
         System.exit(0);
     }
 
+    /** Every world the dashboard can draw, in the Worlds line's order: on a hub the free-for-all, the match world, the campaigns. */
+    static List<GameServer> worldsOf(Dominion dominion) {
+        return dominion.hub() == null ? List.of(dominion.server()) : dominion.hub().worlds();
+    }
+
+    /**
+     * The latest snapshot of {@code world} for the dashboard, kept current from now on. A match world is
+     * taken from its steps, since its lobby and results are paused and never tick; every other world from
+     * every second tick, with a campaign's chapter.
+     */
+    static AtomicReference<WorldSnapshot> watchWorld(Dominion dominion, GameServer world) {
+        StoryDirector story = world == dominion.server() ? dominion.story()
+                : dominion.hub() == null ? null : dominion.hub().storyOf(world);
+        AtomicReference<WorldSnapshot> latest = new AtomicReference<>(WorldSnapshot.EMPTY);
+        if ("match".equals(world.mode())) {
+            int[] steps = {0};
+            world.addStepListener(() -> {
+                if (steps[0]++ % 2 == 0) latest.set(WorldSnapshot.of(world.engine(), world.lastTickMillis(), null, world::isAway));
+            });
+        } else {
+            world.addTickListener(e -> {
+                if (e.getTick() % 2 == 0) latest.set(WorldSnapshot.of(e, world.lastTickMillis(),
+                        story == null ? null : story.headline(), world::isAway));
+            });
+        }
+        return latest;
+    }
+
+    /**
+     * The console the dashboard's {@code :} types into while {@code world} is drawn: its own story and
+     * saves and, on a hub, the match world for {@code start} and {@code results} (docs/design/modes.md §11.7).
+     */
+    public static AdminConsole consoleFor(Dominion dominion, GameServer world, PrintStream out, Runnable onQuit) {
+        Hub hub = dominion.hub();
+        boolean own = world == dominion.server();
+        return new AdminConsole(world, InputStream.nullInputStream(), out, onQuit)
+                .withStory(own ? dominion.story() : hub == null ? null : hub.storyOf(world))
+                .withSaves(own ? dominion.saves() : hub == null ? null : hub.savesOf(world))
+                .withMatchWorld(hub == null ? null : hub.matchWorld());
+    }
+
+    /**
+     * The header's match headline while {@code drawn} is drawn: a {@code --match} server's always, a hub's
+     * only while its match world is the one drawn (as a campaign shows its chapter); null otherwise.
+     */
+    static String headlineOf(Dominion dominion, GameServer drawn) {
+        MatchDirector match = dominion.hub() == null ? dominion.match() : dominion.hub().matchOf(drawn);
+        return match == null ? null : match.headline();
+    }
+
     /**
      * The header's word for why the world is stopped, or null while it runs. Only a player's pause
      * has a name in {@code by}; every other reason is labelled without one, so a pause with no person
@@ -209,10 +251,16 @@ public final class ServerTui {
         };
     }
 
-    /** A world's name on the dashboard: {@code Free-for-all 2}, or {@code Campaign · Lin} after the player in it. */
-    static String worldLabel(boolean freeForAll, List<WorldSnapshot.PlayerRow> players) {
-        if (freeForAll) return "Free-for-all " + players.size();
-        return "Campaign · " + (players.isEmpty() ? "starting" : players.getFirst().name());
+    /**
+     * A world's name on the dashboard, by its mode: {@code Free-for-all 2} and {@code Match 3} by how many
+     * are in them, or {@code Campaign · Lin} after the player in it.
+     */
+    static String worldLabel(String mode, List<WorldSnapshot.PlayerRow> players) {
+        return switch (mode) {
+            case "free-for-all" -> "Free-for-all " + players.size();
+            case "match" -> "Match " + players.size();
+            default -> "Campaign · " + (players.isEmpty() ? "starting" : players.getFirst().name());
+        };
     }
 
     private static String mapName(ServerOptions options) {

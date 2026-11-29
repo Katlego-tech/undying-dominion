@@ -10,6 +10,9 @@ const MIN_ZOOM = 0.55;
 const MAX_ZOOM = 2.2;
 const FOLLOW_INSET = 0.25; // the camera follows once the necromancer is this close to an edge
 const WALK_KEYS = { w: [0, -1], a: [-1, 0], s: [0, 1], d: [1, 0] };
+
+/** A part of the necromancer's kit the campaign hasn't taught yet (state.you.locked). */
+const unlearned = (id) => (game.you?.locked ?? []).includes(id);
 const TAP_SLOP = 10;       // screen pixels a finger may wander and still count as a tap
 const HOLD_MS = 350;       // press this long without moving to box-select instead of pan
 const DOUBLE_TAP_MS = 300;
@@ -574,10 +577,11 @@ export function createInput(canvas, minimap, renderer) {
     switch (key) {
       case 'c': cmd.beginAttackMove(); break;
       // The necromancer's raise, explode and fuse keys are a commander's three abilities, so the hand never moves.
-      case 'r': if (playsNecromancer()) cmd.beginRaise(); else cmd.useAbility('BASIC'); break;
-      case 'x': if (playsNecromancer()) cmd.beginExplode(); else cmd.useAbility('SIGNATURE'); break;
-      case 'f': if (playsNecromancer()) cmd.fuse(); else cmd.useAbility('UTILITY'); break;
-      case 'b': if (playsNecromancer()) cmd.beginCollect(); break;
+      // A part the campaign hasn't taught yet has no button, so its key does nothing either.
+      case 'r': if (!playsNecromancer()) cmd.useAbility('BASIC'); else if (!unlearned('raise')) cmd.beginRaise(); break;
+      case 'x': if (!playsNecromancer()) cmd.useAbility('SIGNATURE'); else if (!unlearned('explode')) cmd.beginExplode(); break;
+      case 'f': if (!playsNecromancer()) cmd.useAbility('UTILITY'); else if (!unlearned('fuse')) cmd.fuse(); break;
+      case 'b': if (playsNecromancer() && !unlearned('explode')) cmd.beginCollect(); break;
       case 'enter': if (game.mode === 'explode-target') cmd.detonate(); break;
       case 'm': cmd.mend(); break;
       case 't': cmd.layTrap(); break;

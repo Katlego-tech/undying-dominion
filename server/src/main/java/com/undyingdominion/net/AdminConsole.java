@@ -32,6 +32,7 @@ public class AdminConsole implements Runnable {
     private final Runnable onQuit;
     private StoryDirector story;
     private SaveService saves;
+    private GameServer matchWorld;
 
     public AdminConsole(GameServer server, InputStream in, PrintStream out, Runnable onQuit) {
         this.server = server;
@@ -49,6 +50,16 @@ public class AdminConsole implements Runnable {
     /** Enables {@code save} and {@code saves}. */
     public AdminConsole withSaves(SaveService saves) {
         this.saves = saves;
+        return this;
+    }
+
+    /**
+     * Where {@code start} and {@code results} go when this console's own world runs no match: a hub's
+     * match world (docs/design/modes.md §11.7). Null, as on a hub with none, leaves them answering that
+     * this Dominion runs no matches.
+     */
+    public AdminConsole withMatchWorld(GameServer world) {
+        this.matchWorld = world;
         return this;
     }
 
@@ -124,10 +135,14 @@ public class AdminConsole implements Runnable {
                 }
             }
             case "start" -> {
-                if (!server.startMatch(out::println)) out.println(NO_MATCHES);
+                if (!server.startMatch(out::println) && (matchWorld == null || !matchWorld.startMatch(out::println))) {
+                    out.println(NO_MATCHES);
+                }
             }
             case "results" -> {
-                if (!server.matchResults(out::println)) out.println(NO_MATCHES);
+                if (!server.matchResults(out::println) && (matchWorld == null || !matchWorld.matchResults(out::println))) {
+                    out.println(NO_MATCHES);
+                }
             }
             case "save" -> save(argument);
             case "saves" -> printSaves();

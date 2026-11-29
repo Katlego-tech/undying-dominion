@@ -65,6 +65,7 @@ docker run -p 5050:5050 -v dominion-data:/data undying-dominion
 | | `--campaign` | none | Play a story campaign from a folder instead of a free-for-all (see Campaigns) |
 | | `--resume` | none | Carry on from a saved game instead (see Saving). Takes its campaign from the save, so it can't be combined with `--campaign` or `--map` |
 | | `--match` | off | Run timed matches of this many minutes, 1 to 60, on the `--map` (see Matches). Anything else is refused with `--match takes 1 to 60 minutes`, and with `--campaign` or `--resume` it's refused with `--match plays on a map; drop --campaign and --resume` |
+| | `--match-minutes` | `10` | On a plain start, the length of the match world's matches, 1 to 60; `0` runs no match world (see Matches). Anything else is refused with `--match-minutes takes 0 to 60 minutes`, and with `--match`, `--campaign`, `--resume` or `-m` it's refused with `--match-minutes is for a plain start, which runs every mode` |
 | | `--db` | `undying-dominion.db` | The SQLite file saved games and match results are kept in |
 | | `--grace` | `30` | Seconds a dropped player's place is kept for them to rejoin, 0 to 3600. `0` removes them as soon as their connection drops |
 
@@ -172,14 +173,18 @@ is always landscape: held upright, the page draws itself turned.
 Start the server with `--match <minutes>` and it runs matches instead of an open free-for-all:
 players gather in a lobby, fight a timed match on a fresh world, see the results, and go back to the
 lobby for the next one. A `--match` server is a dedicated match server on its `--map` (the default
-map when none is given), with no other modes. A plain start runs a match world beside its
-free-for-all (`--match-minutes`, 10 by default): the title screen's **Match** tile opens its lobby,
-and reads *Under way* or *Results* while it can't be joined. There, **Leave to title** in the lobby and
-on the results, or the match bar's **Leave** (after a confirm; you're out of that match), goes back
-to the title screen. In the browser, the lobby lists every player with their
+map when none is given), with no other modes. In the browser, the lobby lists every player with their
 commander and a ready mark, with **Ready** and **Pick another**; a running match shows its clock, your
 place and score, the leader, your rise and every commander's score; and the match ends with the
 final-blow highlight and the results.
+
+A plain start runs matches too, beside the free-for-all: its **match world** is made at start-up on
+the default map, with its lobby open, and plays matches of `--match-minutes` (10 by default; `0`
+leaves it out). A `join` with `"mode": "match"` lands in its lobby, and everything below holds there
+as on a `--match` server. With no match world, that join answers `Matches are off on this server`.
+The title screen's **Match** tile opens its lobby, and reads *Under way* or *Results* while it
+can't be joined. There, **Leave to title** in the lobby and on the results, or the match bar's
+**Leave** (after a confirm; you're out of that match), goes back to the title screen.
 
 ```bash
 java -jar target/undying-dominion-0.1.0-SNAPSHOT-jar-with-dependencies.jar --match 10
@@ -232,7 +237,7 @@ series off both hosts' `results`.
 ### Playing a match from a bot
 
 1. Connect to `ws://<host>:<port>/ws` and send `join` with a `name` and a `commander` (an id from
-   `GET /roster`). Keep the `welcome`'s `token` for `rejoin`.
+   `GET /roster`), and on a plain start `"mode": "match"`. Keep the `welcome`'s `token` for `rejoin`.
 2. Every `state` carries `match`. While `match.phase` is `lobby`, send
    `{"command":"ready","ready":true}`. You can send it straight after `join`: it is applied once the
    join has landed, and the latest value sent wins. `{"command":"ready","ready":false}` stands down.
@@ -260,7 +265,7 @@ your network by itself.
 3. **Start the server on your PC** as usual (`java -jar …`). While it runs, it announces itself on the
    network every 2 s (UDP port 5001; `--no-beacon` turns that off).
 4. **Open Undying Dominion on the phone.** Your PC is listed under *Find a Dominion* with the modes
-   it offers (*Free-for-all · Campaign* on a plain start) and how many are playing; tap it. The app
+   it offers (*Free-for-all · Campaign · Match* on a plain start) and how many are playing; tap it. The app
    remembers it, so next time it's one tap on **Rejoin**.
 
 If nothing is listed, the phone and PC aren't on the same network, or the Wi-Fi keeps devices apart
@@ -276,12 +281,12 @@ Started in a terminal, the server takes over the window with a live dashboard:
 - **Necromancers:** level, soul, legion, kills and deaths for each player.
 - **Log:** joins, leaves, warnings and the output of your commands.
 - **Header:** the port, the tick time, a link other players on your network can open, and who has
-  paused the world, when someone has. A campaign shows its chapter there, and a match server its
-  headline instead: `Match · {phase} · {m:ss} · {leader} {score}`, for example
+  paused the world, when someone has. A campaign shows its chapter there, and a match server (or, on
+  a plain start, the match world while it's the one drawn) its headline instead: `Match · {phase} · {m:ss} · {leader} {score}`, for example
   `Match · running · 4:12 · Vesper 7`, with the match clock (the full length in the lobby, the time
   to the lobby in `over`).
-- **Worlds** (on a plain start): every world running, the free-for-all first and then each player's
-  campaign, with the one drawn marked: `Worlds  ▸ Free-for-all 2 · Campaign · Lin`. Press `[` or `]`
+- **Worlds** (on a plain start): every world running, the free-for-all first, then the match world,
+  then each player's campaign, with the one drawn marked: `Worlds  ▸ Free-for-all 2 · Match 3 · Campaign · Lin`. Press `[` or `]`
   to watch another. The panels, purging and console commands all follow the world drawn.
 
 | Key | Action |
@@ -297,7 +302,9 @@ The dashboard needs a terminal of at least 94 x 26, or 94 x 27 on a plain start 
 a service, a container without `-t`), or with `--plain`, the server runs a plain line console instead,
 reading the same commands plus `quit` from standard input.
 
-On a match server, `start` starts the match from the lobby, ready or not. It answers
+On a match server, `start` starts the match from the lobby, ready or not. On a plain start, `start`
+and `results` work from any world's console and go to the match world; the plain console says so
+as it starts: `* Matches of 10 minutes in the match world: players ready up in its lobby, or type start.` It answers
 `A match needs at least 2 commanders` with fewer seated, and `A match is already under way` outside
 the lobby. `results` prints the last 10 recorded matches, oldest first, so the newest is the last block
 printed and stays in view at the bottom of the dashboard's log pane:
@@ -313,7 +320,8 @@ printed and stays in view at the bottom of the dashboard's log pane:
 
 Each match reads when (in the server's time zone), map, length, and the winner or `drawn`, then
 every player's score, kills, commanders destroyed (`commanders`) and whether they were still in. With none it prints
-`No matches recorded.` Elsewhere both answer `This Dominion is not running matches.`
+`No matches recorded.` Elsewhere (a campaign server, or a plain start with `--match-minutes 0`) both
+answer `This Dominion is not running matches.`
 
 ## Web API
 
@@ -324,9 +332,13 @@ so the API can't be used to see through the fog.
 
 - the free-for-all, with how full it is;
 - the campaign, with its saves to continue (or why there's none);
-- matches, which aren't open yet on a plain start (a `--match` server runs them; see Matches).
+- the match world, with its phase and whether a join would be taken now, for example
+  `{"id":"match","open":true,"phase":"lobby","minutes":10,"players":1,"max":8,"endsIn":null}`. While a
+  match runs or its results show, `open` is false with `"reason":"A match is under way. Join when it ends"`
+  and `endsIn` counts that phase down; a full lobby gives `"reason":"No more space in this world"`; with
+  `--match-minutes 0` the entry is `{"id":"match","open":false,"reason":"Matches are off on this server"}`.
 
-A plain start runs every mode at once: one shared free-for-all, and a private world for each player
+A plain start runs every mode at once: one shared free-for-all, one match world, and a private world for each player
 who starts or continues the campaign. That world autosaves as `{name}-auto` when its player leaves.
 The campaign is read from `story/arc1` beside the server, or from `--campaign-folder <dir>`.
 `--max-campaigns <n>` (default 4) caps how many campaign worlds run at once.
@@ -525,7 +537,7 @@ The folder holds a `campaign.json` and the map files it names:
   },
   "chapters": [{
     "id": "nest", "title": "The Nest", "source": "Chapter one", "map": "maps/nest.properties",
-    "start": {"area": [2, 2, 5, 5], "soul": 100},
+    "start": {"area": [2, 2, 5, 5], "soul": 100, "level": 3},
     "briefing": ["Something is breeding under the hill."],
     "objective": {"kind": "KILL_BOSS", "unit": "SPIDER_QUEEN", "text": "Slay the Spider Queen"},
     "spawns": [{"unit": "CAVE_SPIDER", "area": [10, 2, 30, 20], "count": 12},
@@ -548,9 +560,22 @@ The folder holds a `campaign.json` and the map files it names:
   (`count`) or `SURVIVE` (`seconds`).
 - **Triggers** fire once: `AT_SECOND` (`seconds`), `BOSS_HP_BELOW` (`unit`, `percent`) or
   `TYPE_CLEARED` (`unit`, after it has appeared and every one has fallen). Each can `say` lines of
-  story and bring more `spawns`.
+  story, bring more `spawns`, and `unlock` locked summons and skills (below).
+- **The start** names the `area` where the necromancers rise, and optionally their `soul` (80 when
+  left out), a `level` and an `unlock` list. `level` (1 to 10) is a floor: a necromancer below it
+  is lifted to it as the chapter begins, with the xp that level takes, and one above it keeps their
+  level. A chapter that states none takes the highest of the chapters before it, so a host who
+  jumps to a later chapter gets the level the earlier ones set. `unlock` teaches locked summons
+  (unit type names) and skills (ability ids) from that chapter on, quietly. A trigger's `unlock`
+  teaches when it fires, with `You learned {label}.`, and is kept by every later chapter; a chapter
+  that is lost and started again has to fire it again. Until then the summon or skill is left out
+  of the command panel, and using it anyway says `{label} is not learned yet.`. What can be locked
+  is the campaign commander's `locked` list in `commanders/roster.json`, which names parts of its
+  own kit; the shipped necromancer locks nothing yet. Nothing about it is saved: a resumed save is
+  taught again from the campaign and the triggers it had fired.
 - **Spawns** are scattered across an `area` (kept clear of the start) or placed `at` exact tiles.
-  Loading fails on a creature placed inside a wall, so mistakes surface before anyone plays.
+  Loading fails on a creature placed inside a wall, a `level` outside 1 to 10, or an `unlock`
+  that names nothing locked, so mistakes surface before anyone plays.
 
 ## Saving
 

@@ -1,19 +1,29 @@
 package com.undyingdominion.tui;
 
+import com.undyingdominion.Dominion;
+import com.undyingdominion.ServerOptions;
+import com.undyingdominion.TestSocket;
+import com.undyingdominion.net.GameServer;
 import org.json.JSONObject;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 /** The dashboard's pause label, for every reason the world can stop (GameServer.currentPause). */
 class ServerTuiTest {
@@ -88,9 +98,69 @@ class ServerTuiTest {
     void aWorldIsLabelledByItsModeAndWhoIsInIt() {
         WorldSnapshot.PlayerRow lin = new WorldSnapshot.PlayerRow(1, "Lin", "#5eead4", 1, 0, 0, 10, 0, 10, 0, 0, 0, true, false);
 
-        assertEquals("Free-for-all 1", ServerTui.worldLabel(true, List.of(lin)));
-        assertEquals("Free-for-all 0", ServerTui.worldLabel(true, List.of()));
-        assertEquals("Campaign · Lin", ServerTui.worldLabel(false, List.of(lin)));
-        assertEquals("Campaign · starting", ServerTui.worldLabel(false, List.of()), "before its player is in");
+        WorldSnapshot.PlayerRow vesper = new WorldSnapshot.PlayerRow(2, "Vesper", "#f472b6", 1, 0, 0, 10, 0, 10, 0, 0, 0, true, false);
+        WorldSnapshot.PlayerRow corvin = new WorldSnapshot.PlayerRow(3, "Corvin", "#93c5fd", 1, 0, 0, 10, 0, 10, 0, 0, 0, true, false);
+
+        assertEquals("Free-for-all 1", ServerTui.worldLabel("free-for-all", List.of(lin)));
+        assertEquals("Free-for-all 0", ServerTui.worldLabel("free-for-all", List.of()));
+        assertEquals("Match 3", ServerTui.worldLabel("match", List.of(lin, vesper, corvin)));
+        assertEquals("Match 0", ServerTui.worldLabel("match", List.of()), "an empty lobby");
+        assertEquals("Campaign · Lin", ServerTui.worldLabel("campaign", List.of(lin)));
+        assertEquals("Campaign · starting", ServerTui.worldLabel("campaign", List.of()), "before its player is in");
+    }
+
+    @TempDir
+    Path dir;
+
+    @Test
+    void onAHubTheDashboardWatchesTheMatchWorldsPausedLobbyAndItsHeadline() throws Exception {
+        Path campaign = trialCampaign();
+        Dominion dominion = Dominion.raise(ServerOptions.parse(new String[] {"-p", "0", "--no-beacon", "--no-wild",
+                "--grace", "0", "--db", dir.resolve("hub.db").toString(), "--campaign-folder", campaign.toString(),
+                "--match-minutes", "1"}));
+        List<TestSocket> sockets = new ArrayList<>();
+        try {
+            GameServer matchWorld = dominion.hub().matchWorld();
+            AtomicReference<WorldSnapshot> lobby = ServerTui.watchWorld(dominion, matchWorld);
+            for (String name : List.of("Vesper", "Corvin")) {
+                TestSocket socket = TestSocket.open(dominion.server().port());
+                sockets.add(socket);
+                socket.send(new JSONObject().put("command", "join").put("name", name).put("mode", "match"));
+                socket.awaitType("welcome");
+            }
+            TestSocket lin = TestSocket.open(dominion.server().port());
+            sockets.add(lin);
+            lin.send(new JSONObject().put("command", "join").put("name", "Lin").put("mode", "campaign"));
+            lin.awaitType("welcome");
+
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
+            while (lobby.get().players().size() < 2) {
+                if (System.nanoTime() > deadline) fail("the paused lobby's snapshot never listed its players");
+                Thread.sleep(25);
+            }
+            assertEquals("lobby", matchWorld.pause().getString("reason"), "taken while the lobby is paused");
+            assertEquals("Match 2", ServerTui.worldLabel(matchWorld.mode(), lobby.get().players()));
+
+            List<GameServer> worlds = ServerTui.worldsOf(dominion);
+            assertEquals(List.of("free-for-all", "match", "campaign"), worlds.stream().map(GameServer::mode).toList(),
+                    "the Worlds line's order");
+            assertTrue(ServerTui.headlineOf(dominion, matchWorld).startsWith("Match · lobby · 1:00 · "),
+                    ServerTui.headlineOf(dominion, matchWorld));
+            assertNull(ServerTui.headlineOf(dominion, dominion.server()), "no headline while the free-for-all is drawn");
+            assertNull(ServerTui.headlineOf(dominion, worlds.get(2)), "nor a campaign world");
+        } finally {
+            sockets.forEach(TestSocket::abort);
+            dominion.close();
+        }
+    }
+
+    private Path trialCampaign() throws Exception {
+        Path source = Path.of(getClass().getResource("/campaigns/trial/campaign.json").toURI()).getParent();
+        Path campaign = dir.resolve("trial");
+        Files.createDirectories(campaign.resolve("maps"));
+        for (String file : List.of("campaign.json", "maps/yard.properties", "maps/hall.properties")) {
+            Files.copy(source.resolve(file), campaign.resolve(file));
+        }
+        return campaign;
     }
 }

@@ -4,7 +4,7 @@
 'use strict';
 
 const $ = (id) => document.getElementById(id);
-const MODES = { 'free-for-all': 'Free-for-all', campaign: 'Campaign' };
+const MODES = { 'free-for-all': 'Free-for-all', campaign: 'Campaign', match: 'Match' };
 const NOTHING_AFTER_MS = 8000;
 // window.Dominion is missing on an old system WebView: joining then goes by a link the app catches.
 const bridge = { send: (message) => window.Dominion?.postMessage(JSON.stringify(message)) };
@@ -34,7 +34,7 @@ function row(server) {
   name.textContent = server.name;
   const mode = document.createElement('span');
   mode.className = 'mode';
-  // A hub offers several modes: Free-for-all · Campaign (docs/design/modes.md §6 Beacon).
+  // A hub offers several modes: Free-for-all · Campaign · Match (docs/design/modes.md §6 Beacon, §11.7).
   mode.textContent = (server.modes ?? [server.mode]).map((m) => MODES[m] ?? m).join(' · ');
   const where = document.createElement('span');
   where.className = 'where';

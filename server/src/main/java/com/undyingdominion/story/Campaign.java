@@ -1,5 +1,8 @@
 package com.undyingdominion.story;
 
+import com.undyingdominion.game.Commander;
+import com.undyingdominion.game.Player;
+import com.undyingdominion.game.Roster;
 import com.undyingdominion.game.UnitType;
 import com.undyingdominion.world.GameMap;
 import com.undyingdominion.world.MapConfig;
@@ -10,7 +13,9 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * A story told as a sequence of chapters, each a map with its own creatures, waves, events and goal.
@@ -19,10 +24,34 @@ import java.util.List;
  */
 public record Campaign(String title, List<Chapter> chapters, Path folder) {
 
-    /** One playable chapter of the story. */
+    /**
+     * One playable chapter of the story. {@code startLevel} and {@code unlocked} are resolved forward as
+     * the campaign loads (docs/design/chapter-start.md §3): the highest {@code start.level} of this
+     * chapter and every one before it, and every {@code start.unlock} so far plus every earlier
+     * chapter's trigger unlocks.
+     */
     public record Chapter(String id, String title, String source, String mapFile, int[] startArea,
                           int startingSoul, List<String> briefing, Objective objective, List<Spawn> spawns,
-                          List<Trigger> triggers, List<String> victory, int timeLimitSeconds) {}
+                          List<Trigger> triggers, List<String> victory, int timeLimitSeconds,
+                          int startLevel, List<String> unlocked) {
+
+        public Chapter {
+            unlocked = List.copyOf(unlocked);
+        }
+
+        /** Today's shape, for tests: startLevel 1, unlocked nothing. */
+        public Chapter(String id, String title, String source, String mapFile, int[] startArea, int startingSoul,
+                       List<String> briefing, Objective objective, List<Spawn> spawns, List<Trigger> triggers,
+                       List<String> victory, int timeLimitSeconds) {
+            this(id, title, source, mapFile, startArea, startingSoul, briefing, objective, spawns, triggers,
+                    victory, timeLimitSeconds, 1, List.of());
+        }
+
+        private Chapter resolved(int level, List<String> learned) {
+            return new Chapter(id, title, source, mapFile, startArea, startingSoul, briefing, objective, spawns,
+                    triggers, victory, timeLimitSeconds, level, learned);
+        }
+    }
 
     /** What has to happen for the chapter to be won. */
     public record Objective(Kind kind, String text, String unitType, int count, int seconds) {
@@ -37,11 +66,27 @@ public record Campaign(String title, List<Chapter> chapters, Path folder) {
      * share of its life, or when every creature of a type has fallen. It can bring more creatures and
      * show a line of story.
      */
-    public record Trigger(When when, int seconds, String unitType, int percent, List<Spawn> spawns, List<String> say) {
+    public record Trigger(When when, int seconds, String unitType, int percent, List<Spawn> spawns, List<String> say,
+                          List<String> unlock) {
         public enum When { AT_SECOND, BOSS_HP_BELOW, TYPE_CLEARED }
+
+        public Trigger {
+            unlock = List.copyOf(unlock);
+        }
+
+        /** A trigger that teaches nothing. */
+        public Trigger(When when, int seconds, String unitType, int percent, List<Spawn> spawns, List<String> say) {
+            this(when, seconds, unitType, percent, spawns, say, List.of());
+        }
     }
 
+    /** Loads a campaign played with the shipped roster. */
     public static Campaign load(Path folder) throws IOException {
+        return load(folder, Roster.builtIn());
+    }
+
+    /** Loads a campaign whose {@code unlock} names are checked against {@code roster}'s campaign commanders. */
+    public static Campaign load(Path folder, Roster roster) throws IOException {
         Path file = folder.resolve("campaign.json");
         JSONObject json = new JSONObject(Files.readString(file));
 
@@ -55,6 +100,7 @@ public record Campaign(String title, List<Chapter> chapters, Path folder) {
         for (int i = 0; i < list.length(); i++) {
             chapters.add(chapter(list.getJSONObject(i)));
         }
+        chapters = resolveStartState(chapters, lockable(roster));
         Campaign campaign = new Campaign(json.getString("title"), List.copyOf(chapters), folder);
         campaign.validate();
         return campaign;
@@ -81,6 +127,41 @@ public record Campaign(String title, List<Chapter> chapters, Path folder) {
                 for (String name : chapter.objective().unitType().split(",")) UnitType.valueOf(name);
             }
         }
+    }
+
+    /**
+     * Carries each chapter's level floor and unlocks forward. Before this, a chapter's {@code startLevel}
+     * is its own {@code start.level} (0 when it states none) and its {@code unlocked} its own {@code start.unlock}.
+     */
+    private static List<Chapter> resolveStartState(List<Chapter> stated, Set<String> lockable) {
+        List<Chapter> resolved = new ArrayList<>();
+        int level = 1;
+        Set<String> learned = new LinkedHashSet<>();
+        Set<String> taughtByTriggers = new LinkedHashSet<>();
+        for (Chapter chapter : stated) {
+            List<String> named = new ArrayList<>(chapter.unlocked());
+            chapter.triggers().forEach(t -> named.addAll(t.unlock()));
+            for (String name : named) {
+                if (!lockable.contains(name)) {
+                    throw new IllegalArgumentException(chapter.id() + ": unlock " + name + " is not a locked summon or skill");
+                }
+            }
+            level = Math.max(level, chapter.startLevel());
+            learned.addAll(taughtByTriggers);
+            learned.addAll(chapter.unlocked());
+            resolved.add(chapter.resolved(level, List.copyOf(learned)));
+            chapter.triggers().forEach(t -> taughtByTriggers.addAll(t.unlock()));
+        }
+        return resolved;
+    }
+
+    /** Every name a campaign commander locks, which is all an {@code unlock} may name. */
+    private static Set<String> lockable(Roster roster) {
+        Set<String> names = new LinkedHashSet<>();
+        for (Commander commander : roster.all()) {
+            if (commander.campaignOnly()) names.addAll(commander.locked());
+        }
+        return names;
     }
 
     static List<Spawn> allSpawns(Chapter chapter) {
@@ -111,11 +192,16 @@ public record Campaign(String title, List<Chapter> chapters, Path folder) {
         JSONArray t = c.optJSONArray("triggers", new JSONArray());
         for (int i = 0; i < t.length(); i++) triggers.add(trigger(t.getJSONObject(i)));
         JSONObject start = c.getJSONObject("start");
-        return new Chapter(c.getString("id"), c.getString("title"), c.optString("source", ""),
+        String id = c.getString("id");
+        int level = start.optInt("level", 0);
+        if (start.has("level") && (level < 1 || level > Player.MAX_LEVEL)) {
+            throw new IllegalArgumentException(id + ": start.level must be 1 to " + Player.MAX_LEVEL + ", got " + start.get("level"));
+        }
+        return new Chapter(id, c.getString("title"), c.optString("source", ""),
                 c.getString("map"), ints(start.getJSONArray("area")), start.optInt("soul", 80),
                 strings(c.optJSONArray("briefing")), objective(c.getJSONObject("objective")),
                 spawns(c.optJSONArray("spawns")), List.copyOf(triggers), strings(c.optJSONArray("victory")),
-                c.optInt("timeLimitSeconds", 0));
+                c.optInt("timeLimitSeconds", 0), level, strings(start.optJSONArray("unlock")));
     }
 
     private static Objective objective(JSONObject o) {
@@ -126,7 +212,8 @@ public record Campaign(String title, List<Chapter> chapters, Path folder) {
     private static Trigger trigger(JSONObject t) {
         Trigger.When when = Trigger.When.valueOf(t.getString("when"));
         return new Trigger(when, t.optInt("seconds", 0), t.has("unit") ? t.getString("unit") : null,
-                t.optInt("percent", 0), spawns(t.optJSONArray("spawns")), strings(t.optJSONArray("say")));
+                t.optInt("percent", 0), spawns(t.optJSONArray("spawns")), strings(t.optJSONArray("say")),
+                strings(t.optJSONArray("unlock")));
     }
 
     private static List<Spawn> spawns(JSONArray array) {

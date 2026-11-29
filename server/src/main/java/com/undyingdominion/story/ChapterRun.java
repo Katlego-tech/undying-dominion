@@ -50,6 +50,7 @@ public class ChapterRun {
         this.random = random;
         this.ticksPerSecond = engine.getRules().ticksPerSecond();
         this.startTick = engine.getTick();
+        for (String name : chapter.unlocked()) engine.learn(name, false);
         int[] start = chapter.startArea();
         engine.setStartArea(start[0], start[1], start[2], start[3]);
         placeAll(chapter.spawns());
@@ -64,6 +65,11 @@ public class ChapterRun {
         this.startTick = state.startTick();
         creatures.addAll(state.creatures());
         for (int index : state.firedTriggers()) fired.add(chapter.triggers().get(index));
+        // What's learned isn't saved: it's the chapter's start state and what its fired triggers taught.
+        for (String name : chapter.unlocked()) engine.learn(name, false);
+        for (Trigger trigger : fired) {
+            for (String name : trigger.unlock()) engine.learn(name, false);
+        }
         seenTypes.addAll(state.seenTypes());
         pendingLines.addAll(state.pendingLines());
         kills = state.kills();
@@ -106,6 +112,7 @@ public class ChapterRun {
             if (!fired.contains(trigger) && due(trigger)) {
                 fired.add(trigger);
                 placeAll(trigger.spawns());
+                for (String name : trigger.unlock()) engine.learn(name, true);
                 pendingLines.addAll(trigger.say());
             }
         }

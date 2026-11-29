@@ -11,6 +11,7 @@ import java.net.http.WebSocket;
 import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** A campaign played over a real WebSocket: briefing, objective in the state, victory, next chapter. */
@@ -86,6 +87,65 @@ class StoryAcceptanceTest {
                 && !m.getJSONObject("you").isNull("necromancerId") && socket.collect(0).isEmpty());
         assertEquals(1, back.getJSONObject("you").getInt("legion"), "the skeleton came through both jumps");
         assertEquals(level, back.getJSONObject("you").getInt("level"));
+    }
+
+    @Test
+    void aJumpToALaterChapterAppliesEverythingTaughtBefore() throws Exception {
+        StoryDirector director = new StoryDirector(KitFixture.campaign(), new Random(4));
+        server = new GameServer(director.firstEngine(), 4);
+        server.start(0);
+        director.attach(server);
+        socket = TestSocket.join(server.port(), "Vesper");
+        socket.awaitType("state", m -> m.has("story"));
+        assertFalse(server.engine().hasLearned("LICH"));
+
+        server.runOnLoop(() -> director.jumpTo(3));
+
+        JSONObject vault = socket.awaitState(m -> m.getJSONObject("story").getInt("chapter") == 3
+                && !m.getJSONObject("you").isNull("necromancerId"));
+        assertEquals(10, vault.getJSONObject("you").getInt("level"), "chapter 1's floor, carried to chapter 3");
+        assertEquals(4500, vault.getJSONObject("you").getInt("xp"));
+        assertTrue(server.engine().hasLearned(KitFixture.SKILL), "chapter 2's start unlock");
+        assertTrue(server.engine().hasLearned("LICH"), "chapter 2's trigger unlock, though that trigger never fired here");
+    }
+
+    @Test
+    void aRejoinNeitherLiftsAgainNorRetellsWhatWasLearned() throws Exception {
+        StoryDirector director = new StoryDirector(KitFixture.campaign(), new Random(4));
+        server = new GameServer(director.firstEngine(), 4);
+        server.start(0);
+        director.attach(server);
+        socket = TestSocket.join(server.port(), "Vesper");
+        JSONObject welcome = socket.awaitType("welcome");
+        int id = welcome.getInt("playerId");
+        socket.awaitState(m -> !m.getJSONObject("you").isNull("necromancerId"));
+        // Played with the kit fixture's necromancer, which has the Lich locked; then taught it, as a trigger does.
+        server.runOnLoop(() -> {
+            server.engine().getPlayer(id).pick(KitFixture.necromancer());
+            server.engine().getPlayer(id).rise();
+        });
+        socket.awaitState(m -> m.getJSONObject("you").getJSONArray("locked").toList().contains("LICH"));
+        server.runOnLoop(() -> server.engine().learn("LICH", true));
+        JSONObject before = socket.awaitNotice("You learned Lich.");
+        com.undyingdominion.game.Player player = server.engine().getPlayer(id);
+
+        socket.abort();
+        socket = TestSocket.rejoin(server.port(), welcome.getString("token"));
+        assertEquals(id, socket.awaitType("welcome").getInt("playerId"));
+        JSONObject after = socket.awaitState(m -> true);
+        java.util.List<JSONObject> later = socket.collect(1500);
+
+        assertTrue(player == server.engine().getPlayer(id), "the rejoin claimed the same player; nothing joined anew");
+        for (String field : java.util.List.of("level", "xp", "legionCap")) {
+            assertEquals(before.getJSONObject("you").getInt(field), after.getJSONObject("you").getInt(field), field);
+        }
+        assertEquals(java.util.List.of(KitFixture.SKILL), after.getJSONObject("you").getJSONArray("locked").toList(),
+                "the Lich stays learned; Grave Shield is taught only from the crypt on");
+        java.util.List<JSONObject> all = new java.util.ArrayList<>(later);
+        all.add(after);
+        assertFalse(all.stream().filter(m -> m.getString("type").equals("state"))
+                        .anyMatch(m -> m.getJSONObject("you").getJSONArray("notices").toList().contains("You learned Lich.")),
+                "what was learned isn't announced again");
     }
 
     @Test

@@ -14,6 +14,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Queue;
 import java.util.Random;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Predicate;
@@ -59,6 +61,12 @@ public class GameEngine {
     private final Abilities abilities = new Abilities(this);
     /** Each player's sight, worked out at most once a tick, for units deciding whether they notice a stealthed enemy. */
     private final Map<Integer, Visibility> sightThisTick = new HashMap<>();
+    /**
+     * Locked summons and skills this world has been taught (docs/design/chapter-start.md §3). Per world, not
+     * per player, and never saved: a chapter's run teaches them again from the campaign and its fired triggers.
+     * Read by the snapshot as well as the loop.
+     */
+    private final Set<String> learned = ConcurrentHashMap.newKeySet();
 
     private record Scheduled(int unitId, Status status, int magnitude, int ticks, long atTick, int sourceUnitId) {}
 
@@ -160,6 +168,7 @@ public class GameEngine {
         Commander commander = join.commander() != null ? join.commander() : Roster.builtIn().necromancer();
         Player player = new Player(join.playerId(), join.name(), color, rules.startingSoul(), commander);
         player.setPicked(join.picked());
+        player.raiseTo(rules.startLevel());
         players.put(player.getId(), player);
         spawnCommander(player);
         player.notice("Welcome to the Dominion, " + player.getName() + ".");
@@ -184,7 +193,12 @@ public class GameEngine {
     }
 
     private void restore(Player player, Command.Restore restore) {
+        // The soul is the chapter's start.soul from the join; restoreProgress caps it at the carried level,
+        // so it's set again once the floor has lifted the cap (docs/design/chapter-start.md §3: soul untouched).
+        int soul = player.getSoul();
         player.restoreProgress(restore.level(), restore.xp(), restore.kills(), restore.deaths());
+        // Lifted before the legion is placed, so the lifted cap lets all of it rise.
+        if (player.raiseTo(rules.startLevel())) player.setSoul(soul);
         player.restoreOssuary(restore.ossuary());
         Unit necromancer = commanderOf(player);
         if (necromancer == null) return;
@@ -233,6 +247,10 @@ public class GameEngine {
         Commander commander = player.commander();
         if (!commander.retinue().contains(type)) {
             player.notice(type.label + " doesn't answer to " + commander.name() + ".");
+            return;
+        }
+        if (isLocked(player, type.name())) {
+            player.notice(type.label + " is not learned yet.");
             return;
         }
         Unit necromancer = commanderOf(player);
@@ -289,6 +307,7 @@ public class GameEngine {
     }
 
     private void raise(Player player, int corpseId) {
+        if (refusedAsLocked(player, "raise")) return;
         Corpse corpse = corpses.get(corpseId);
         if (corpse == null) {
             player.notice("That corpse has already gone.");
@@ -344,6 +363,7 @@ public class GameEngine {
      * a few. Nothing is spent until the blast is sure to go off.
      */
     private void explode(Player player, Command.Explode order) {
+        if (refusedAsLocked(player, "explode")) return;
         Unit necromancer = commanderOf(player);
         if (necromancer == null) {
             player.notice("The dead cannot detonate the dead.");
@@ -445,7 +465,9 @@ public class GameEngine {
     }
 
     /** Takes a corpse within raising range into the ossuary, to detonate later and elsewhere. */
+    /** Collecting only serves Corpse Explosion, so the explode lock covers it. */
     private void collect(Player player, int corpseId) {
+        if (refusedAsLocked(player, "explode")) return;
         Corpse corpse = corpses.get(corpseId);
         if (corpse == null) {
             player.notice("That corpse has already gone.");
@@ -474,6 +496,7 @@ public class GameEngine {
      * expire into one that counts and never does.
      */
     private void fuse(Player player, List<Integer> unitIds) {
+        if (refusedAsLocked(player, "fuse")) return;
         List<Unit> selected = ownedUnits(player, unitIds).stream()
                 .filter(u -> u.getType() == UnitType.SKELETON_WARRIOR && !u.isRooted())
                 .toList();
@@ -1261,6 +1284,53 @@ public class GameEngine {
         return false;
     }
 
+    // ------------------------------------------------------------------ what a campaign has taught
+
+    /**
+     * Teaches a locked name (a unit type name or an ability id) to this world. With {@code tell}, each player
+     * whose commander had it locked hears "You learned {label}."; a name already learned changes nothing.
+     */
+    public void learn(String name, boolean tell) {
+        if (!learned.add(name) || !tell) return;
+        for (Player player : players.values()) {
+            Commander commander = player.commander();
+            if (commander.locked().contains(name)) player.notice("You learned " + labelOf(commander, name) + ".");
+        }
+    }
+
+    /**
+     * Whether this world has been taught the name, whoever's kit locks it. No game code needs it: the
+     * tests use it to read what the world has learned where no player's kit locks the name, as after a
+     * resume, whose players are always the shipped necromancer.
+     */
+    public boolean hasLearned(String name) {
+        return learned.contains(name);
+    }
+
+    public boolean isLocked(Player player, String name) {
+        return player.commander().locked().contains(name) && !learned.contains(name);
+    }
+
+    /** The player's commander's locked names not yet learned, in roster order; [] for none. */
+    public List<String> lockedFor(Player player) {
+        return player.commander().locked().stream().filter(name -> !learned.contains(name)).toList();
+    }
+
+    /** The necromancer's own actions are kit abilities, so a lock on one holds on its command too. */
+    private boolean refusedAsLocked(Player player, String abilityId) {
+        if (!isLocked(player, abilityId)) return false;
+        player.notice(labelOf(player.commander(), abilityId) + " is not learned yet.");
+        return true;
+    }
+
+    private static String labelOf(Commander commander, String name) {
+        for (UnitType type : commander.retinue()) {
+            if (type.name().equals(name)) return type.label;
+        }
+        Ability ability = commander.ability(name);
+        return ability != null ? ability.label() : name;
+    }
+
     // ------------------------------------------------------------------ saving
 
     /** Everything needed to rebuild this world, between ticks. Loop thread only. */
@@ -1283,7 +1353,11 @@ public class GameEngine {
         engine.nextTrapId = state.nextTrapId();
         List<Integer> area = state.startArea();
         if (area != null) engine.startArea = new int[]{area.get(0), area.get(1), area.get(2), area.get(3)};
-        for (PlayerState player : state.players()) engine.players.put(player.id(), Player.restore(player));
+        for (PlayerState saved : state.players()) {
+            Player player = Player.restore(saved);
+            player.raiseTo(rules.startLevel());
+            engine.players.put(player.getId(), player);
+        }
         // Placed in the order they were created, as addUnit and stepTo would have filled the occupancy.
         for (UnitState saved : state.units()) {
             Unit unit = Unit.restore(saved);
