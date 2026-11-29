@@ -1,11 +1,13 @@
 import {
-  game, selectedUnits, myNecromancer, playsNecromancer, label, aimedAbility, blastOf, explodeStage,
+  game, selectedUnits, myNecromancer, playsNecromancer, label, aimedAbility, blastOf, explodeStage, colorOf,
 } from './state.js';
 import * as cmd from './commands.js';
 import {
   SLOTS, SLOT_KEYS, familyOf, statusName, describePassive,
 } from './kits.js';
-import { openRiseAs, risingAs } from './picker.js';
+import {
+  openRiseAs, risingAs, openLobbyPick, closeRiseAs,
+} from './picker.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -157,6 +159,7 @@ export function updateHud() {
   }
 
   $('selection').innerHTML = describeSelection(selected);
+  updateMatch();
   updateScoreboard();
   updateObjective();
 
@@ -165,6 +168,9 @@ export function updateHud() {
   updateOssuary();
 
   $('fallen').hidden = alive || !!game.paused || risingAs();
+  // In a match the first fall uses the one rise, so the fall you rise from is always the last.
+  $('fallen-lead').hidden = !!game.match;
+  $('fallen-last').hidden = !game.match;
   showPause();
   if (!alive) {
     $('respawn-in').textContent = Math.ceil(you.respawnIn / (1000 / game.tickMs));
@@ -259,7 +265,8 @@ function updateStatuses() {
 
 /** While fallen in the free-for-all: who you'll rise as, and the button to pick another. */
 function updateRising() {
-  const offered = Object.keys(game.kits).length > 0;
+  // A match fields the commander picked in the lobby: no picking another on a fall (mockups/matches-last-rise.png).
+  const offered = Object.keys(game.kits).length > 0 && !game.match;
   $('rise-as').hidden = !offered;
   const next = game.you.next ? game.kits[game.you.next] : null;
   $('rising').hidden = !next;
@@ -289,6 +296,10 @@ function describeSelection(selected) {
 }
 
 function updateScoreboard() {
+  if (game.match) {
+    matchScoreboard(game.match);
+    return;
+  }
   const rows = [...game.players].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
   const key = JSON.stringify(rows);
   if (key === lastScoreboard) return;
@@ -433,6 +444,9 @@ function showPause() {
   document.body.classList.toggle('paused', shown);
   // The server only lets a lone player in a campaign save, so the form only shows then.
   $('save-form').hidden = !shown || !game.story || game.players.length !== 1;
+  // Only the host stops a match, and only the host's console sets it going again (matches.md §12 #6).
+  $('resume-button').hidden = !!game.match;
+  document.querySelector('#paused .paused-hint').hidden = !!game.match;
   if (!shown) return;
   $('paused-by').textContent = paused.reason === 'host'
     ? 'The keeper of the Dominion has stopped the world.'
@@ -529,4 +543,292 @@ function updateObjective() {
   $('objective-text').textContent = story.outcome === 'WON' ? 'Chapter complete' : story.objective;
   const marked = story.stragglers?.length ? ' · marked on the minimap' : '';
   $('objective-progress').textContent = story.progress + marked;
+}
+
+// ---------------------------------------------------------------- a match
+
+// docs/design/matches.md §6 Client as amended by §12, drawn in mockups/matches-*.png: the lobby, the
+// match bar over the standings, the last-rise card (above), the out banner, the final-blow highlight
+// and the results, all read from state.match.
+
+/** MatchRules.minPlayers: the server refuses to start with fewer, and doesn't send the number. */
+const MIN_PLAYERS = 2;
+const CHECK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+const AWAY_TITLE = 'Connection lost. Their place is kept for a while.';
+
+let seatsKey = '';
+let resultsKey = '';
+let wasOut = false;
+/** The draw notice, word for word, so the results name the players the server drew. */
+let drawnNotice = null;
+
+const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+const ordinal = (n) => `${n}${['th', 'st', 'nd', 'rd'][(n % 100 > 10 && n % 100 < 14) || n % 10 > 3 ? 0 : n % 10]}`;
+const names = (list) => (list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`);
+
+/** "Morrow, the Hexer" for a commander id, or empty for none or an unknown one. */
+function kitLine(id) {
+  const kit = id ? game.kits[id] : null;
+  return kit ? `${kit.name}, ${kit.title}` : '';
+}
+
+function swatch(playerId) {
+  const el = document.createElement('span');
+  el.className = 'swatch';
+  const color = colorOf(playerId);
+  el.style.background = color;
+  el.style.color = color;
+  return el;
+}
+
+/** Hears the match's notices that the results need: the draw is named by the server. */
+export function matchNotice(text) {
+  if (text.startsWith('The match is drawn between ')) drawnNotice = text;
+}
+
+/** Where an error goes in the lobby: under its buttons. Returns whether it was shown there. */
+export function lobbyError(text) {
+  if (game.match?.phase !== 'lobby') return false;
+  $('lobby-error').textContent = text;
+  return true;
+}
+
+export function initMatch() {
+  $('ready-button').addEventListener('click', () => {
+    const m = game.match;
+    if (m?.phase !== 'lobby') return;
+    $('lobby-error').textContent = '';
+    game.send({ command: 'ready', ready: !m.you.ready });
+  });
+  $('pick-button').addEventListener('click', () => {
+    const m = game.match;
+    if (m?.phase !== 'lobby') return;
+    $('lobby-error').textContent = '';
+    // A new pick is a new choice to make: you stand down until you ready again.
+    if (m.you.ready) game.send({ command: 'ready', ready: false });
+    openLobbyPick(m.standings.find((row) => row.id === game.playerId)?.commander ?? game.commander?.id);
+  });
+}
+
+function updateMatch() {
+  const m = game.match;
+  const phase = m?.phase ?? null;
+  const playing = phase === 'running' || phase === 'sudden-death';
+  const out = playing && m.you.out;
+  const highlighting = phase === 'over' && !!m.finalBlow && m.highlightFor > 0;
+  const results = phase === 'over' && !highlighting;
+  const body = document.body.classList;
+  body.toggle('match', !!m);
+  body.toggle('lobby', phase === 'lobby');
+  body.toggle('out', out);
+  body.toggle('over', phase === 'over');
+  body.toggle('results', results);
+  $('lobby').hidden = phase !== 'lobby';
+  // The bar stays through the highlight, faded with the HUD and stopped where the match ended (as drawn).
+  $('match-bar').hidden = !playing && !highlighting;
+  $('out-banner').hidden = !out;
+  $('highlight').hidden = !highlighting;
+  $('hud').classList.toggle('faded', highlighting);
+  $('results').hidden = !results;
+  document.querySelector('#scores h2').textContent = m || !playsNecromancer() ? 'Commanders' : 'Necromancers';
+  // Pick another's picker belongs to the lobby: the match beginning closes it.
+  if (phase !== 'lobby' && $('join').classList.contains('lobby-pick')) closeRiseAs();
+
+  // Out for good: nothing to follow, so the camera is the player's to move.
+  if (out && !wasOut) game.camera.follow = false;
+  wasOut = out;
+  if (phase !== 'over') {
+    drawnNotice = null;
+    resultsKey = '';
+  }
+  if (phase !== 'lobby') $('lobby-error').textContent = '';
+
+  if (phase === 'lobby') updateLobby(m);
+  if (playing) updateBar(m);
+  // The standings sit just under the bar, however tall sudden death's contenders make it.
+  const bar = $('match-bar');
+  $('scores').style.top = bar.hidden ? '' : `${bar.offsetTop + bar.offsetHeight + 14}px`;
+  if (highlighting) updateHighlight(m);
+  if (results) updateResults(m);
+}
+
+function updateLobby(m) {
+  $('lobby-minutes').textContent = `${m.minutes} minute${m.minutes === 1 ? '' : 's'}`;
+  const key = JSON.stringify(m.standings.map((r) => [r.id, r.name, r.ready, r.away, r.commander, colorOf(r.id)]));
+  if (key !== seatsKey) {
+    seatsKey = key;
+    $('seats').replaceChildren(...m.standings.map((row) => {
+      const li = document.createElement('li');
+      li.className = `seat${row.id === game.playerId ? ' me' : ''}${row.away ? ' away' : ''}`;
+      const who = document.createElement('span');
+      who.className = 'who';
+      const name = document.createElement('b');
+      name.textContent = row.name;
+      const kit = document.createElement('small');
+      kit.textContent = kitLine(row.commander) || '—';
+      who.append(name, kit);
+      const away = document.createElement('span');
+      if (row.away) {
+        away.className = 'away-tag';
+        away.textContent = 'away';
+        away.title = AWAY_TITLE;
+      }
+      const mark = document.createElement('span');
+      mark.className = `ready-mark${row.ready ? ' on' : ''}`;
+      mark.setAttribute('role', 'img');
+      mark.setAttribute('aria-label', row.ready ? 'Ready' : 'Not ready');
+      mark.innerHTML = row.ready ? CHECK : '';
+      li.append(swatch(row.id), who, away, mark);
+      return li;
+    }));
+  }
+  // Everyone connected must be ready, and at least two seated: whichever is further off is the wait.
+  const unready = m.standings.filter((row) => !row.away && !row.ready).length;
+  const short = Math.max(MIN_PLAYERS - m.standings.length, unready);
+  $('lobby-wait').textContent = short > 0 ? `Waiting for ${short} more commander${short === 1 ? '' : 's'}` : '';
+  const me = m.standings.find((row) => row.id === game.playerId);
+  const button = $('ready-button');
+  button.setAttribute('aria-pressed', String(m.you.ready));
+  button.textContent = m.you.ready ? 'Not ready' : 'Ready';
+  // Ready waits on a pick (matches.md §12 #3); standing down never does.
+  button.disabled = !m.you.ready && !me?.commander;
+}
+
+function updateBar(m) {
+  const sudden = m.phase === 'sudden-death';
+  $('match-bar').classList.toggle('sudden', sudden);
+  $('mb-clock').textContent = clock(Math.max(0, m.endsIn ?? 0));
+  $('mb-clock').setAttribute('aria-label', sudden ? 'Sudden death time left' : 'Time left');
+  $('mb-phase').hidden = !sudden;
+  const pip = $('mb-pip');
+  const risen = m.you.risesLeft <= 0;
+  pip.classList.toggle('used', risen);
+  pip.title = risen ? 'Your rise is used' : 'One rise left';
+  pip.setAttribute('aria-label', pip.title);
+  const place = m.standings.findIndex((row) => row.id === game.playerId) + 1;
+  $('mb-place').textContent = place > 0 ? ordinal(place) : '—';
+  $('mb-score').textContent = m.you.score;
+  $('mb-lead').hidden = sudden;
+  $('mb-contenders').hidden = !sudden;
+  if (sudden) {
+    const key = m.contenders.join();
+    const box = $('mb-contenders');
+    if (box.dataset.key !== key) {
+      box.dataset.key = key;
+      box.replaceChildren(...m.contenders.map((id) => {
+        const el = document.createElement('span');
+        el.append(swatch(id), m.standings.find((row) => row.id === id)?.name ?? '');
+        return el;
+      }));
+    }
+  } else if (m.standings.length) {
+    const lead = m.standings[0];
+    const sw = $('mb-lead-swatch');
+    sw.style.background = colorOf(lead.id);
+    sw.style.color = colorOf(lead.id);
+    $('mb-lead-name').textContent = lead.name;
+    $('mb-lead-score').textContent = lead.score;
+  }
+}
+
+/** The standings under the bar: score where the free-for-all shows kills / deaths, out players struck. */
+let matchScoreKey = '';
+function matchScoreboard(m) {
+  const key = JSON.stringify(m.standings.map((r) => [r.id, r.name, r.score, r.in, r.away, colorOf(r.id)]));
+  if (key === matchScoreKey) return;
+  matchScoreKey = key;
+  lastScoreboard = '';
+  $('score-list').replaceChildren(...m.standings.map((row) => {
+    const li = document.createElement('li');
+    li.className = `${row.id === game.playerId ? 'me' : ''} ${row.in ? '' : 'fallen'} ${row.away ? 'away' : ''}`;
+    const who = document.createElement('span');
+    who.className = 'who';
+    who.textContent = row.name;
+    li.append(swatch(row.id), who);
+    if (row.away) {
+      const away = document.createElement('span');
+      away.className = 'away-tag';
+      away.textContent = 'away';
+      away.title = AWAY_TITLE;
+      li.append(away);
+    }
+    const score = document.createElement('span');
+    score.className = 'score';
+    score.textContent = row.score;
+    li.append(score);
+    return li;
+  }));
+}
+
+function updateHighlight(m) {
+  const blow = m.finalBlow;
+  // Built once per blow, so a screen reader announces the status once.
+  const key = `${m.winner}|${blow.by}|${blow.victim}|${blow.tick}`;
+  if ($('highlight').dataset.key === key) return;
+  $('highlight').dataset.key = key;
+  $('highlight-winner').textContent = m.winner ?? '';
+  const line = $('highlight-blow');
+  const bold = (text) => {
+    const b = document.createElement('b');
+    b.textContent = text;
+    return b;
+  };
+  if (blow.by) line.replaceChildren(bold(blow.by), ' fells ', bold(blow.victim));
+  else line.replaceChildren(bold(blow.victim), ' falls');
+}
+
+/** The win notice's words (matches.md §6 Messages), for the results' heading. */
+function headline(m) {
+  if (m.draw) {
+    if (drawnNotice) return drawnNotice;
+    // Joined back during the results, after the notice: the players still in, or those level on top.
+    const top = m.standings[0]?.score;
+    const level = m.standings.filter((row) => row.score === top);
+    const drawn = level.some((row) => row.in) ? m.standings.filter((row) => row.in) : level;
+    return `The match is drawn between ${names(drawn.map((row) => row.name))}.`;
+  }
+  const winner = m.standings.find((row) => row.name === m.winner);
+  const alone = winner?.in && m.standings.every((row) => row === winner || !row.in);
+  return alone ? `${m.winner} is the last one standing.` : `${m.winner} wins the match with ${winner?.score ?? 0}.`;
+}
+
+function updateResults(m) {
+  $('results-in').textContent = Math.max(0, m.endsIn ?? 0);
+  $('results-box').classList.toggle('draw', !!m.draw);
+  // The winner's row first, then the rest by score; a draw stays in score order (matches.md §12 #5).
+  const rows = m.draw ? m.standings : [
+    ...m.standings.filter((row) => row.name === m.winner),
+    ...m.standings.filter((row) => row.name !== m.winner),
+  ];
+  const text = headline(m);
+  const key = JSON.stringify([text, rows]);
+  if (key === resultsKey) return;
+  const first = !resultsKey;
+  resultsKey = key;
+  $('results-headline').textContent = text;
+  $('results-rows').replaceChildren(...rows.map((row) => {
+    const tr = document.createElement('tr');
+    tr.className = `${row.id === game.playerId ? 'me' : ''}${row.name === m.winner && !m.draw ? ' winner' : ''}`;
+    const whoCell = document.createElement('td');
+    const who = document.createElement('span');
+    who.className = 'who';
+    const label = document.createElement('span');
+    const name = document.createElement('b');
+    name.textContent = row.name;
+    const kit = document.createElement('small');
+    kit.textContent = kitLine(row.commander);
+    label.append(name, kit);
+    who.append(swatch(row.id), label);
+    whoCell.append(who);
+    const cell = (value, className = '') => {
+      const td = document.createElement('td');
+      if (className) td.className = className;
+      td.textContent = value;
+      return td;
+    };
+    tr.append(whoCell, cell(row.score, 'score'), cell(row.kills), cell(row.commanderKills),
+      cell(row.in ? 'In' : 'Out', `state ${row.in ? 'in' : 'out'}`));
+    return tr;
+  }));
+  if (first) $('results-box').focus();
 }

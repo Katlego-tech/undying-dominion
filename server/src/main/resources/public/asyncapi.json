@@ -812,7 +812,7 @@
       },
       "pause": {
         "name": "pause",
-        "summary": "Pause the world for everyone.",
+        "summary": "Pause the world for everyone. On a match server it is refused in every phase with `A match can't be paused`; only the host's console pauses a match.",
         "payload": {
           "type": "object",
           "properties": {
@@ -834,7 +834,7 @@
       },
       "resume": {
         "name": "resume",
-        "summary": "Set the world running again, however it was paused by hand.",
+        "summary": "Set the world running again, however it was paused by hand. On a match server it is refused with `A match can't be resumed`; only the host's console resumes a match.",
         "payload": {
           "type": "object",
           "properties": {
@@ -1923,7 +1923,9 @@
                 "Names are 1 to 16 letters, digits, spaces, _ or -",
                 "A match is under way. Join when it ends",
                 "The match has already begun",
-                "Pick a commander first"
+                "Pick a commander first",
+                "A match can't be paused",
+                "A match can't be resumed"
               ]
             }
           },

@@ -42,6 +42,34 @@
       </div>
     </section>
 
+    <!-- A match (docs/design/matches.md §6 Client, §12; mockups/matches-*.png): the clock bar over the
+         standings, the lobby panel and the out banner. hud.js fills them from state.match. -->
+    <section class="panel match-bar" id="match-bar" aria-label="Match" hidden>
+      <div class="mb-top">
+        <span class="mb-clock" id="mb-clock" role="timer" aria-label="Time left">0:00</span>
+        <span class="mb-phase" id="mb-phase" hidden>Sudden death</span>
+        <span class="mb-rise"><span class="pip" id="mb-pip" role="img"></span></span>
+      </div>
+      <div class="mb-row">
+        <span class="mb-you"><span class="label">You</span><span><b id="mb-place"></b> · <span id="mb-score"></span></span></span>
+        <span class="mb-lead" id="mb-lead"><span class="label">Leader</span><span class="who"><span class="swatch" id="mb-lead-swatch"></span><b id="mb-lead-name"></b> <span id="mb-lead-score"></span></span></span>
+        <span class="mb-contenders" id="mb-contenders" aria-label="Contenders" hidden></span>
+      </div>
+    </section>
+
+    <section class="panel lobby" id="lobby" aria-labelledby="lobby-title" hidden>
+      <header class="lobby-head"><h2 id="lobby-title">Match</h2><span class="mins" id="lobby-minutes"></span></header>
+      <ol class="seats" id="seats"></ol>
+      <p class="lobby-wait" id="lobby-wait" aria-live="polite"></p>
+      <div class="lobby-actions">
+        <button type="button" class="ready-button" id="ready-button" aria-pressed="false">Ready</button>
+        <button type="button" class="pick-button" id="pick-button">Pick another</button>
+      </div>
+      <p class="error" id="lobby-error" role="alert"></p>
+    </section>
+
+    <div class="panel out-banner" id="out-banner" role="status" hidden>You are out. Watching the match.</div>
+
     <section class="panel scores" id="scores">
       <h2>Necromancers</h2>
       <ol id="score-list"></ol>
@@ -127,10 +155,27 @@
   <div class="overlay" id="fallen" hidden>
     <div class="fallen-box">
       <h2>You have fallen</h2>
-      <p>Your legion crumbles to bone. You rise again in <b id="respawn-in">6</b>s.</p>
+      <p><span id="fallen-lead">Your legion crumbles to bone. </span>You rise again in <b id="respawn-in">6</b>s.<span id="fallen-last" hidden> This is your last rise.</span></p>
       <p class="rising" id="rising" hidden></p>
       <button type="button" class="rise-as" id="rise-as" hidden>Rise as…</button>
     </div>
+  </div>
+
+  <div class="highlight" id="highlight" role="status" hidden>
+    <h2>Last one standing</h2>
+    <p class="winner" id="highlight-winner"></p>
+    <p class="blow" id="highlight-blow"></p>
+  </div>
+
+  <div class="overlay results" id="results" hidden>
+    <section class="panel results-box" id="results-box" tabindex="-1" aria-labelledby="results-title">
+      <h2 id="results-title"><svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h10v3a5 5 0 0 1-4 4.9V14h3v3H8v-3h3v-3.1A5 5 0 0 1 7 6zM4 4h2v2a3 3 0 0 0 1 2.2L5.6 9.6A5 5 0 0 1 4 6zm16 0v2a5 5 0 0 1-1.6 3.6L17 8.2A3 3 0 0 0 18 6V4zM6 19h12v2H6z"/></svg><span id="results-headline"></span></h2>
+      <table class="standings">
+        <thead><tr><th scope="col"><span class="visually-hidden">Player</span></th><th scope="col">Score</th><th scope="col">Kills</th><th scope="col">Commander kills</th><th scope="col"><span class="visually-hidden">In or out</span></th></tr></thead>
+        <tbody id="results-rows"></tbody>
+      </table>
+      <p class="results-foot" id="results-foot" aria-live="off">Back to the lobby in <b id="results-in"></b>s</p>
+    </section>
   </div>
 
   <div class="overlay join title-screen" id="title" hidden>

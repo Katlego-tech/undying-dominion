@@ -173,8 +173,10 @@ Start the server with `--match <minutes>` and it runs matches instead of an open
 players gather in a lobby, fight a timed match on a fresh world, see the results, and go back to the
 lobby for the next one. A `--match` server is a dedicated match server on its `--map` (the default
 map when none is given), with no other modes. The title screen's Match tile is not open yet, so
-players reach a match server by its address. The browser client has no lobby, ready or results
-screens yet, so for now a match is started by bots or by the host's `start`.
+players reach a match server by its address. In the browser, the lobby lists every player with their
+commander and a ready mark, with **Ready** and **Pick another**; a running match shows its clock, your
+place and score, the leader, your rise and every commander's score; and the match ends with the
+final-blow highlight and the results.
 
 ```bash
 java -jar target/undying-dominion-0.1.0-SNAPSHOT-jar-with-dependencies.jar --match 10
@@ -209,6 +211,10 @@ java -jar target/undying-dominion-0.1.0-SNAPSHOT-jar-with-dependencies.jar --mat
   tile. The out notice comes at once, and **the win notice follows when the highlight ends**. With no
   final blow (a win on score, a draw, or a player leaving), the win notice comes at once. The results
   show for 20 seconds, then a fresh lobby opens with `Back to the lobby. Ready up for the next match.`
+- **No pausing.** A player's `pause` is refused in every phase of a match with
+  `A match can't be paused`, and the browser has no pause button there. The host's console `pause`
+  still stops the world, and only the console's `resume` lifts it: a player's `resume` is refused
+  with `A match can't be resumed`.
 - **Results** are recorded in the `--db` file, one row per match: when, the map, how long it ran,
   the winner (none for a draw) and every player's standing. The host's `results` lists the last 10.
 
@@ -374,7 +380,9 @@ comes back. Rejoining while another socket still holds your place moves you to t
 the old one is closed with the reason `Taken up in another window`. Once the grace runs out, or
 the host purges you, the token stops working.
 
-Any player can `pause` the world for everyone, and any player can `resume` it. A pause also lifts
+Any player can `pause` the world for everyone, and any player can `resume` it. On a match server a
+player's `pause` is refused in every phase with `A match can't be paused`, and a player's `resume` with
+`A match can't be resumed`; the host's console `pause` and `resume` still work. A pause also lifts
 when the player who paused leaves, which for a dropped connection is when their grace runs out. `reading` reports a story card opening and closing. A lone
 player reading pauses the world until the card is closed, but with others in the game it runs on.
 `dismiss` lets units go from your legion to free their slots. They crumble to nothing: no corpse,
@@ -453,7 +461,7 @@ The server sends four kinds of message:
   `Join the Dominion first`, `You have already joined`, `No commander called WIZARD`,
   `The Necromancer walks only in the campaign`, `The campaign is played as the Necromancer`, `Too many of you in this world` (name
   taken), `A match is under way. Join when it ends` (a `join` while a match runs or its results show), `Pick a commander first`,
-  `The match has already begun`, `No more space in this world` (server full) or `That session has ended. Join again` (a
+  `The match has already begun`, `A match can't be paused`, `A match can't be resumed`, `No more space in this world` (server full) or `That session has ended. Join again` (a
   `rejoin` whose token is unknown, expired or purged). After a refused `join` or `rejoin`, the
   socket stays open, so you can send `join` on it.
 

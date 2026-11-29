@@ -80,6 +80,8 @@ export function gather(showMarker) {
 
 /** Pauses the world for everyone, or resumes it if a player or the host paused it. */
 export function togglePause() {
+  // A player can't pause a match, in any phase (docs/design/matches.md §12 #6).
+  if (game.match) return;
   if (!game.paused) game.send({ command: 'pause' });
   else if (!['story', 'lobby', 'over'].includes(game.paused.reason)) game.send({ command: 'resume' });
 }
