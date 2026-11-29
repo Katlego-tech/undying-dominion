@@ -29,8 +29,14 @@ class ServerTuiTest {
     }
 
     @Test
+    void aMatchsLobbyAndResultsHaveLabels() {
+        assertEquals("the match lobby", ServerTui.pauseLabel(pause("lobby", null)));
+        assertEquals("the match results", ServerTui.pauseLabel(pause("over", null)));
+    }
+
+    @Test
     void anUnknownReasonWithoutANameStillLabelsInsteadOfCrashing() {
-        assertEquals("lobby", ServerTui.pauseLabel(pause("lobby", null)));
+        assertEquals("thaw", ServerTui.pauseLabel(pause("thaw", null)));
     }
 
     @Test

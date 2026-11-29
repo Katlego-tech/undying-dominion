@@ -16,7 +16,7 @@ public class Main {
             options = ServerOptions.parse(args);
         } catch (IllegalArgumentException e) {
             System.err.println(e.getMessage());
-            System.err.println("Usage: [-p port] [-m map.properties | --campaign folder | --resume save] [--db saves.db]"
+            System.err.println("Usage: [-p port] [-m map.properties | --campaign folder | --resume save] [--match minutes] [--db saves.db]"
                     + " [-mc max-players] [--grace seconds] [--seed n] [--no-wild] [--plain]");
             System.exit(2);
             return;
@@ -39,6 +39,8 @@ public class Main {
                 dominion.map().getWidth(), dominion.map().getHeight(), dominion.map().getObstacles().size(),
                 options.maxPlayers());
         if (dominion.story() != null) System.out.println("* Campaign: " + dominion.story().campaign().title());
+        if (dominion.match() != null) System.out.println("* Matches of " + options.matchMinutes()
+                + (options.matchMinutes() == 1 ? " minute" : " minutes") + ": players ready up in the lobby, or type start.");
         System.out.printf("* Open http://localhost:%d to play. Type help for console commands.%n", dominion.server().port());
 
         Runtime.getRuntime().addShutdownHook(new Thread(dominion::close));

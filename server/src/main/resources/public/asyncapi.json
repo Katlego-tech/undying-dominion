@@ -1467,7 +1467,7 @@
                     "description": "CAST only: the ability's radius."
                   }
                 },
-                "description": "ATTACK: a hits b, from x,y to x2,y2. DEATH, SUMMON, RAISE, FUSE, MEND, TRAP_SET, TRAP_SPRUNG: unit a at x,y. LEVEL_UP: player a reached level b. EXPLOSION: player a, radius b, at x,y. CAST: unit a cast `ability` from x,y at unit b (0 for a tile or itself) on tile x2,y2, over `radius`."
+                "description": "ATTACK: a hits b, from x,y to x2,y2. DEATH: unit a at x,y, the kill credited to player b (0 for nobody). SUMMON, RAISE, FUSE, MEND, TRAP_SET, TRAP_SPRUNG: unit a at x,y. LEVEL_UP: player a reached level b. EXPLOSION: player a, radius b, at x,y. CAST: unit a cast `ability` from x,y at unit b (0 for a tile or itself) on tile x2,y2, over `radius`."
               },
               "description": "What happened this tick, where you could see it. Empty while paused."
             },

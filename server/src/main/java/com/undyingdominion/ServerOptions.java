@@ -28,6 +28,7 @@ public class ServerOptions {
     private String hubCampaignFolder;
     private int maxCampaigns = 4;
     private int beaconPort = Beacon.DEFAULT_PORT;
+    private int matchMinutes;
 
     /** Options built in code rather than read from the command line. */
     public static ServerOptions of(int port, int maxPlayers, String mapLocation, Long seed, boolean wildCreatures) {
@@ -64,8 +65,12 @@ public class ServerOptions {
                 case "--campaign-folder" -> options.hubCampaignFolder = value(args, ++i, flag);
                 case "--max-campaigns" -> options.maxCampaigns = range(value(args, ++i, flag), flag, 0, 32);
                 case "--beacon-port" -> options.beaconPort = range(value(args, ++i, flag), flag, 1, 65535);
+                case "--match" -> options.matchMinutes = matchMinutes(value(args, ++i, flag));
                 default -> throw new IllegalArgumentException("Unknown option: " + flag);
             }
+        }
+        if (options.matchMinutes > 0 && (options.campaignFolder != null || options.resume != null)) {
+            throw new IllegalArgumentException("--match plays on a map; drop --campaign and --resume");
         }
         if (options.resume != null && (options.campaignFolder != null || options.mapGiven)) {
             throw new IllegalArgumentException("--resume takes its world from the save; drop --campaign and --map");
@@ -103,6 +108,16 @@ public class ServerOptions {
         throw new IllegalArgumentException("--grace takes 0 to 3600 seconds");
     }
 
+    private static int matchMinutes(String raw) {
+        try {
+            int minutes = Integer.parseInt(raw);
+            if (minutes >= 1 && minutes <= 60) return minutes;
+        } catch (NumberFormatException e) {
+            // refused below, like a value out of range
+        }
+        throw new IllegalArgumentException("--match takes 1 to 60 minutes");
+    }
+
     private static long parseLong(String raw, String flag) {
         try {
             return Long.parseLong(raw);
@@ -129,11 +144,13 @@ public class ServerOptions {
     /** Whether the Dominion announces itself on the LAN for the Android app (docs/design/android.md). */
     public boolean beacon()       { return beacon; }
     public int beaconPort()       { return beaconPort; }
+    /** The length of each match with {@code --match}, 1 to 60 minutes; 0 when this Dominion runs no matches. */
+    public int matchMinutes()     { return matchMinutes; }
     /**
-     * A plain start is a hub, every mode at once (docs/design/modes.md); a campaign, a resume or a map
-     * of the host's own gives a single-mode server, as before.
+     * A plain start is a hub, every mode at once (docs/design/modes.md); a campaign, a resume, a map
+     * of the host's own or {@code --match} gives a single-mode server, as before.
      */
-    public boolean hub()          { return campaignFolder == null && resume == null && !mapGiven; }
+    public boolean hub()          { return campaignFolder == null && resume == null && !mapGiven && matchMinutes == 0; }
     /** Where a hub reads its campaign: --campaign-folder, else story/arc1 beside the server or one level up. */
     public Path hubCampaignFolder() {
         if (hubCampaignFolder != null) return Path.of(hubCampaignFolder);

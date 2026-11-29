@@ -10,6 +10,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import java.util.function.IntSupplier;
 import java.util.function.LongSupplier;
+import java.util.function.Supplier;
 
 /**
  * Every joined player's seat, connected or away, and the names they hold. The table is its own
@@ -66,7 +67,19 @@ final class SeatTable {
      */
     synchronized Joined join(ClientConnection connection, String name, IntSupplier newPlayerId,
                              Consumer<Seat> onSeated) throws ProtocolException {
+        return join(connection, name, newPlayerId, () -> null, onSeated);
+    }
+
+    /**
+     * As above, first asking {@code gate} under the lock: null lets the join in, anything else refuses
+     * it with that message before any seat or id is taken. Whatever swaps the world under this lock
+     * (a match beginning) is then either wholly before the question or wholly after the join.
+     */
+    synchronized Joined join(ClientConnection connection, String name, IntSupplier newPlayerId,
+                             Supplier<String> gate, Consumer<Seat> onSeated) throws ProtocolException {
         if (!connection.isOpen()) return null;
+        String refusal = gate.get();
+        if (refusal != null) throw new ProtocolException(refusal);
         expireLocked();
         boolean wasHeld = heldId != null;
         String seatName = wasHeld ? heldName : name;

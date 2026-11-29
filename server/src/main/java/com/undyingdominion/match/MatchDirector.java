@@ -1,0 +1,591 @@
+package com.undyingdominion.match;
+
+import com.undyingdominion.game.Commander;
+import com.undyingdominion.game.GameEngine;
+import com.undyingdominion.game.GameEvent;
+import com.undyingdominion.game.GameRules;
+import com.undyingdominion.game.Player;
+import com.undyingdominion.game.Unit;
+import com.undyingdominion.net.GameServer;
+import com.undyingdominion.net.SnapshotWriter;
+import com.undyingdominion.persistence.MatchDao;
+import com.undyingdominion.world.GameMap;
+import com.undyingdominion.world.Position;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import java.util.Set;
+
+/**
+ * Runs matches on a Dominion started with {@code --match} (docs/design/matches.md): a lobby where
+ * players gather and ready up, a timed match on a fresh world where every enemy unit destroyed
+ * scores and each commander rises once, sudden death for a tie at the top, the results, and back to
+ * the lobby.
+ *
+ * <p>Everything here runs on the game loop thread: from the tick listener (a match world advancing),
+ * the step listener (counting the lobby and the results, which are paused), or tasks run on the loop.
+ * Only {@link #phase} and {@link #headline} are read from other threads.
+ */
+public final class MatchDirector {
+
+    public enum Phase { LOBBY, RUNNING, SUDDEN_DEATH, OVER }
+
+    /** What a moment in a match decides (§5, "Deciding the winner"). */
+    enum Ending { PLAYING, LAST_STANDING, ON_SCORE, SUDDEN_DEATH, DRAW }
+
+    /** A decision: the winner's name for a win; the contenders, or the players drawn, in standings order. */
+    record Verdict(Ending ending, String winner, List<String> players) {}
+
+    /** By score, then those still in, then by name (§6, {@code standings}). */
+    static final Comparator<Standing> STANDINGS_ORDER = Comparator.comparingInt(Standing::score).reversed()
+            .thenComparing(standing -> !standing.in())
+            .thenComparing(Standing::name, String.CASE_INSENSITIVE_ORDER);
+
+    static final String JOINS_CLOSED = "A match is under way. Join when it ends";
+    static final String ALREADY_BEGUN = "The match has already begun";
+    static final String PICK_FIRST = "Pick a commander first";
+    static final String TOO_FEW = "A match needs at least 2 commanders";
+    static final String UNDER_WAY = "A match is already under way";
+    static final String BACK_TO_LOBBY = "Back to the lobby. Ready up for the next match.";
+
+    private static final Logger log = LoggerFactory.getLogger(MatchDirector.class);
+
+    /** A player's line while the match is on: their standing and the commander shown beside it. */
+    private record Line(int id, Standing standing, String commander) {}
+
+    /** A commander on the field at the end of the last tick, to tell where it fell. */
+    private record Fielded(int unitId, Position at) {}
+
+    private final GameMap homeMap;
+    private final MatchRules rules;
+    private final MatchDao results;
+    private final String host;
+    private final Random random;
+    private GameServer server;
+
+    private volatile Phase phase = Phase.LOBBY;
+    private volatile String headline = "";
+    /** When the match or sudden-death clock runs out, in the match world's ticks. */
+    private long phaseEndsAtTick = -1;
+    private long startedAtTick;
+    /** The results, and the highlight within them, counted in loop steps, since the world is paused. */
+    private int overSteps;
+    private int highlightSteps;
+    private final Set<Integer> ready = new HashSet<>();
+    private final Set<Integer> out = new HashSet<>();
+    private final Set<Integer> contenders = new LinkedHashSet<>();
+    private String winner;
+    private boolean draw;
+    private FinalBlow finalBlow;
+    /** The win, told once the highlight has played. */
+    private String announcement;
+    /** Players who left the match, kept as they stood when they went. */
+    private final Map<Integer, Line> leavers = new LinkedHashMap<>();
+    private final Map<Integer, Integer> fallsSeen = new HashMap<>();
+    private final Map<Integer, Fielded> fielded = new HashMap<>();
+    /** Who was seated as the match began, by id, for a leaver whose join into it hadn't landed. */
+    private final Map<Integer, Line> starting = new HashMap<>();
+
+    /** {@code host} names this Dominion in the results: its {@code --map} file's name. */
+    public MatchDirector(GameMap homeMap, MatchRules rules, MatchDao results, String host, Random random) {
+        this.homeMap = homeMap;
+        this.rules = rules;
+        this.results = results;
+        this.host = host;
+        this.random = random;
+    }
+
+    /** The lobby world, before any server exists. */
+    public GameEngine firstEngine() {
+        return lobbyWorld();
+    }
+
+    /** Starts directing once the server is up: the tick and step listeners, the match status, ready, the join gate. */
+    public void attach(GameServer server) {
+        this.server = server;
+        server.setMatch(this::status);
+        server.setReadyHandler(this::ready);
+        server.setJoinGate(() -> phase == Phase.LOBBY ? null : JOINS_CLOSED);
+        server.setSeesAll(this::isOut);
+        server.setMatchPause(() -> switch (phase) {
+            case LOBBY -> "lobby";
+            case OVER -> "over";
+            case RUNNING, SUDDEN_DEATH -> null;
+        });
+        server.setMatchStart(this::start);
+        server.addTickListener(this::update);
+        server.addStepListener(this::step);
+        // The listener runs before the player's Leave is queued, so the task still finds them in the world.
+        server.addLeaveListener(playerId -> server.runOnLoop(() -> left(playerId)));
+        publishHeadline();
+        log.info("Matches of {} on {}: the lobby is open", minutes(rules.minutes()), host);
+    }
+
+    /** A player readies up, or stands down, in the lobby. Loop thread, once their join has landed. */
+    public void ready(int playerId, boolean ready) {
+        Player player = server.engine().getPlayer(playerId);
+        if (player == null) return;
+        if (phase != Phase.LOBBY) {
+            server.sendTo(playerId, SnapshotWriter.error(ALREADY_BEGUN));
+        } else if (ready && !player.hasPicked()) {
+            server.sendTo(playerId, SnapshotWriter.error(PICK_FIRST));
+        } else if (ready) {
+            this.ready.add(playerId);
+        } else {
+            this.ready.remove(playerId);
+        }
+    }
+
+    /** The host's {@code start}: begins the match from the lobby, ready or not. Loop thread; returns the console line. */
+    public String start() {
+        if (phase != Phase.LOBBY) return UNDER_WAY;
+        if (seated() < rules.minPlayers()) return TOO_FEW;
+        return begin();
+    }
+
+    public Phase phase() {
+        return phase;
+    }
+
+    /** Whether the player is out of this match, and so watches the whole map. Loop thread. */
+    public boolean isOut(int playerId) {
+        return out.contains(playerId);
+    }
+
+    /** {@code Match · {phase} · {m:ss} · {leader} {score}}, for the dashboard. Safe from any thread. */
+    public String headline() {
+        return headline;
+    }
+
+    // ------------------------------------------------------------------ the rules, as tested in MatchDirectorTest
+
+    /** Rises a player still has: one at the start, none once they have fallen, risen, or had it used up. */
+    static int risesLeft(MatchRules rules, int risen, int fallen) {
+        return Math.max(0, rules.rises() - Math.max(risen, fallen));
+    }
+
+    /** Whether a fall just now was the last: the commander is down and no rise is coming. */
+    static boolean fallsOut(Player player) {
+        return player.getNecromancerId() == null && player.getRespawnAtTick() < 0;
+    }
+
+    /** {@code A}, {@code A and B}, {@code A, B and C}. */
+    static String names(List<String> names) {
+        if (names.size() <= 1) return String.join("", names);
+        return String.join(", ", names.subList(0, names.size() - 1)) + " and " + names.getLast();
+    }
+
+    /** What the standings decide in this phase, in the order of §5. */
+    static Verdict judge(Phase phase, List<Standing> standings, Set<String> contenders, boolean timeUp) {
+        List<Standing> order = standings.stream().sorted(STANDINGS_ORDER).toList();
+        List<Standing> in = order.stream().filter(Standing::in).toList();
+        if (phase == Phase.SUDDEN_DEATH) {
+            List<Standing> fighting = in.stream().filter(s -> contenders.contains(s.name())).toList();
+            if (fighting.size() == 1) return won(Ending.LAST_STANDING, fighting.getFirst());
+            if (fighting.isEmpty()) return new Verdict(Ending.DRAW, null,
+                    namesOf(order.stream().filter(s -> contenders.contains(s.name())).toList()));
+            return timeUp ? new Verdict(Ending.DRAW, null, namesOf(fighting)) : new Verdict(Ending.PLAYING, null, List.of());
+        }
+        if (in.size() == 1) return won(Ending.LAST_STANDING, in.getFirst());
+        if (!in.isEmpty() && !timeUp) return new Verdict(Ending.PLAYING, null, List.of());
+        int top = order.isEmpty() ? 0 : order.getFirst().score();
+        List<Standing> tied = order.stream().filter(s -> s.score() == top).toList();
+        if (tied.size() == 1) return won(Ending.ON_SCORE, tied.getFirst());
+        List<Standing> tiedIn = tied.stream().filter(Standing::in).toList();
+        if (tiedIn.size() >= 2) return new Verdict(Ending.SUDDEN_DEATH, null, namesOf(tiedIn));
+        if (tiedIn.size() == 1) return won(Ending.ON_SCORE, tiedIn.getFirst());
+        return new Verdict(Ending.DRAW, null, namesOf(tied));
+    }
+
+    private static Verdict won(Ending ending, Standing winner) {
+        return new Verdict(ending, winner.name(), List.of());
+    }
+
+    private static List<String> namesOf(List<Standing> standings) {
+        return standings.stream().map(Standing::name).toList();
+    }
+
+    // ------------------------------------------------------------------ game loop thread
+
+    /** After every tick of a match world: falls, then whatever they or the clock decide. */
+    private void update(GameEngine engine) {
+        if (phase == Phase.RUNNING || phase == Phase.SUDDEN_DEATH) {
+            FinalBlow lastOut = null;
+            for (Player player : engine.getPlayers()) {
+                int seen = fallsSeen.getOrDefault(player.getId(), 0);
+                for (int fall = seen + 1; fall <= player.getDeaths(); fall++) {
+                    FinalBlow blow = fell(engine, player, fall == player.getDeaths() && fallsOut(player));
+                    if (blow != null) lastOut = blow;
+                }
+                fallsSeen.put(player.getId(), player.getDeaths());
+            }
+            remember(engine);
+            decide(engine, lastOut);
+        }
+    }
+
+    /** Once per loop step, paused or not: the lobby starts when everyone's ready, the results count down. */
+    private void step() {
+        if (phase == Phase.LOBBY && everyoneReady()) {
+            begin();
+        } else if (phase == Phase.OVER) {
+            if (highlightSteps > 0 && --highlightSteps == 0 && announcement != null) {
+                announce(announcement);
+                announcement = null;
+            }
+            if (--overSteps <= 0) toLobby();
+        }
+        publishHeadline();
+    }
+
+    private String begin() {
+        int players = seated();
+        GameEngine next = new GameEngine(homeMap, matchWorldRules(), random);
+        phase = Phase.RUNNING;
+        ready.clear();
+        clearMatch();
+        // Until the joins into the match world land, a leaver is only in the lobby world.
+        for (Player player : server.engine().getPlayers()) {
+            Commander fielding = player.nextCommander() != null ? player.nextCommander() : player.commander();
+            starting.put(player.getId(), new Line(player.getId(), new Standing(player.getName(), 0, 0, 0, false),
+                    fielding.id()));
+        }
+        startedAtTick = next.getTick();
+        phaseEndsAtTick = startedAtTick + (long) rules.minutes() * 60 * next.getRules().ticksPerSecond();
+        server.replaceEngine(next, false);
+        String begins = "The match begins: " + minutes(rules.minutes()) + ". Each commander rises once.";
+        // The players' joins into the match world land with the next tick; tell them once they have.
+        server.runAfterStep(() -> announce(begins));
+        log.info("The match begins: {} players, {}", players, minutes(rules.minutes()));
+        return begins;
+    }
+
+    /**
+     * A commander fell. Returns the final blow when the fall put the player out, or null. Players
+     * already out (everyone but the contenders in sudden death) fall without a word.
+     */
+    private FinalBlow fell(GameEngine engine, Player player, boolean last) {
+        if (out.contains(player.getId())) return null;
+        Fielded was = fielded.get(player.getId());
+        GameEvent death = was == null ? null : engine.getEvents().stream()
+                .filter(e -> e.kind() == GameEvent.Kind.DEATH && e.a() == was.unitId()).findFirst().orElse(null);
+        int byPlayerId = death == null ? 0 : death.b();
+        Position at = death != null ? new Position(death.x(), death.y()) : was != null ? was.at() : new Position(0, 0);
+        return fell(player.getId(), byPlayerId, at.x(), at.y(), last);
+    }
+
+    private FinalBlow fell(int playerId, int byPlayerId, int x, int y, boolean last) {
+        GameEngine engine = server.engine();
+        String name = engine.getPlayer(playerId).getName();
+        if (!last) {
+            announce(name + " has fallen. One rise left.");
+            return null;
+        }
+        out.add(playerId);
+        announce(name + " has fallen and is out.");
+        Player by = byPlayerId == 0 ? null : engine.getPlayer(byPlayerId);
+        log.info("{} is out of the match{}", name, by == null ? "" : ", felled by " + by.getName());
+        return new FinalBlow(name, by == null ? null : by.getName(), x, y, engine.getTick());
+    }
+
+    /** Whether the match goes on, goes to sudden death or is over. {@code lastOut} is this tick's final fall, if any. */
+    private void decide(GameEngine engine, FinalBlow lastOut) {
+        boolean timeUp = phaseEndsAtTick >= 0 && engine.getTick() >= phaseEndsAtTick;
+        List<Line> lines = lines();
+        Set<String> contenderNames = new HashSet<>();
+        for (Line line : lines) if (contenders.contains(line.id())) contenderNames.add(line.standing().name());
+        Verdict verdict = judge(phase, lines.stream().map(Line::standing).toList(), contenderNames, timeUp);
+        switch (verdict.ending()) {
+            case PLAYING -> { }
+            case SUDDEN_DEATH -> suddenDeath(idsOf(lines, verdict.players()));
+            case LAST_STANDING -> finish(verdict.winner(), lastOut, verdict.winner() + " is the last one standing.");
+            case ON_SCORE -> finish(verdict.winner(), null,
+                    verdict.winner() + " wins the match with " + scoreOf(lines, verdict.winner()) + ".");
+            case DRAW -> finish(null, null, "The match is drawn between " + names(verdict.players()) + ".");
+        }
+    }
+
+    /** Time is up with the top score shared: only these play on, with no rises; everyone else is out. */
+    private void suddenDeath(List<Integer> tied) {
+        GameEngine engine = server.engine();
+        phase = Phase.SUDDEN_DEATH;
+        contenders.clear();
+        contenders.addAll(tied);
+        phaseEndsAtTick = engine.getTick() + (long) rules.suddenDeathMinutes() * 60 * engine.getRules().ticksPerSecond();
+        List<String> names = new ArrayList<>();
+        int level = 0;
+        for (Line line : lines()) {
+            if (!contenders.contains(line.id())) continue;
+            names.add(line.standing().name());
+            level = line.standing().score();
+        }
+        for (Player player : engine.getPlayers()) {
+            player.useUpRises(rules.rises());
+            if (contenders.contains(player.getId()) || out.contains(player.getId())) continue;
+            out.add(player.getId());
+            player.setRespawnAtTick(-1);
+            for (Unit unit : engine.getUnits()) {
+                if (unit.getOwnerId() == player.getId()) unit.collapse();
+            }
+        }
+        announce("Time. " + names(names) + " are level on " + level + ". Sudden death: no rises, last one standing wins.");
+        log.info("Sudden death between {}", names(names));
+    }
+
+    /** The match is over: recorded at once, the win told now or, after a final blow, once the highlight has played. */
+    private void finish(String winner, FinalBlow blow, String notice) {
+        GameEngine engine = server.engine();
+        int perSecond = engine.getRules().ticksPerSecond();
+        List<Line> lines = lines();
+        phase = Phase.OVER;
+        this.winner = winner;
+        this.draw = winner == null;
+        this.finalBlow = blow;
+        highlightSteps = blow == null ? 0 : rules.highlightSeconds() * perSecond;
+        overSteps = highlightSteps + rules.resultsSeconds() * perSecond;
+        if (highlightSteps > 0) announcement = notice;
+        else announce(notice);
+        log.info(notice);
+
+        MatchResult result = new MatchResult(host, host, Instant.now(),
+                (int) ((engine.getTick() - startedAtTick) / perSecond), winner,
+                lines.stream().map(Line::standing).toList());
+        try {
+            results.record(result);
+        } catch (RuntimeException e) {
+            log.warn("Could not record the match: {}", e.getMessage());
+        }
+    }
+
+    /** A fresh lobby world, readiness reset, and everyone told. */
+    private void toLobby() {
+        phase = Phase.LOBBY;
+        ready.clear();
+        clearMatch();
+        server.replaceEngine(lobbyWorld(), false);
+        server.runAfterStep(() -> announce(BACK_TO_LOBBY));
+        log.info("Back to the lobby");
+    }
+
+    /** A seat gone for good. In a match, leaving counts as being out, and they keep the line they had. */
+    private void left(int playerId) {
+        ready.remove(playerId);
+        if (phase == Phase.LOBBY) return;
+        if (leavers.containsKey(playerId)) return;
+        Player player = server.engine().getPlayer(playerId);
+        if (player == null) {
+            // The step the match began: their join into the match world hasn't landed, nor anyone's,
+            // so they're kept as they started and this step's tick decides what their going means.
+            Line started = starting.get(playerId);
+            if (started == null || phase == Phase.OVER) return;
+            out.add(playerId);
+            leavers.put(playerId, started);
+            return;
+        }
+        if (phase == Phase.OVER) {
+            leavers.put(playerId, lineOf(player));
+            return;
+        }
+        out.add(playerId);
+        leavers.put(playerId, lineOf(player));
+        decide(server.engine(), null);
+    }
+
+    private void clearMatch() {
+        out.clear();
+        contenders.clear();
+        leavers.clear();
+        starting.clear();
+        fallsSeen.clear();
+        fielded.clear();
+        winner = null;
+        draw = false;
+        finalBlow = null;
+        announcement = null;
+        overSteps = 0;
+        highlightSteps = 0;
+    }
+
+    /** Every commander on the field now, so a fall next tick can be placed. */
+    private void remember(GameEngine engine) {
+        fielded.clear();
+        for (Player player : engine.getPlayers()) {
+            Integer id = player.getNecromancerId();
+            Unit commander = id == null ? null : engine.getUnit(id);
+            if (commander != null) fielded.put(player.getId(), new Fielded(commander.getId(), commander.getPosition()));
+        }
+    }
+
+    private boolean everyoneReady() {
+        if (ready.isEmpty() || seated() < rules.minPlayers()) return false;
+        for (Player player : server.engine().getPlayers()) {
+            if (!server.isAway(player.getId()) && !ready.contains(player.getId())) return false;
+        }
+        return true;
+    }
+
+    private int seated() {
+        int seated = 0;
+        for (Player player : server.engine().getPlayers()) if (!leavers.containsKey(player.getId())) seated++;
+        return seated;
+    }
+
+    private void announce(String notice) {
+        for (Player player : server.engine().getPlayers()) player.notice(notice);
+    }
+
+    // ------------------------------------------------------------------ what players see
+
+    /** The {@code match} object in this player's state (§6). */
+    private JSONObject status(int playerId) {
+        GameEngine engine = server.engine();
+        Player me = engine.getPlayer(playerId);
+        if (me == null) return null;
+        JSONArray standings = new JSONArray();
+        for (Line line : lines()) {
+            Standing s = line.standing();
+            standings.put(new JSONObject()
+                    .put("id", line.id())
+                    .put("name", s.name())
+                    .put("score", s.score())
+                    .put("kills", s.kills())
+                    .put("commanderKills", s.commanderKills())
+                    .put("in", s.in())
+                    .put("ready", ready.contains(line.id()))
+                    .put("away", !leavers.containsKey(line.id()) && server.isAway(line.id()))
+                    .put("commander", line.commander() == null ? JSONObject.NULL : line.commander()));
+        }
+        JSONArray fighting = new JSONArray();
+        if (phase == Phase.SUDDEN_DEATH) for (int id : contenders) if (!out.contains(id)) fighting.put(id);
+        boolean over = phase == Phase.OVER;
+        Integer endsIn = endsIn(engine);
+        return new JSONObject()
+                .put("phase", label(phase))
+                .put("endsIn", endsIn == null ? JSONObject.NULL : endsIn)
+                .put("minutes", rules.minutes())
+                .put("you", new JSONObject()
+                        .put("score", rules.score(me.getKills(), me.getCommanderKills()))
+                        .put("risesLeft", risesLeft(rules, me.getRises(), me.getDeaths()))
+                        .put("out", out.contains(playerId))
+                        .put("ready", ready.contains(playerId)))
+                .put("standings", standings)
+                .put("contenders", fighting)
+                .put("winner", over && winner != null ? winner : JSONObject.NULL)
+                .put("draw", over && draw)
+                .put("finalBlow", over && finalBlow != null ? blowJson(finalBlow) : JSONObject.NULL)
+                .put("highlightFor", over ? seconds(highlightSteps, engine.getRules().ticksPerSecond()) : 0);
+    }
+
+    /** Whole seconds left in the phase; null in the lobby. */
+    private Integer endsIn(GameEngine engine) {
+        int perSecond = engine.getRules().ticksPerSecond();
+        return switch (phase) {
+            case LOBBY -> null;
+            case RUNNING, SUDDEN_DEATH -> seconds(phaseEndsAtTick - engine.getTick(), perSecond);
+            case OVER -> seconds(overSteps, perSecond);
+        };
+    }
+
+    /** Every player's line, leavers included, in standings order. */
+    private List<Line> lines() {
+        List<Line> lines = new ArrayList<>();
+        for (Player player : server.engine().getPlayers()) {
+            if (!leavers.containsKey(player.getId())) lines.add(lineOf(player));
+        }
+        lines.addAll(leavers.values());
+        lines.sort(Comparator.comparing(Line::standing, STANDINGS_ORDER));
+        return lines;
+    }
+
+    private Line lineOf(Player player) {
+        int score = rules.score(player.getKills(), player.getCommanderKills());
+        Standing standing = new Standing(player.getName(), score, player.getKills(), player.getCommanderKills(),
+                !out.contains(player.getId()));
+        return new Line(player.getId(), standing, commanderShown(player));
+    }
+
+    /**
+     * In the lobby, no commander until one is picked, then the one picked for the match. Once a match
+     * begins, the one fielded: the random kit the host's start left a player who never picked.
+     */
+    private String commanderShown(Player player) {
+        if (phase != Phase.LOBBY) return player.commander().id();
+        if (!player.hasPicked()) return null;
+        return player.nextCommander() != null ? player.nextCommander().id() : player.commander().id();
+    }
+
+    private void publishHeadline() {
+        GameEngine engine = server.engine();
+        Integer endsIn = endsIn(engine);
+        int clock = endsIn == null ? rules.minutes() * 60 : endsIn;
+        StringBuilder line = new StringBuilder("Match · ").append(label(phase))
+                .append(" · ").append(clock / 60).append(':').append(String.format("%02d", clock % 60));
+        List<Line> lines = lines();
+        if (!lines.isEmpty()) {
+            Standing leader = lines.getFirst().standing();
+            line.append(" · ").append(leader.name()).append(' ').append(leader.score());
+        }
+        headline = line.toString();
+    }
+
+    private GameRules matchWorldRules() {
+        return GameRules.defaults().rises(rules.rises()).maxNeutrals(0).corpses(false);
+    }
+
+    /** The home map, paused, with rises unlimited as in any world but a match's. */
+    private GameEngine lobbyWorld() {
+        return new GameEngine(homeMap, GameRules.defaults().maxNeutrals(0).corpses(false), random);
+    }
+
+    private static JSONObject blowJson(FinalBlow blow) {
+        return new JSONObject()
+                .put("victim", blow.victim())
+                .put("by", blow.by() == null ? JSONObject.NULL : blow.by())
+                .put("x", blow.x())
+                .put("y", blow.y())
+                .put("tick", blow.tick());
+    }
+
+    private static List<Integer> idsOf(List<Line> lines, List<String> names) {
+        List<Integer> ids = new ArrayList<>();
+        for (String name : names) {
+            for (Line line : lines) if (line.standing().name().equals(name)) ids.add(line.id());
+        }
+        return ids;
+    }
+
+    private static int scoreOf(List<Line> lines, String name) {
+        for (Line line : lines) if (line.standing().name().equals(name)) return line.standing().score();
+        return 0;
+    }
+
+    /** Ticks or steps as whole seconds, rounded up, so a clock reads 4 until it has truly run out. */
+    private static int seconds(long count, int perSecond) {
+        return (int) Math.max(0, (count + perSecond - 1) / perSecond);
+    }
+
+    private static String label(Phase phase) {
+        return switch (phase) {
+            case LOBBY -> "lobby";
+            case RUNNING -> "running";
+            case SUDDEN_DEATH -> "sudden-death";
+            case OVER -> "over";
+        };
+    }
+
+    private static String minutes(int minutes) {
+        return minutes == 1 ? "1 minute" : minutes + " minutes";
+    }
+}

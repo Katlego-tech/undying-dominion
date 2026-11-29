@@ -5,11 +5,14 @@ import com.undyingdominion.game.GameRules;
 import com.undyingdominion.game.Player;
 import com.undyingdominion.game.PlayerState;
 import com.undyingdominion.game.Roster;
+import com.undyingdominion.match.MatchDirector;
+import com.undyingdominion.match.MatchRules;
 import com.undyingdominion.net.Beacon;
 import com.undyingdominion.net.Gateway;
 import com.undyingdominion.net.GameServer;
 import com.undyingdominion.persistence.SaveService;
 import com.undyingdominion.persistence.SaveDao;
+import com.undyingdominion.persistence.SqliteMatchDao;
 import com.undyingdominion.persistence.SqliteSaveDao;
 import com.undyingdominion.story.Campaign;
 import com.undyingdominion.story.StoryDirector;
@@ -31,9 +34,11 @@ import java.util.function.LongSupplier;
  * One running world: the server hosting it, the saves it can make and, for a campaign, the director
  * telling its story. {@code story} is null in a free-for-all. {@code beacon} is null with {@code --no-beacon}.
  * {@code hub} is set on a plain start, where {@code server} is the free-for-all among every mode
- * (docs/design/modes.md); it is null on a single-mode server.
+ * (docs/design/modes.md); it is null on a single-mode server. {@code match} is set with {@code --match}
+ * (docs/design/matches.md), and null otherwise.
  */
-public record Dominion(GameServer server, StoryDirector story, SaveService saves, Beacon beacon, Hub hub) {
+public record Dominion(GameServer server, StoryDirector story, SaveService saves, Beacon beacon, Hub hub,
+                       MatchDirector match) {
 
     private static final Logger log = LoggerFactory.getLogger(Dominion.class);
 
@@ -48,6 +53,7 @@ public record Dominion(GameServer server, StoryDirector story, SaveService saves
         SaveDao dao = new SqliteSaveDao(Path.of(options.database()));
         GameEngine engine;
         StoryDirector story = null;
+        MatchDirector match = null;
         SaveService.Resumed resumed = null;
         if (options.resume() != null) {
             resumed = SaveService.resume(dao, options.resume());
@@ -56,6 +62,10 @@ public record Dominion(GameServer server, StoryDirector story, SaveService saves
         } else if (options.campaignFolder() != null) {
             story = new StoryDirector(Campaign.load(Path.of(options.campaignFolder())), random);
             engine = story.firstEngine();
+        } else if (options.matchMinutes() > 0) {
+            match = new MatchDirector(MapConfig.load(options.mapLocation()), MatchRules.of(options.matchMinutes()),
+                    new SqliteMatchDao(Path.of(options.database())), mapName(options.mapLocation()), random);
+            engine = match.firstEngine();
         } else {
             GameMap map = MapConfig.load(options.mapLocation());
             // Nobody in a free-for-all can raise the dead, so they leave no corpses.
@@ -67,6 +77,7 @@ public record Dominion(GameServer server, StoryDirector story, SaveService saves
         GameServer server = new GameServer(engine, options.maxPlayers(), Duration.ofSeconds(options.graceSeconds()), nanoClock);
         if (story == null) server.offerCommanders(Roster.builtIn());
         else server.mode("campaign");
+        if (match != null) server.mode("match");
         if (resumed != null) holdSeatFor(server, resumed);
         Hub hub = options.hub()
                 ? new Hub(server, Hub.campaignIn(options.hubCampaignFolder()), dao, options.maxCampaigns(),
@@ -87,6 +98,7 @@ public record Dominion(GameServer server, StoryDirector story, SaveService saves
             throw e;
         }
         if (story != null) story.attach(server);
+        if (match != null) match.attach(server);
         SaveService saves = new SaveService(server, story, dao);
         server.setSaveHandler((playerId, name, force) -> saves.save(name, force, message -> {
             Player player = server.engine().getPlayer(playerId);
@@ -97,7 +109,14 @@ public record Dominion(GameServer server, StoryDirector story, SaveService saves
             story.onChapterBegins(chapter -> server.runAfterStep(() -> saves.autosave(message ->
                     server.engine().getPlayers().forEach(player -> player.notice(message)))));
         }
-        return new Dominion(server, story, saves, announce(options, server, hub), hub);
+        return new Dominion(server, story, saves, announce(options, server, hub), hub, match);
+    }
+
+    /** A map's name from where it was loaded: {@code arena} for {@code classpath:/maps/arena.properties}. */
+    static String mapName(String location) {
+        String file = location.substring(Math.max(location.lastIndexOf('/'), location.lastIndexOf(':')) + 1);
+        int dot = file.lastIndexOf('.');
+        return dot > 0 ? file.substring(0, dot) : file;
     }
 
     /** What the LAN beacon says now, naming the host {@code host}. */

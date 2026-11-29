@@ -80,14 +80,16 @@ public class GameEngine {
     }
 
     /**
-     * Lets players in and out of a paused world without advancing it: joins, leaves and restores
-     * are applied now, and every other command waits, in order, for the next tick.
+     * Lets players in and out of a paused world without advancing it: joins, leaves, restores and
+     * picks (which only choose the next commander) are applied now, and every other command waits, in
+     * order, for the next tick.
      */
     public void admit() {
         List<Command> waiting = new ArrayList<>();
         Command command;
         while ((command = inbox.poll()) != null) {
-            if (command instanceof Command.Join || command instanceof Command.Leave || command instanceof Command.Restore) {
+            if (command instanceof Command.Join || command instanceof Command.Leave || command instanceof Command.Restore
+                    || command instanceof Command.Pick) {
                 apply(command);
             } else {
                 waiting.add(command);
@@ -157,6 +159,7 @@ public class GameEngine {
         String color = COLORS[(join.playerId() - 1) % COLORS.length];
         Commander commander = join.commander() != null ? join.commander() : Roster.builtIn().necromancer();
         Player player = new Player(join.playerId(), join.name(), color, rules.startingSoul(), commander);
+        player.setPicked(join.picked());
         players.put(player.getId(), player);
         spawnCommander(player);
         player.notice("Welcome to the Dominion, " + player.getName() + ".");
@@ -719,7 +722,8 @@ public class GameEngine {
         while (!dead.isEmpty()) {
             for (Unit unit : dead) {
                 removeUnit(unit);
-                events.add(GameEvent.at(GameEvent.Kind.DEATH, unit));
+                Position at = unit.getPosition();
+                events.add(new GameEvent(GameEvent.Kind.DEATH, unit.getId(), creditedOwner(unit), at.x(), at.y(), 0, 0));
                 creditKill(unit);
 
                 if (unit.getType().isCommander()) {
@@ -733,11 +737,17 @@ public class GameEngine {
         }
     }
 
-    private void creditKill(Unit victim) {
+    /** The player a kill is credited to, by the victim's last hit: 0 for nobody, a wild creature, or the victim's own side. */
+    private int creditedOwner(Unit victim) {
         int killerId = victim.getLastHitByOwner();
-        if (killerId == Unit.NEUTRAL || killerId == victim.getOwnerId()) return;
+        if (killerId == Unit.NEUTRAL || killerId == victim.getOwnerId() || !players.containsKey(killerId)) return 0;
+        return killerId;
+    }
+
+    private void creditKill(Unit victim) {
+        int killerId = creditedOwner(victim);
+        if (killerId == 0) return;
         Player killer = players.get(killerId);
-        if (killer == null) return;
 
         killer.addSoul(victim.getType().soulValue);
         Passive passive = killer.commander().passive();
@@ -771,8 +781,9 @@ public class GameEngine {
         boolean risesLeft = rules.rises() < 0 || owner.getRises() < rules.rises();
         owner.setRespawnAtTick(risesLeft ? tick + rules.respawnTicks() : -1);
         owner.notice("You have fallen. Your legion crumbles to bone.");
+        // Only the living crumble: one slain in the same tick as its commander is still its killer's kill.
         for (Unit unit : units.values()) {
-            if (unit.getOwnerId() == owner.getId()) unit.collapse();
+            if (unit.getOwnerId() == owner.getId() && unit.isAlive()) unit.collapse();
         }
     }
 

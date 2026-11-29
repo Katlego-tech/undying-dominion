@@ -422,10 +422,13 @@ export function showCameraHint(freeLook) {
 
 // ---------------------------------------------------------------- pause
 
-/** Shows the pause screen when a player or the host stopped the world. A story pause has its own card. */
+/**
+ * Shows the pause screen when a player or the host stopped the world. A story pause has its own card,
+ * and a match's lobby and results have their own panels.
+ */
 function showPause() {
   const paused = game.paused;
-  const shown = !!paused && paused.reason !== 'story';
+  const shown = !!paused && !['story', 'lobby', 'over'].includes(paused.reason);
   $('paused').hidden = !shown;
   document.body.classList.toggle('paused', shown);
   // The server only lets a lone player in a campaign save, so the form only shows then.
