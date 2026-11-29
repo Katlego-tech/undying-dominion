@@ -196,5 +196,7 @@ public record Dominion(GameServer server, StoryDirector story, SaveService saves
         if (beacon != null) beacon.close();
         if (hub != null) hub.close();
         server.stop();
+        server.awaitStopped();
+        if (saves != null) saves.finishWrites();
     }
 }

@@ -414,6 +414,18 @@ public class GameServer {
         if (gateway != null) gateway.stop();
     }
 
+    /**
+     * After {@link #stop}, from any thread but the loop's: waits a moment for the step in progress to
+     * end, so whatever it began (a save, say) has begun before the caller goes on to wait for it.
+     */
+    public void awaitStopped() {
+        try {
+            loop.awaitTermination(2, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
     /** Ends a player's session from the server side, e.g. the console's purge. Their seat goes at once, away or not. */
     public void disconnect(int playerId, String reason) {
         if (!seats.remove(playerId)) engine.submit(new Command.Leave(playerId));

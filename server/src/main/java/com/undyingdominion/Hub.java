@@ -178,6 +178,8 @@ public final class Hub implements Gateway.Router {
         if (!campaigns.remove(entry)) return;
         keeper.execute(() -> {
             entry.server().stop();
+            entry.server().awaitStopped();
+            entry.saves().finishWrites();
             log.info("A campaign world closed{}", entry.save() == null ? "" : " (\"" + entry.save() + "\")");
         });
     }
@@ -268,7 +270,11 @@ public final class Hub implements Gateway.Router {
 
     public void close() {
         if (matchWorld != null) matchWorld.stop();
-        for (CampaignWorld c : campaigns) c.server().stop();
+        for (CampaignWorld c : campaigns) {
+            c.server().stop();
+            c.server().awaitStopped();
+            c.saves().finishWrites();
+        }
         campaigns.clear();
         keeper.shutdownNow();
     }
