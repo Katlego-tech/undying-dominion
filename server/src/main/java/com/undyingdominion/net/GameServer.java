@@ -82,9 +82,12 @@ public class GameServer {
     private volatile Roster roster;
     private final Random picks = new Random();
 
-    /** A match Dominion's hooks (docs/design/matches.md §6, §11); all null elsewhere. */
     /** A player's {@code pause} on a match server, in every phase; the host's console pause still works. */
     static final String NO_PAUSE_IN_MATCH = "A match can't be paused";
+    /** A player's {@code resume} on a match server, so only the host's console lifts the host's pause. */
+    static final String NO_RESUME_IN_MATCH = "A match can't be resumed";
+
+    /** A match Dominion's hooks (docs/design/matches.md §6, §11); all null elsewhere. */
 
     private volatile IntFunction<JSONObject> match;
     private volatile BiConsumer<Integer, Boolean> readyHandler;
@@ -457,6 +460,7 @@ public class GameServer {
                 if (match != null) throw new ProtocolException(NO_PAUSE_IN_MATCH);
                 runOnLoop(() -> pause(playerId, connection.getName()));
             } else if ("resume".equals(command)) {
+                if (match != null) throw new ProtocolException(NO_RESUME_IN_MATCH);
                 runOnLoop(this::lift);
             } else if ("save".equals(command) && saveHandler != null) {
                 SaveHandler handler = saveHandler;

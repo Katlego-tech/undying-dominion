@@ -5,7 +5,9 @@ import * as cmd from './commands.js';
 import {
   SLOTS, SLOT_KEYS, familyOf, statusName, describePassive,
 } from './kits.js';
-import { openRiseAs, risingAs, openLobbyPick } from './picker.js';
+import {
+  openRiseAs, risingAs, openLobbyPick, closeRiseAs,
+} from './picker.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -442,6 +444,9 @@ function showPause() {
   document.body.classList.toggle('paused', shown);
   // The server only lets a lone player in a campaign save, so the form only shows then.
   $('save-form').hidden = !shown || !game.story || game.players.length !== 1;
+  // Only the host stops a match, and only the host's console sets it going again (matches.md §12 #6).
+  $('resume-button').hidden = !!game.match;
+  document.querySelector('#paused .paused-hint').hidden = !!game.match;
   if (!shown) return;
   $('paused-by').textContent = paused.reason === 'host'
     ? 'The keeper of the Dominion has stopped the world.'
@@ -625,7 +630,9 @@ function updateMatch() {
   $('highlight').hidden = !highlighting;
   $('hud').classList.toggle('faded', highlighting);
   $('results').hidden = !results;
-  if (m) document.querySelector('#scores h2').textContent = 'Commanders';
+  document.querySelector('#scores h2').textContent = m || !playsNecromancer() ? 'Commanders' : 'Necromancers';
+  // Pick another's picker belongs to the lobby: the match beginning closes it.
+  if (phase !== 'lobby' && $('join').classList.contains('lobby-pick')) closeRiseAs();
 
   // Out for good: nothing to follow, so the camera is the player's to move.
   if (out && !wasOut) game.camera.follow = false;

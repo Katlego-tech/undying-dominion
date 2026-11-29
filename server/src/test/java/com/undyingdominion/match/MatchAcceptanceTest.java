@@ -440,10 +440,10 @@ class MatchAcceptanceTest {
         }
     }
 
-    // ------------------------------------------------------------------ Pause (matches.md §12 #6)
+    // ------------------------------------------------------------------ Pause and resume (matches.md §12 #6)
 
     @Test
-    void aPlayersPauseIsRefusedInEveryMatchPhaseAndTheHostsStillWorks() {
+    void aPlayersPauseAndResumeAreRefusedInEveryMatchPhaseAndTheHostsStillWork() {
         dominion = raise();
         StringBuilderConsole console = console();
         TestSocket vesper = joinAs("Vesper", "HEXER");
@@ -461,8 +461,18 @@ class MatchAcceptanceTest {
         console.handle("pause");
         JSONObject held = vesper.awaitState(m -> m.has("paused"));
         assertEquals("host", held.getJSONObject("paused").getString("reason"), "the host's console pause still works");
+        vesper.drain();
+        vesper.send("{\"command\":\"resume\"}");
+        assertEquals("A match can't be resumed", vesper.awaitType("error").getString("message"));
+        for (JSONObject state : states(vesper.collect(600))) {
+            assertEquals("host", state.getJSONObject("paused").getString("reason"), "only the host lifts the host's pause");
+        }
         console.handle("resume");
         vesper.awaitState(m -> !m.has("paused"));
+
+        runOutTheClock(60);
+        awaitMatch(vesper, "sudden death", match -> match.getString("phase").equals("sudden-death"));
+        assertPauseRefused(vesper, null);
 
         console.handle("purge Corvin");
         vesper.awaitNotice("Vesper is the last one standing.");

@@ -834,7 +834,7 @@
       },
       "resume": {
         "name": "resume",
-        "summary": "Set the world running again, however it was paused by hand.",
+        "summary": "Set the world running again, however it was paused by hand. On a match server it is refused with `A match can't be resumed`; only the host's console resumes a match.",
         "payload": {
           "type": "object",
           "properties": {
@@ -1924,7 +1924,8 @@
                 "A match is under way. Join when it ends",
                 "The match has already begun",
                 "Pick a commander first",
-                "A match can't be paused"
+                "A match can't be paused",
+                "A match can't be resumed"
               ]
             }
           },
