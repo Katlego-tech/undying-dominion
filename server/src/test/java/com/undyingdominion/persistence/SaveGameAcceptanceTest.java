@@ -211,6 +211,48 @@ class SaveGameAcceptanceTest {
     }
 
     @Test
+    void aResumedChapterStillHasItsLevelFloor() throws Exception {
+        Path kit = copyTheKitCampaignWithoutUnlocks();
+        dominion = raise("-p", "0", "--campaign", kit.toString(), "--db", db, "--seed", "4");
+        TestSocket vesper = join("Vesper");
+        JSONObject you = vesper.await("a state", SaveGameAcceptanceTest::isState).getJSONObject("you");
+        assertEquals(10, you.getInt("level"), "the chapter's floor");
+        assertEquals(4500, you.getInt("xp"));
+        assertTrue(you.getInt("soul") >= 140, "the chapter's soul, untouched by the lift");
+        vesper.send("{\"command\":\"save\",\"name\":\"floor\"}");
+        vesper.awaitNotice("Saved \"floor\": chapter 1, The Gate.");
+        vesper.abort();
+        dominion.close();
+
+        dominion = raise("-p", "0", "--resume", "floor", "--db", db);
+        TestSocket back = join("Anyone");
+        JSONObject after = back.await("a state", SaveGameAcceptanceTest::isState).getJSONObject("you");
+        assertEquals(10, after.getInt("level"));
+        assertEquals(4500, after.getInt("xp"));
+        assertEquals(28, after.getInt("legionCap"));
+    }
+
+    @Test
+    void aSaveFromACampaignWithoutStartStateResumesAtItsOwnLevel() throws Exception {
+        dominion = raise("-p", "0", "--campaign", campaign.toString(), "--db", db, "--seed", "4");
+        TestSocket vesper = join("Vesper");
+        int playerId = vesper.awaitType("welcome").getInt("playerId");
+        vesper.awaitState(m -> true);
+        dominion.server().runOnLoop(() -> dominion.server().engine().getPlayer(playerId).restoreProgress(6, 2200, 30, 1));
+        vesper.await("level 6", m -> isState(m) && m.getJSONObject("you").getInt("level") == 6);
+        vesper.send("{\"command\":\"save\",\"name\":\"older\"}");
+        vesper.awaitNotice("Saved \"older\": chapter 1, The Yard.");
+        vesper.abort();
+        dominion.close();
+
+        dominion = raise("-p", "0", "--resume", "older", "--db", db);
+        TestSocket back = join("Anyone");
+        JSONObject after = back.await("a state", SaveGameAcceptanceTest::isState).getJSONObject("you");
+        assertEquals(6, after.getInt("level"), "no floor: neither lifted nor lowered");
+        assertEquals(2200, after.getInt("xp"));
+    }
+
+    @Test
     void resumeCannotBeCombinedWithACampaignOrAMap() {
         IllegalArgumentException refused = assertThrows(IllegalArgumentException.class,
                 () -> ServerOptions.parse(new String[] {"--resume", "crypt", "--campaign", campaign.toString()}));
@@ -218,6 +260,25 @@ class SaveGameAcceptanceTest {
     }
 
     // ------------------------------------------------------------------ helpers
+
+    /** The kit fixture without its unlocks, which the shipped roster has nothing locked to teach. */
+    private Path copyTheKitCampaignWithoutUnlocks() throws Exception {
+        Path source = Path.of(getClass().getResource("/campaigns/kit/campaign.json").toURI()).getParent();
+        Path kit = dir.resolve("kit");
+        Files.createDirectories(kit.resolve("maps"));
+        Files.copy(source.resolve("maps/yard.properties"), kit.resolve("maps/yard.properties"));
+        Files.copy(source.resolve("maps/hall.properties"), kit.resolve("maps/hall.properties"));
+        JSONObject json = new JSONObject(Files.readString(source.resolve("campaign.json")));
+        JSONArray chapters = json.getJSONArray("chapters");
+        for (int i = 0; i < chapters.length(); i++) {
+            JSONObject chapter = chapters.getJSONObject(i);
+            chapter.getJSONObject("start").remove("unlock");
+            JSONArray triggers = chapter.optJSONArray("triggers", new JSONArray());
+            for (int t = 0; t < triggers.length(); t++) triggers.getJSONObject(t).remove("unlock");
+        }
+        Files.writeString(kit.resolve("campaign.json"), json.toString(2));
+        return kit;
+    }
 
     /** Starts a Dominion the way Main does. An option it doesn't know yet fails the test, not errors it. */
     private static Dominion raise(String... args) throws IOException {

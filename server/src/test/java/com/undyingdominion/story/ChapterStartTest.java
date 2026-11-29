@@ -1,5 +1,11 @@
 package com.undyingdominion.story;
 
+import com.undyingdominion.game.Command;
+import com.undyingdominion.game.EngineState;
+import com.undyingdominion.game.GameEngine;
+import com.undyingdominion.game.Player;
+import com.undyingdominion.game.PlayerState;
+import com.undyingdominion.game.UnitType;
 import com.undyingdominion.story.Campaign.Chapter;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -10,11 +16,15 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Collections;
 import java.util.List;
+import java.util.Random;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** A chapter's start state, against the {@code campaigns/kit} fixture (docs/design/chapter-start.md §10). */
 class ChapterStartTest {
@@ -76,7 +86,110 @@ class ChapterStartTest {
         assertEquals("crypt: unlock grave-shield is not a locked summon or skill", e.getMessage());
     }
 
+    // ------------------------------------------------------------------ the level floor
+
+    @Test
+    void aFreshNecromancerBeginsAtTheChaptersLevel() throws IOException {
+        Chapter gate = campaign.chapters().get(0);
+        GameEngine engine = engineFor(gate);
+        new ChapterRun(gate, engine, new Random(2));
+        Player vesper = join(engine, "Vesper");
+
+        assertEquals(10, vesper.getLevel());
+        assertEquals(4500, vesper.getXp(), "the xp at which level 10 is reached");
+        assertEquals(28, vesper.legionCap());
+        assertEquals(325, vesper.soulMax());
+        assertEquals(140 + engine.getRules().soulRegenPerSecond(), vesper.getSoul(),
+                "the chapter's soul, untouched by the lift, and the first tick's regen");
+        assertEquals(GameEngine.ExplodeStage.SPLIT, engine.explodeStage(vesper));
+        assertFalse(vesper.takeNotices().stream().anyMatch(n -> n.contains("level")), "the lift sends no notice");
+    }
+
+    @Test
+    void aStrongerNecromancerKeepsTheirLevel() throws IOException {
+        Chapter floorOfFour = withLevel(campaign.chapters().get(0), 4);
+        GameEngine engine = engineFor(floorOfFour);
+        new ChapterRun(floorOfFour, engine, new Random(2));
+        int id = engine.allocatePlayerId();
+        engine.submit(new Command.Join(id, "Vesper", KitFixture.necromancer()));
+        engine.submit(new Command.Restore(id, 7, 3100, 40, 2, List.of(), List.of()));
+        engine.tick();
+
+        Player vesper = engine.getPlayer(id);
+        assertEquals(7, vesper.getLevel());
+        assertEquals(3100, vesper.getXp());
+        assertEquals(40, vesper.getKills());
+    }
+
+    @Test
+    void aCarriedLegionRisesUnderTheLiftedCap() throws IOException {
+        Chapter gate = campaign.chapters().get(0);
+        GameEngine engine = engineFor(gate);
+        new ChapterRun(gate, engine, new Random(2));
+        int id = engine.allocatePlayerId();
+        engine.submit(new Command.Join(id, "Vesper", KitFixture.necromancer()));
+        engine.submit(new Command.Restore(id, 1, 40, 3, 0,
+                Collections.nCopies(14, UnitType.SKELETON_WARRIOR), List.of()));
+        engine.tick();
+
+        Player vesper = engine.getPlayer(id);
+        assertEquals(10, vesper.getLevel(), "lifted from 1");
+        assertEquals(4500, vesper.getXp());
+        assertEquals(14, engine.legionSizeOf(vesper), "14 is over level 1's cap of 10, and all of them came");
+    }
+
+    @Test
+    void aRebuiltWorldLiftsASavedPlayerBelowTheFloorAndKeepsOneAbove() throws IOException {
+        Chapter gate = campaign.chapters().get(0);
+        EngineState saved = new EngineState(50, 3, 1, 1, 1, List.of(1, 1, 3, 3), List.of(
+                new PlayerState(1, "Low", "#fff", null, -1, 90, 300, 3, 0, 0, List.of()),
+                new PlayerState(2, "High", "#fff", null, -1, 90, 4600, 10, 0, 0, List.of())), List.of(), List.of(), List.of());
+        GameEngine engine = GameEngine.rebuild(campaign.loadMap(withLevel(gate, 6)),
+                StoryDirector.rulesFor(withLevel(gate, 6)), new Random(2), saved);
+
+        assertEquals(6, engine.getPlayer(1).getLevel());
+        assertEquals(Player.xpAtLevel(6), engine.getPlayer(1).getXp());
+        assertEquals(10, engine.getPlayer(2).getLevel());
+        assertEquals(4600, engine.getPlayer(2).getXp());
+    }
+
+    @Test
+    void xpAtLevelIsWhereAddingXpWouldHaveReachedIt() {
+        for (int level = 1; level <= Player.MAX_LEVEL; level++) {
+            Player player = new Player(1, "P", "#fff", 0);
+            player.addXp(Player.xpAtLevel(level));
+            assertEquals(level, player.getLevel(), "level " + level);
+            if (level > 1) {
+                Player short1 = new Player(1, "P", "#fff", 0);
+                short1.addXp(Player.xpAtLevel(level) - 1);
+                assertEquals(level - 1, short1.getLevel(), "one xp short of " + level);
+            }
+        }
+        Player player = new Player(1, "P", "#fff", 0);
+        assertTrue(player.raiseTo(5));
+        assertFalse(player.raiseTo(5), "already there");
+        assertFalse(player.raiseTo(3), "the floor never lowers");
+        assertEquals(5, player.getLevel());
+    }
+
     // ------------------------------------------------------------------ helpers
+
+    static GameEngine engineFor(Chapter chapter) throws IOException {
+        return new GameEngine(campaign.loadMap(chapter), StoryDirector.rulesFor(chapter), new Random(2));
+    }
+
+    /** Joins the kit's necromancer and lets the join land. */
+    static Player join(GameEngine engine, String name) {
+        int id = engine.allocatePlayerId();
+        engine.submit(new Command.Join(id, name, KitFixture.necromancer()));
+        engine.tick();
+        return engine.getPlayer(id);
+    }
+
+    private static Chapter withLevel(Chapter c, int level) {
+        return new Chapter(c.id(), c.title(), c.source(), c.mapFile(), c.startArea(), c.startingSoul(), c.briefing(),
+                c.objective(), c.spawns(), c.triggers(), c.victory(), c.timeLimitSeconds(), level, c.unlocked());
+    }
 
     private static JSONObject chapter(JSONObject json, int index) {
         return json.getJSONArray("chapters").getJSONObject(index);

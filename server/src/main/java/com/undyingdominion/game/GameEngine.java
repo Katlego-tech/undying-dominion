@@ -160,6 +160,7 @@ public class GameEngine {
         Commander commander = join.commander() != null ? join.commander() : Roster.builtIn().necromancer();
         Player player = new Player(join.playerId(), join.name(), color, rules.startingSoul(), commander);
         player.setPicked(join.picked());
+        player.raiseTo(rules.startLevel());
         players.put(player.getId(), player);
         spawnCommander(player);
         player.notice("Welcome to the Dominion, " + player.getName() + ".");
@@ -185,6 +186,8 @@ public class GameEngine {
 
     private void restore(Player player, Command.Restore restore) {
         player.restoreProgress(restore.level(), restore.xp(), restore.kills(), restore.deaths());
+        // Lifted before the legion is placed, so the lifted cap lets all of it rise.
+        player.raiseTo(rules.startLevel());
         player.restoreOssuary(restore.ossuary());
         Unit necromancer = commanderOf(player);
         if (necromancer == null) return;
@@ -1283,7 +1286,11 @@ public class GameEngine {
         engine.nextTrapId = state.nextTrapId();
         List<Integer> area = state.startArea();
         if (area != null) engine.startArea = new int[]{area.get(0), area.get(1), area.get(2), area.get(3)};
-        for (PlayerState player : state.players()) engine.players.put(player.id(), Player.restore(player));
+        for (PlayerState saved : state.players()) {
+            Player player = Player.restore(saved);
+            player.raiseTo(rules.startLevel());
+            engine.players.put(player.getId(), player);
+        }
         // Placed in the order they were created, as addUnit and stepTo would have filled the occupancy.
         for (UnitState saved : state.units()) {
             Unit unit = Unit.restore(saved);

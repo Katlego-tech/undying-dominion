@@ -172,8 +172,8 @@ public class StoryDirector {
         }
     }
 
-    private static GameRules rulesFor(Chapter chapter) {
-        return GameRules.defaults().maxNeutrals(0).startingSoul(chapter.startingSoul());
+    static GameRules rulesFor(Chapter chapter) {
+        return GameRules.defaults().maxNeutrals(0).startingSoul(chapter.startingSoul()).startLevel(chapter.startLevel());
     }
 
     private void publishStatus() {

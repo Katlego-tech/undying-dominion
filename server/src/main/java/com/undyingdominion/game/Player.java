@@ -78,6 +78,23 @@ public class Player {
         return true;
     }
 
+    /** The total xp at which a player reaches {@code level}: 50 × (level − 1) × level. */
+    public static int xpAtLevel(int level) {
+        return 50 * (level - 1) * level;
+    }
+
+    /**
+     * Lifts the player to {@code level} if they're below it, with the xp at the left of that level's bar;
+     * true if it did. Soul is untouched: only its cap grows.
+     */
+    public boolean raiseTo(int level) {
+        int target = Math.min(MAX_LEVEL, level);
+        if (target <= this.level) return false;
+        this.level = target;
+        this.xp = Math.max(xp, xpAtLevel(target));
+        return true;
+    }
+
     /** Adds xp and reports whether this crossed into a new level. */
     public boolean addXp(int amount) {
         xp += amount;

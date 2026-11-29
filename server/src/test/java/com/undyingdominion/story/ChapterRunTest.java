@@ -65,6 +65,26 @@ class ChapterRunTest {
     }
 
     @Test
+    void aCampaignWithoutStartStateIsUnchanged() throws IOException {
+        Chapter yard = campaign.chapters().get(0);
+        GameEngine engine = new GameEngine(campaign.loadMap(yard), StoryDirector.rulesFor(yard), new Random(2));
+        new ChapterRun(yard, engine, new Random(2));
+        int id = engine.allocatePlayerId();
+        engine.submit(new Command.Join(id, "Vesper"));
+        engine.submit(new Command.Restore(id, 3, 700, 5, 0, List.of(UnitType.SKELETON_WARRIOR), List.of()));
+        int fresh = engine.allocatePlayerId();
+        engine.submit(new Command.Join(fresh, "Rook"));
+        engine.tick();
+
+        assertEquals(1, engine.getRules().startLevel());
+        assertEquals(3, engine.getPlayer(id).getLevel(), "carried at its own level");
+        assertEquals(700, engine.getPlayer(id).getXp());
+        assertEquals(1, engine.getPlayer(fresh).getLevel());
+        assertEquals(0, engine.getPlayer(fresh).getXp());
+        assertEquals(90 + engine.getRules().soulRegenPerSecond(), engine.getPlayer(fresh).getSoul(), "the chapter's soul and a tick's regen");
+    }
+
+    @Test
     void triggersFireOnceAndTheBossWinsTheChapter() throws IOException {
         Chapter yard = campaign.chapters().get(0);
         GameEngine engine = engineFor(yard);
