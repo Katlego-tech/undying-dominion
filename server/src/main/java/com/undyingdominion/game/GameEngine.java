@@ -556,6 +556,10 @@ public class GameEngine {
         Unit commander = addUnit(player.commander().unit(), player.getId(), spot, false);
         player.setNecromancerId(commander.getId());
         player.setRespawnAtTick(-1);
+        if (player.isFallen()) {
+            player.addRise();
+            player.setFallen(false);
+        }
         events.add(GameEvent.at(GameEvent.Kind.SUMMON, commander));
         passive(player);
     }
@@ -565,7 +569,6 @@ public class GameEngine {
             if (player.getNecromancerId() == null && player.getRespawnAtTick() >= 0
                     && tick >= player.getRespawnAtTick()) {
                 spawnCommander(player);
-                if (player.getNecromancerId() != null) player.addRise();
             }
         }
     }
@@ -763,6 +766,7 @@ public class GameEngine {
         if (owner == null) return;
         owner.setNecromancerId(null);
         owner.addDeath();
+        owner.setFallen(true);
         owner.setSoul(owner.getSoul() / 2);
         boolean risesLeft = rules.rises() < 0 || owner.getRises() < rules.rises();
         owner.setRespawnAtTick(risesLeft ? tick + rules.respawnTicks() : -1);

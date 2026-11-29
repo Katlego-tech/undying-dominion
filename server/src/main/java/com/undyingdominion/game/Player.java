@@ -32,6 +32,8 @@ public class Player {
     private int commanderKills;
     /** How many times the commander has risen after a fall in this world. */
     private int rises;
+    /** Down after a fall, so the next spawn is a rise. Not saved: a match world is never restored. */
+    private boolean fallen;
 
     private final List<String> notices = new ArrayList<>();
 
@@ -210,5 +212,7 @@ public class Player {
     public int getRises()           { return rises; }
     void addRise()                  { rises++; }
     /** Counts the rises as already spent, so the next fall is final (sudden death). */
-    void useUpRises(int rises)      { this.rises = rises; }
+    public void useUpRises(int rises) { this.rises = rises; }
+    boolean isFallen()              { return fallen; }
+    void setFallen(boolean fallen)  { this.fallen = fallen; }
 }

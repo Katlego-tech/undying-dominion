@@ -461,6 +461,58 @@ class GameEngineTest {
     }
 
     @Test
+    void withNoRisesTheFirstFallIsFinal() {
+        engine = new GameEngine(new GameMap(SIZE, SIZE, List.of()),
+                GameRules.defaults().maxNeutrals(0).rises(0), new Random(7));
+        vesper = join("Vesper");
+        Player corvin = join("Corvin");
+
+        fellAndWait(vesper, corvin);
+
+        assertNull(necromancerOf(vesper));
+        assertEquals(-1, vesper.getRespawnAtTick());
+        assertEquals(0, vesper.getRises());
+    }
+
+    @Test
+    void aFirstSpawnPutOffForWantOfRoomIsNotARise() {
+        engine = new GameEngine(new GameMap(1, 1, List.of()),
+                GameRules.defaults().maxNeutrals(0).corpses(false).rises(1), new Random(7));
+        Unit squatter = engine.spawn(UnitType.WOLF, Unit.NEUTRAL, new Position(0, 0));
+        vesper = join("Vesper");
+        assertNull(necromancerOf(vesper), "the only tile is taken");
+
+        squatter.takeDamage(10_000, Unit.NEUTRAL);
+        engine.tick();
+        engine.tick();
+        assertNotNull(necromancerOf(vesper), "the commander spawns once the tile is free");
+        assertEquals(0, vesper.getRises(), "a first spawn is not a rise");
+
+        necromancerOf(vesper).takeDamage(10_000, Unit.NEUTRAL);
+        engine.tick();
+        assertNull(necromancerOf(vesper));
+        for (int i = 0; i < engine.getRules().respawnTicks(); i++) engine.tick();
+
+        assertNotNull(necromancerOf(vesper), "the first fall still leaves its rise");
+        assertEquals(1, vesper.getRises());
+    }
+
+    @Test
+    void aCommanderFellByItsOwnerOrAWildCreatureIsNoCommanderKill() {
+        Player corvin = join("Corvin");
+
+        necromancerOf(vesper).takeDamage(10_000, vesper.getId());
+        engine.tick();
+        necromancerOf(corvin).takeDamage(10_000, Unit.NEUTRAL);
+        engine.tick();
+
+        assertNull(necromancerOf(vesper));
+        assertNull(necromancerOf(corvin));
+        assertEquals(0, vesper.getCommanderKills());
+        assertEquals(0, corvin.getCommanderKills());
+    }
+
+    @Test
     void onlyACommanderVictimCountsAsACommanderKill() {
         Player corvin = join("Corvin");
         Unit warrior = spawnNear(UnitType.SKELETON_WARRIOR, vesper.getId(), necromancerOf(vesper).getPosition(), 2, 2);
