@@ -89,6 +89,8 @@ public class GameServer {
     private volatile IntPredicate seesAll;
     private volatile Supplier<String> matchPause;
     private volatile Supplier<String> matchStart;
+    /** Each player's latest {@code ready}, until the loop applies it once their join has landed. */
+    private final Map<Integer, Boolean> pendingReady = new ConcurrentHashMap<>();
 
     /** What to do when a player asks to save. Called on the game loop thread. */
     @FunctionalInterface
@@ -316,7 +318,9 @@ public class GameServer {
                 Player before = previous.getPlayer(id);
                 // A fresh world fields what the player picked for next, if they picked.
                 if (!carryProgress && before != null && before.nextCommander() != null) seat.commander = before.nextCommander();
-                next.submit(new Command.Join(id, seat.name, seat.commander));
+                // A commander handed out at random stays unpicked in the new world (matches.md §11 row 5).
+                if (before != null) seat.picked = before.hasPicked() || before.nextCommander() != null;
+                next.submit(new Command.Join(id, seat.name, seat.commander, false, seat.picked));
                 if (carryProgress) {
                     // A second swap in the same step finds the previous world's joins still queued, so
                     // what they were carrying is carried on rather than lost.
@@ -443,7 +447,12 @@ public class GameServer {
             } else if ("ready".equals(command) && readyHandler != null) {
                 if (!(message.opt("ready") instanceof Boolean ready)) throw new ProtocolException(ProtocolParser.BAD_ARGUMENTS);
                 BiConsumer<Integer, Boolean> handler = readyHandler;
-                whenAdmitted(playerId, () -> handler.accept(playerId, ready));
+                // Only the latest word counts: an earlier ready still waiting on the join can't land after it.
+                pendingReady.put(playerId, ready);
+                whenAdmitted(playerId, () -> {
+                    Boolean latest = pendingReady.remove(playerId);
+                    if (latest != null) handler.accept(playerId, latest);
+                });
             } else if ("reading".equals(command)) {
                 boolean open = message.optBoolean("open", false);
                 runOnLoop(() -> {
@@ -460,8 +469,10 @@ public class GameServer {
 
     private void join(ClientConnection connection, String requestedName, Object requestedCommander)
             throws ProtocolException {
-        Supplier<String> gate = joinGate;
-        String refusal = gate == null ? null : gate.get();
+        Supplier<String> set = joinGate;
+        Supplier<String> gate = set == null ? () -> null : set;
+        // Asked here to refuse early, and again under the seat lock, where the world can't swap mid-join.
+        String refusal = gate.get();
         if (refusal != null) throw new ProtocolException(refusal);
         String name = ProtocolParser.validName(requestedName);
         Roster roster = this.roster;
@@ -476,8 +487,9 @@ public class GameServer {
         Commander fielded = commander;
         boolean randomPick = random;
         // Under the table's lock, like a chapter change: the welcome and the Join go to the same world.
-        SeatTable.Joined joined = seats.join(connection, name, () -> engine.allocatePlayerId(), seat -> {
+        SeatTable.Joined joined = seats.join(connection, name, () -> engine.allocatePlayerId(), gate, seat -> {
             seat.commander = fielded;
+            seat.picked = fielded != null && !randomPick;
             connection.send(welcome(seat, engine, roster));
             engine.submit(new Command.Join(seat.playerId, seat.name, fielded, randomPick));
         });
@@ -590,7 +602,10 @@ public class GameServer {
             for (Seat seat : seats.all()) {
                 Player player = engine.getPlayer(seat.playerId);
                 if (player == null) continue;
-                if (roster != null) seat.commander = player.commander();
+                if (roster != null) {
+                    seat.commander = player.commander();
+                    seat.picked = player.hasPicked();
+                }
                 ClientConnection connection = seat.connection();
                 if (connection == null || !connection.isOpen()) continue;
                 connection.offerState(SnapshotWriter.state(engine, player, scoreboard, story, pause,
@@ -632,6 +647,7 @@ public class GameServer {
     /** What a removed player held on the loop: an open story card, and the pause if it was theirs. */
     private void released(int playerId) {
         reading.remove(playerId);
+        pendingReady.remove(playerId);
         if (Integer.valueOf(playerId).equals(pausedBy)) lift();
     }
 

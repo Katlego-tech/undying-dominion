@@ -26,6 +26,11 @@ final class Seat {
      * to date by the loop, so a rejoin's welcome needn't read the engine from a network thread.
      */
     volatile Commander commander;
+    /**
+     * Whether the player chose that commander rather than being given one at random, carried into
+     * each new world as {@link #commander} is. Kept up to date by the loop the same way.
+     */
+    volatile boolean picked;
 
     private Seat(int playerId, String name, String token, ClientConnection connection) {
         this.playerId = playerId;

@@ -1,5 +1,6 @@
 package com.undyingdominion.match;
 
+import com.undyingdominion.game.Commander;
 import com.undyingdominion.game.GameEngine;
 import com.undyingdominion.game.GameEvent;
 import com.undyingdominion.game.GameRules;
@@ -94,6 +95,8 @@ public final class MatchDirector {
     private final Map<Integer, Line> leavers = new LinkedHashMap<>();
     private final Map<Integer, Integer> fallsSeen = new HashMap<>();
     private final Map<Integer, Fielded> fielded = new HashMap<>();
+    /** Who was seated as the match began, by id, for a leaver whose join into it hadn't landed. */
+    private final Map<Integer, Line> starting = new HashMap<>();
 
     /** {@code host} names this Dominion in the results: its {@code --map} file's name. */
     public MatchDirector(GameMap homeMap, MatchRules rules, MatchDao results, String host, Random random) {
@@ -251,7 +254,14 @@ public final class MatchDirector {
         int players = seated();
         GameEngine next = new GameEngine(homeMap, matchWorldRules(), random);
         phase = Phase.RUNNING;
+        ready.clear();
         clearMatch();
+        // Until the joins into the match world land, a leaver is only in the lobby world.
+        for (Player player : server.engine().getPlayers()) {
+            Commander fielding = player.nextCommander() != null ? player.nextCommander() : player.commander();
+            starting.put(player.getId(), new Line(player.getId(), new Standing(player.getName(), 0, 0, 0, false),
+                    fielding.id()));
+        }
         startedAtTick = next.getTick();
         phaseEndsAtTick = startedAtTick + (long) rules.minutes() * 60 * next.getRules().ticksPerSecond();
         server.replaceEngine(next, false);
@@ -373,8 +383,17 @@ public final class MatchDirector {
     private void left(int playerId) {
         ready.remove(playerId);
         if (phase == Phase.LOBBY) return;
+        if (leavers.containsKey(playerId)) return;
         Player player = server.engine().getPlayer(playerId);
-        if (player == null || leavers.containsKey(playerId)) return;
+        if (player == null) {
+            // The step the match began: their join into the match world hasn't landed, nor anyone's,
+            // so they're kept as they started and this step's tick decides what their going means.
+            Line started = starting.get(playerId);
+            if (started == null || phase == Phase.OVER) return;
+            out.add(playerId);
+            leavers.put(playerId, started);
+            return;
+        }
         if (phase == Phase.OVER) {
             leavers.put(playerId, lineOf(player));
             return;
@@ -388,6 +407,7 @@ public final class MatchDirector {
         out.clear();
         contenders.clear();
         leavers.clear();
+        starting.clear();
         fallsSeen.clear();
         fielded.clear();
         winner = null;
@@ -496,11 +516,14 @@ public final class MatchDirector {
         return new Line(player.getId(), standing, commanderShown(player));
     }
 
-    /** No commander until one is picked; in the lobby, the one picked for the match. */
+    /**
+     * In the lobby, no commander until one is picked, then the one picked for the match. Once a match
+     * begins, the one fielded: the random kit the host's start left a player who never picked.
+     */
     private String commanderShown(Player player) {
+        if (phase != Phase.LOBBY) return player.commander().id();
         if (!player.hasPicked()) return null;
-        if (phase == Phase.LOBBY && player.nextCommander() != null) return player.nextCommander().id();
-        return player.commander().id();
+        return player.nextCommander() != null ? player.nextCommander().id() : player.commander().id();
     }
 
     private void publishHeadline() {

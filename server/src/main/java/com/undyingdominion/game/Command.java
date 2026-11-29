@@ -14,15 +14,21 @@ public sealed interface Command {
 
     /**
      * {@code commander} null fields the necromancer. {@code randomPick} says the server chose it, so the
-     * player is told who they are.
+     * player is told who they are. {@code picked} says the player chose their commander, here or in a
+     * world before this one.
      */
-    record Join(int playerId, String name, Commander commander, boolean randomPick) implements Command {
+    record Join(int playerId, String name, Commander commander, boolean randomPick, boolean picked) implements Command {
         public Join(int playerId, String name) {
             this(playerId, name, null, false);
         }
 
         public Join(int playerId, String name, Commander commander) {
             this(playerId, name, commander, false);
+        }
+
+        /** A first join: picked when it names a commander the server didn't choose. */
+        public Join(int playerId, String name, Commander commander, boolean randomPick) {
+            this(playerId, name, commander, randomPick, commander != null && !randomPick);
         }
     }
 

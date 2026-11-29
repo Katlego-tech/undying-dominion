@@ -159,7 +159,7 @@ public class GameEngine {
         String color = COLORS[(join.playerId() - 1) % COLORS.length];
         Commander commander = join.commander() != null ? join.commander() : Roster.builtIn().necromancer();
         Player player = new Player(join.playerId(), join.name(), color, rules.startingSoul(), commander);
-        player.setPicked(join.commander() != null && !join.randomPick());
+        player.setPicked(join.picked());
         players.put(player.getId(), player);
         spawnCommander(player);
         player.notice("Welcome to the Dominion, " + player.getName() + ".");
