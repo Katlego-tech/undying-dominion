@@ -17,6 +17,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -58,6 +60,7 @@ public final class MatchDirector {
     static final String PICK_FIRST = "Pick a commander first";
     static final String TOO_FEW = "A match needs at least 2 commanders";
     static final String UNDER_WAY = "A match is already under way";
+    static final int RESULTS_LISTED = 10;
     static final String BACK_TO_LOBBY = "Back to the lobby. Ready up for the next match.";
 
     private static final Logger log = LoggerFactory.getLogger(MatchDirector.class);
@@ -125,6 +128,7 @@ public final class MatchDirector {
             case RUNNING, SUDDEN_DEATH -> null;
         });
         server.setMatchStart(this::start);
+        server.setMatchResults(this::results);
         server.addTickListener(this::update);
         server.addStepListener(this::step);
         // The listener runs before the player's Leave is queued, so the task still finds them in the world.
@@ -157,6 +161,42 @@ public final class MatchDirector {
 
     public Phase phase() {
         return phase;
+    }
+
+    /**
+     * The host's {@code results}: the last {@value #RESULTS_LISTED} recorded matches, oldest first so the
+     * newest is the last printed (the dashboard's log pane shows the tail), each with when (with its zone),
+     * map, length and winner (or draw), then every standing. Reads only the store, so it is
+     * safe from any thread; GameServer runs it off the loop.
+     */
+    public String results() {
+        List<MatchResult> recent;
+        try {
+            recent = results.recent(RESULTS_LISTED);
+        } catch (RuntimeException e) {
+            String why = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            return "The results could not be read: " + why;
+        }
+        if (recent.isEmpty()) return "No matches recorded.";
+        DateTimeFormatter when = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm z").withZone(ZoneId.systemDefault());
+        StringBuilder text = new StringBuilder();
+        for (MatchResult result : recent.reversed()) {
+            if (!text.isEmpty()) text.append('\n');
+            text.append(when.format(result.playedAt())).append(" · ").append(result.map()).append(" · ")
+                    .append(result.seconds() / 60).append(':').append(String.format("%02d", result.seconds() % 60))
+                    .append(" · ").append(result.winner() == null ? "drawn" : result.winner() + " won");
+            for (Standing s : result.standings()) {
+                text.append("\n    ").append(s.name()).append(" · ").append(s.score())
+                        .append(" · ").append(count(s.kills(), "kill"))
+                        .append(" · ").append(count(s.commanderKills(), "commander"))
+                        .append(" · ").append(s.in() ? "in" : "out");
+            }
+        }
+        return text.toString();
+    }
+
+    private static String count(int n, String what) {
+        return n + " " + what + (n == 1 ? "" : "s");
     }
 
     /** Whether the player is out of this match, and so watches the whole map. Loop thread. */

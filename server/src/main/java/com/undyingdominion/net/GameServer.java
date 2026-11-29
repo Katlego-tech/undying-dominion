@@ -89,6 +89,7 @@ public class GameServer {
     private volatile IntPredicate seesAll;
     private volatile Supplier<String> matchPause;
     private volatile Supplier<String> matchStart;
+    private volatile Supplier<String> matchResults;
     /** Each player's latest {@code ready}, until the loop applies it once their join has landed. */
     private final Map<Integer, Boolean> pendingReady = new ConcurrentHashMap<>();
 
@@ -275,6 +276,23 @@ public class GameServer {
         Supplier<String> start = matchStart;
         if (start == null) return false;
         runOnLoop(() -> reply.accept(start.get()));
+        return true;
+    }
+
+    /** What the host's {@code results} prints: the recent matches, read from the store off the loop thread. */
+    public void setMatchResults(Supplier<String> results) {
+        this.matchResults = results;
+    }
+
+    /**
+     * Reads the recent matches for the host's console and hands the text to {@code reply}, on a thread
+     * of its own so neither the loop nor the dashboard waits on the database. False, and nothing done,
+     * where this world runs no matches.
+     */
+    public boolean matchResults(Consumer<String> reply) {
+        Supplier<String> results = matchResults;
+        if (results == null) return false;
+        Thread.ofVirtual().name("match-results").start(() -> reply.accept(results.get()));
         return true;
     }
 

@@ -3,6 +3,8 @@ package com.undyingdominion.net;
 import com.undyingdominion.Dominion;
 import com.undyingdominion.ServerOptions;
 import com.undyingdominion.TestSocket;
+import com.undyingdominion.game.GameEngine;
+import com.undyingdominion.game.Unit;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.jupiter.api.AfterEach;
@@ -17,6 +19,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -55,6 +59,7 @@ class ProtocolSpecTest {
 
         for (String name : clientMessages()) {
             if (name.equals("join")) continue;
+            if (name.equals("ready")) continue;  // match servers only: everythingAMatchSendsIsDocumented
             if (name.equals("leave")) {
                 // Leaving ends the socket, so it is tried by a player of its own.
                 TestSocket leaver = socket(example("join").put("name", "Leaver"));
@@ -102,6 +107,50 @@ class ProtocolSpecTest {
         player.collect(300);
 
         checkAll(player.history());
+        assertTrue(undocumented.isEmpty(), "sent by the server but not in asyncapi.json: " + undocumented);
+    }
+
+    @Test
+    void everythingAMatchSendsIsDocumented() throws Exception {
+        dominion = Dominion.raise(ServerOptions.parse(new String[] {
+                "-p", "0", "--db", db(), "--seed", "4", "-m", "classpath:/maps/arena.properties", "--match", "1"}));
+        TestSocket unpicked = socket(new JSONObject().put("command", "join").put("name", "Ilsa"));
+        unpicked.awaitState(m -> m.has("match"));
+        unpicked.send(example("ready"));
+        assertEquals("Pick a commander first", unpicked.awaitType("error").getString("message"),
+                "the documented ready is understood");
+        unpicked.send(example("leave"));
+        unpicked.awaitClose();
+
+        TestSocket vesper = socket(example("join").put("name", "Vesper").put("commander", "HEXER"));
+        TestSocket corvin = socket(example("join").put("name", "Corvin"));
+        vesper.awaitState(m -> m.getJSONObject("match").getJSONArray("standings").length() == 2
+                && m.getJSONObject("paused").getString("reason").equals("lobby"));
+        vesper.send(example("ready"));
+        corvin.send(example("ready"));
+        corvin.awaitState(m -> m.getJSONObject("match").getString("phase").equals("running")
+                && !m.getJSONObject("you").isNull("necromancerId"));
+        corvin.send(example("ready"));
+        assertEquals("The match has already begun", corvin.awaitType("error").getString("message"));
+        TestSocket late = socket(new JSONObject().put("command", "join").put("name", "Late"));
+        assertEquals("A match is under way. Join when it ends", late.awaitType("error").getString("message"));
+
+        // Corvin falls, rises once, and falls for good: the final blow, Corvin out and watching, the results.
+        fellCommander(corvin.playerId(), vesper.playerId());
+        corvin.awaitNotice("Corvin has fallen. One rise left.");
+        runOnLoop(() -> {
+            GameEngine engine = dominion.engine();
+            for (int i = 0; i < engine.getRules().respawnTicks() + 10; i++) engine.tick();
+        });
+        corvin.awaitState(m -> !m.getJSONObject("you").isNull("necromancerId"));
+        fellCommander(corvin.playerId(), vesper.playerId());
+        JSONObject over = vesper.awaitState(m -> m.getJSONObject("match").getString("phase").equals("over")
+                && !m.getJSONObject("match").isNull("finalBlow"));
+        assertEquals("over", over.getJSONObject("paused").getString("reason"));
+        corvin.awaitState(m -> m.getJSONObject("match").getJSONObject("you").getBoolean("out"));
+        vesper.collect(300);
+
+        for (TestSocket socket : List.of(unpicked, vesper, corvin, late)) checkAll(socket.history());
         assertTrue(undocumented.isEmpty(), "sent by the server but not in asyncapi.json: " + undocumented);
     }
 
@@ -203,6 +252,28 @@ class ProtocolSpecTest {
     }
 
     // ------------------------------------------------------------------ helpers
+
+    /** Fells this player's commander on the loop, the blow credited to {@code byPlayerId}. */
+    private void fellCommander(int playerId, int byPlayerId) throws Exception {
+        runOnLoop(() -> {
+            GameEngine engine = dominion.engine();
+            Unit commander = engine.getUnit(engine.getPlayer(playerId).getNecromancerId());
+            commander.takeDamage(1_000_000, byPlayerId);
+        });
+    }
+
+    private void runOnLoop(Runnable work) throws Exception {
+        CompletableFuture<Void> done = new CompletableFuture<>();
+        dominion.server().runOnLoop(() -> {
+            try {
+                work.run();
+                done.complete(null);
+            } catch (RuntimeException e) {
+                done.completeExceptionally(e);
+            }
+        });
+        done.get(8, TimeUnit.SECONDS);
+    }
 
     private TestSocket socket(JSONObject first) {
         TestSocket socket = TestSocket.open(dominion.server().port());

@@ -3,7 +3,7 @@
   "info": {
     "title": "Undying Dominion",
     "version": "0.1.0",
-    "description": "The WebSocket protocol of an Undying Dominion server. Every message is one JSON object. A client sends commands, each naming a `command`; the server sends `welcome`, `state` every tick (10 Hz), `story` in a campaign, and `error`. Join first (or rejoin), then play. The server is authoritative: commands are requests, and the next state shows what happened. Served by every server at `/asyncapi.json`."
+    "description": "The WebSocket protocol of an Undying Dominion server. Every message is one JSON object. A client sends commands, each naming a `command`; the server sends `welcome`, `state` every tick (10 Hz), `story` in a campaign, and `error`. Join first (or rejoin), then play. A server started with `--match` runs matches: every `state` carries `match`, and players send `ready` in the lobby. The server is authoritative: commands are requests, and the next state shows what happened. Served by every server at `/asyncapi.json`."
   },
   "servers": {
     "local": {
@@ -94,6 +94,9 @@
         },
         "leave": {
           "$ref": "#/components/messages/leave"
+        },
+        "ready": {
+          "$ref": "#/components/messages/ready"
         }
       }
     }
@@ -360,6 +363,17 @@
       "messages": [
         {
           "$ref": "#/channels/dominion/messages/leave"
+        }
+      ]
+    },
+    "sendReady": {
+      "action": "send",
+      "channel": {
+        "$ref": "#/channels/dominion"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/dominion/messages/ready"
         }
       ]
     }
@@ -902,7 +916,7 @@
       },
       "welcome": {
         "name": "welcome",
-        "summary": "After a successful join or rejoin, and on every chapter change: everything about the world that doesn't change, and your token.",
+        "summary": "After a successful join or rejoin, on every chapter change, when a match begins and when the lobby reopens: everything about the world that doesn't change, and your token.",
         "payload": {
           "type": "object",
           "properties": {
@@ -1508,7 +1522,7 @@
             },
             "fog": {
               "type": "string",
-              "description": "Base64 bitmask of visible tiles, one bit per tile, row by row, lowest bit first."
+              "description": "Base64 bitmask of visible tiles, one bit per tile, row by row, lowest bit first. A player who is out of a match has no fog: every tile is set, and `units` lists every unit."
             },
             "story": {
               "type": "object",
@@ -1572,11 +1586,190 @@
                     "host",
                     "story",
                     "resume",
-                    "away"
-                  ]
+                    "away",
+                    "lobby",
+                    "over"
+                  ],
+                  "description": "`lobby`: a match server's lobby, the world held still until the match begins. `over`: a match's highlight and results. `by` is null for both."
                 }
               },
               "description": "Present while the world is stopped."
+            },
+            "match": {
+              "type": "object",
+              "description": "Match servers only (`--match`), in every state. The match's notices arrive in `you.notices`: `The match begins: {minutes}. Each commander rises once.` (`1 minute`, `10 minutes`), `{name} has fallen. One rise left.`, `{name} has fallen and is out.`, `Time. {names} are level on {score}. Sudden death: no rises, last one standing wins.`, `{name} is the last one standing.`, `{name} wins the match with {score}.`, `The match is drawn between {names}.` and `Back to the lobby. Ready up for the next match.` `{names}` reads `A`, `A and B` or `A, B and C`, in standings order.",
+              "properties": {
+                "phase": {
+                  "type": "string",
+                  "enum": [
+                    "lobby",
+                    "running",
+                    "sudden-death",
+                    "over"
+                  ]
+                },
+                "endsIn": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "description": "Whole seconds left in the phase: the match clock, the sudden-death clock, or the time back to the lobby in `over`. Null in the lobby."
+                },
+                "minutes": {
+                  "type": "integer",
+                  "description": "The match length, from `--match`."
+                },
+                "you": {
+                  "type": "object",
+                  "properties": {
+                    "score": {
+                      "type": "integer",
+                      "description": "Your weighted score: 5 per enemy commander destroyed, 1 per other enemy unit."
+                    },
+                    "risesLeft": {
+                      "type": "integer",
+                      "description": "Rises you still have: 1 at the start, 0 from your first fall, and 0 in sudden death."
+                    },
+                    "out": {
+                      "type": "boolean",
+                      "description": "True once you are out of this match. Your state then has no fog."
+                    },
+                    "ready": {
+                      "type": "boolean",
+                      "description": "Ready in the lobby. Cleared as the match begins, so false while it runs."
+                    }
+                  },
+                  "required": [
+                    "score",
+                    "risesLeft",
+                    "out",
+                    "ready"
+                  ]
+                },
+                "standings": {
+                  "type": "array",
+                  "description": "Every player in the match, leavers included, by score (highest first), then those still in, then name.",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "integer"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "score": {
+                        "type": "integer"
+                      },
+                      "kills": {
+                        "type": "integer",
+                        "description": "Every enemy unit destroyed, commanders included."
+                      },
+                      "commanderKills": {
+                        "type": "integer"
+                      },
+                      "in": {
+                        "type": "boolean",
+                        "description": "False once out: fallen with no rise left, left the match, or not a contender in sudden death."
+                      },
+                      "ready": {
+                        "type": "boolean"
+                      },
+                      "away": {
+                        "type": "boolean",
+                        "description": "Their connection has dropped and their place is held."
+                      },
+                      "commander": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "description": "In the lobby, the commander picked for the match, null until the player picks. Once the match begins, the commander fielded."
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name",
+                      "score",
+                      "kills",
+                      "commanderKills",
+                      "in",
+                      "ready",
+                      "away",
+                      "commander"
+                    ]
+                  }
+                },
+                "contenders": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  },
+                  "description": "Player ids still fighting in sudden death; empty otherwise."
+                },
+                "winner": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "In `over`, the winner's name; null for a draw and in every other phase."
+                },
+                "draw": {
+                  "type": "boolean",
+                  "description": "True in `over` when the match was drawn."
+                },
+                "finalBlow": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "description": "In `over`, when a fall put the second-to-last player out and so ended the match; null when it was decided on score, by a draw, or by a player leaving.",
+                  "properties": {
+                    "victim": {
+                      "type": "string"
+                    },
+                    "by": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "The player credited with the blow, or null for none."
+                    },
+                    "x": {
+                      "type": "integer"
+                    },
+                    "y": {
+                      "type": "integer"
+                    },
+                    "tick": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "victim",
+                    "by",
+                    "x",
+                    "y",
+                    "tick"
+                  ]
+                },
+                "highlightFor": {
+                  "type": "integer",
+                  "description": "In `over`, whole seconds of the final-blow highlight left, 4 down to 0. 0 with no final blow, and once the results should show. With a final blow, the win notice is sent when the highlight ends."
+                }
+              },
+              "required": [
+                "phase",
+                "endsIn",
+                "minutes",
+                "you",
+                "standings",
+                "contenders",
+                "winner",
+                "draw",
+                "finalBlow",
+                "highlightFor"
+              ]
             }
           },
           "required": [
@@ -1710,7 +1903,7 @@
       },
       "error": {
         "name": "error",
-        "summary": "A message that couldn't be acted on. The socket stays open unless the server closes it.",
+        "summary": "A message that couldn't be acted on. The socket stays open unless the server closes it. On a match server, a `join` while a match runs or its results show is refused with `A match is under way. Join when it ends`; only a `rejoin` returns to a seat.",
         "payload": {
           "type": "object",
           "properties": {
@@ -1727,7 +1920,10 @@
                 "Too many of you in this world",
                 "No more space in this world",
                 "That session has ended. Join again",
-                "Names are 1 to 16 letters, digits, spaces, _ or -"
+                "Names are 1 to 16 letters, digits, spaces, _ or -",
+                "A match is under way. Join when it ends",
+                "The match has already begun",
+                "Pick a commander first"
               ]
             }
           },
@@ -1891,6 +2087,33 @@
           {
             "payload": {
               "command": "leave"
+            }
+          }
+        ]
+      },
+      "ready": {
+        "name": "ready",
+        "summary": "Match servers only, in the lobby: ready up, or stand down. The match begins once every connected player is ready and at least 2 are seated, or when the host types `start`. Sent straight after `join`, it is applied once the join has landed, and the latest value sent wins. Answers `Pick a commander first` to `ready: true` from a player who hasn't picked (joined with a `commander` or sent `pick`), `The match has already begun` outside the lobby, and `Could not parse arguments` without a boolean `ready`. Elsewhere it is `Unsupported command`.",
+        "payload": {
+          "type": "object",
+          "properties": {
+            "command": {
+              "const": "ready"
+            },
+            "ready": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "command",
+            "ready"
+          ]
+        },
+        "examples": [
+          {
+            "payload": {
+              "command": "ready",
+              "ready": true
             }
           }
         ]
