@@ -229,6 +229,8 @@ class HubAcceptanceTest {
         assertEquals(19, welcome.getJSONArray("roster").length());
         await("Ilsa in the free-for-all", () -> dominion.server().joinedCount() == 1);
 
+        // GET /modes publishes the phase each step, so it can trail the states by one.
+        await("/modes to read running", () -> "running".equals(matchModeOrEmpty().optString("phase")));
         JSONObject entry = matchMode();
         assertFalse(entry.getBoolean("open"));
         assertEquals("A match is under way. Join when it ends", entry.getString("reason"));
@@ -278,7 +280,7 @@ class HubAcceptanceTest {
         assertEquals("Left the Dominion", vesper.awaitClose());
         JSONObject over = corvin.awaitNotice("Corvin is the last one standing.");
         assertEquals("Corvin", over.getJSONObject("match").getString("winner"));
-        assertEquals("over", matchMode().getString("phase"));
+        await("/modes to read over", () -> "over".equals(matchModeOrEmpty().optString("phase")));
     }
 
     @Test
@@ -381,6 +383,15 @@ class HubAcceptanceTest {
     private static void awaitPhase(TestSocket socket, String phase) {
         socket.await("the match " + phase, m -> TestSocket.isState(m) && m.has("match")
                 && m.getJSONObject("match").getString("phase").equals(phase));
+    }
+
+    /** {@link #matchMode}, or an empty object if it can't be read, for {@link #await}. */
+    private JSONObject matchModeOrEmpty() {
+        try {
+            return matchMode();
+        } catch (Exception e) {
+            return new JSONObject();
+        }
     }
 
     private JSONObject matchMode() throws Exception {

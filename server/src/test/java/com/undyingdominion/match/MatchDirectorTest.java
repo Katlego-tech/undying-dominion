@@ -20,6 +20,7 @@ import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -226,6 +227,19 @@ class MatchDirectorTest {
         JSONObject expected = new JSONObject(
                 "{\"id\":\"match\",\"open\":true,\"phase\":\"lobby\",\"minutes\":10,\"players\":0,\"max\":8,\"endsIn\":null}");
         assertTrue(expected.similar(director.modeEntry()), director.modeEntry().toString());
+    }
+
+    @Test
+    void aDirectorIsAttachedBeforeItsWorldRuns() {
+        MatchDirector director = new MatchDirector(new GameMap(20, 20, List.of()), RULES, null, "default", new Random(3));
+        GameServer world = new GameServer(director.firstEngine(), 8).mode("match");
+        world.startLoop();
+        try {
+            assertThrows(IllegalStateException.class, () -> director.attach(world),
+                    "a running world could step, or take a join, before it had a director");
+        } finally {
+            world.stop();
+        }
     }
 
     // ------------------------------------------------------------------ helpers

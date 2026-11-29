@@ -92,6 +92,7 @@ public class GameServer {
     private volatile IntFunction<JSONObject> match;
     private volatile BiConsumer<Integer, Boolean> readyHandler;
     private volatile Supplier<String> joinGate;
+    private volatile boolean looping;
     private volatile IntPredicate seesAll;
     private volatile Supplier<String> matchPause;
     private volatile Supplier<String> matchStart;
@@ -162,9 +163,15 @@ public class GameServer {
 
     /** Starts the tick loop. The world then plays whether or not a Gateway serves it. */
     public void startLoop() {
+        looping = true;
         worldJson.set(describeWorld());
         long period = 1000L / engine.getRules().ticksPerSecond();
         loop.scheduleAtFixedRate(this::step, period, period, TimeUnit.MILLISECONDS);
+    }
+
+    /** Whether {@link #startLoop} has run: from then on the world steps on its own thread. */
+    public boolean isLooping() {
+        return looping;
     }
 
     public int port() {

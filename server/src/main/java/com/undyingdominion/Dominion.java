@@ -79,6 +79,7 @@ public record Dominion(GameServer server, StoryDirector story, SaveService saves
         else server.mode("campaign");
         if (match != null) server.mode("match");
         if (resumed != null) holdSeatFor(server, resumed);
+        if (match != null) match.attach(server);
         // A hub's own match world (docs/design/modes.md §11.2), on the default map, its lobby paused till players gather.
         MatchDirector hubMatch = null;
         GameServer matchWorld = null;
@@ -89,6 +90,8 @@ public record Dominion(GameServer server, StoryDirector story, SaveService saves
             matchWorld = new GameServer(hubMatch.firstEngine(), options.maxPlayers(), Duration.ofSeconds(options.graceSeconds()),
                     nanoClock).mode("match");
             matchWorld.offerCommanders(Roster.builtIn());
+            // Directed before it is served or steps, so no join, step or GET /modes finds it without its director.
+            hubMatch.attach(matchWorld);
         }
         Hub hub = options.hub()
                 ? new Hub(server, matchWorld, hubMatch, Hub.campaignIn(options.hubCampaignFolder()), dao, options.maxCampaigns(),
@@ -105,7 +108,6 @@ public record Dominion(GameServer server, StoryDirector story, SaveService saves
                 if (matchWorld != null) {
                     matchWorld.servedBy(gateway);
                     matchWorld.startLoop();
-                    hubMatch.attach(matchWorld);
                 }
             }
         } catch (RuntimeException e) {
@@ -114,7 +116,6 @@ public record Dominion(GameServer server, StoryDirector story, SaveService saves
             throw e;
         }
         if (story != null) story.attach(server);
-        if (match != null) match.attach(server);
         SaveService saves = new SaveService(server, story, dao);
         server.setSaveHandler((playerId, name, force) -> saves.save(name, force, message -> {
             Player player = server.engine().getPlayer(playerId);

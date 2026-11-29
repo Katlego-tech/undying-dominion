@@ -21,8 +21,10 @@ import java.util.function.Supplier;
  * {@link #expire}, and also by the next join or rejoin, so nobody can take back an expired seat in
  * the moment before the loop gets to it.
  */
-final class SeatTable {
+public final class SeatTable {
 
+    /** A join into a world whose every seat is taken. Public so a hub's GET /modes can say the same. */
+    public static final String NO_SPACE = "No more space in this world";
     static final String SESSION_ENDED = "That session has ended. Join again";
 
     /** A join that took a seat, and whether it was a resumed game's held seat. */
@@ -85,7 +87,7 @@ final class SeatTable {
         String seatName = wasHeld ? heldName : name;
         String key = seatName.toLowerCase();
         if (byName.containsKey(key)) throw new ProtocolException("Too many of you in this world");
-        if (byName.size() >= maxPlayers) throw new ProtocolException("No more space in this world");
+        if (byName.size() >= maxPlayers) throw new ProtocolException(NO_SPACE);
 
         Seat seat = Seat.connected(wasHeld ? heldId : newPlayerId.getAsInt(), seatName, connection);
         heldId = null;

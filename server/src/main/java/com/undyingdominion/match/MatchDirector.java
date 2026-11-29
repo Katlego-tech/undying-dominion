@@ -7,6 +7,7 @@ import com.undyingdominion.game.GameRules;
 import com.undyingdominion.game.Player;
 import com.undyingdominion.game.Unit;
 import com.undyingdominion.net.GameServer;
+import com.undyingdominion.net.SeatTable;
 import com.undyingdominion.net.SnapshotWriter;
 import com.undyingdominion.persistence.MatchDao;
 import com.undyingdominion.world.GameMap;
@@ -56,8 +57,6 @@ public final class MatchDirector {
             .thenComparing(Standing::name, String.CASE_INSENSITIVE_ORDER);
 
     static final String JOINS_CLOSED = "A match is under way. Join when it ends";
-    /** SeatTable's refusal of a join into a full world. */
-    static final String NO_SPACE = "No more space in this world";
     static final String ALREADY_BEGUN = "The match has already begun";
     static final String PICK_FIRST = "Pick a commander first";
     static final String TOO_FEW = "A match needs at least 2 commanders";
@@ -78,7 +77,8 @@ public final class MatchDirector {
     private final MatchDao results;
     private final String host;
     private final Random random;
-    private GameServer server;
+    /** Set once by {@link #attach}, before the world's loop or any Gateway runs, and read from every thread. */
+    private volatile GameServer server;
 
     private volatile Phase phase = Phase.LOBBY;
     private volatile String headline = "";
@@ -122,8 +122,15 @@ public final class MatchDirector {
         return lobbyWorld();
     }
 
-    /** Starts directing once the server is up: the tick and step listeners, the match status, ready, the join gate. */
+    /**
+     * Starts directing a world: the tick and step listeners, the match status, ready, the join gate. Called
+     * before the world's loop starts and before a Gateway serves it, so no join, step or {@code GET /modes}
+     * ever finds the world undirected.
+     */
     public void attach(GameServer server) {
+        if (server.isLooping()) {
+            throw new IllegalStateException("A match director is attached before its world's loop starts");
+        }
         this.server = server;
         server.setMatch(this::status);
         server.setReadyHandler(this::ready);
@@ -218,7 +225,12 @@ public final class MatchDirector {
 
     /**
      * This match world's entry in a hub's {@code GET /modes} (docs/design/modes.md §11.4): open exactly when
-     * a join would be accepted now, and otherwise the error that join would get. Safe from any thread.
+     * a join would be accepted, and otherwise the error that join would get. Safe from any thread.
+     *
+     * <p>The phase and {@code endsIn} here are the ones published at the end of the last loop step, so they
+     * always agree with each other, but the phase can trail the live one by a step (0.1 s) when it has just
+     * changed. The join gate reads the live phase, so a join made in that step can get an answer the entry
+     * didn't predict; the title screen shows the server's refusal and fetches the entry again.
      */
     public JSONObject modeEntry() {
         Clock now = published;
@@ -226,7 +238,7 @@ public final class MatchDirector {
     }
 
     static JSONObject modeEntry(Phase phase, int minutes, long players, int max, Integer endsIn) {
-        String reason = phase != Phase.LOBBY ? JOINS_CLOSED : players >= max ? NO_SPACE : null;
+        String reason = phase != Phase.LOBBY ? JOINS_CLOSED : players >= max ? SeatTable.NO_SPACE : null;
         JSONObject entry = new JSONObject().put("id", "match").put("open", reason == null);
         if (reason != null) entry.put("reason", reason);
         return entry.put("phase", label(phase)).put("minutes", minutes).put("players", players).put("max", max)
