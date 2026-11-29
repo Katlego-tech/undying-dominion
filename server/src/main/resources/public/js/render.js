@@ -1119,6 +1119,7 @@ export function createRenderer(canvas, minimap) {
 
     refreshFog();
     ctx.drawImage(fogCanvas, 0, 0, game.map.width * TILE, game.map.height * TILE);
+    drawFinalBlow(now);
     drawHoverTile();
     ctx.restore();
 
@@ -1136,6 +1137,35 @@ export function createRenderer(canvas, minimap) {
       drawMinimap();
       minimapDrawnAt = now;
     }
+  }
+
+  /**
+   * A match's final-blow highlight (docs/design/matches.md §6 Client): a gold ring on the tile where the
+   * last commander fell, with an echo pulsing out from it; with reduced motion, the ring and a still echo.
+   */
+  function drawFinalBlow(now) {
+    const m = game.match;
+    const blow = m?.phase === 'over' && m.highlightFor > 0 ? m.finalBlow : null;
+    if (!blow) return;
+    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const pulse = still ? 0.6 : (now % 1200) / 1200;
+    const cx = (blow.x + 0.5) * TILE;
+    const cy = (blow.y + 0.5) * TILE;
+    ctx.save();
+    ctx.shadowColor = 'rgba(251, 191, 36, 0.8)';
+    ctx.shadowBlur = 12;
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.95)';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(cx, cy, TILE * 0.62, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = `rgba(251, 191, 36, ${still ? 0.35 : 0.6 * (1 - pulse)})`;
+    ctx.beginPath();
+    ctx.arc(cx, cy, TILE * (0.62 + 0.72 * pulse), 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
   }
 
   function drawMinimap() {

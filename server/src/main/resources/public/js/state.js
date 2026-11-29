@@ -34,6 +34,7 @@ export const game = {
   /** The corpse in hand while Corpse Explosion picks its target: {corpse | stored, type, from, marks}. */
   explodeHand: null,
   story: null,          // the campaign's progress, from the latest state
+  match: null,          // a match server's state.match (docs/design/matches.md §6), else null
   paused: null,         // { by, reason: 'player' | 'host' | 'story' } while the world is stopped
   effects: [],
   camera: { x: 0, y: 0, zoom: 1, follow: true },  // follow: keep the necromancer in view

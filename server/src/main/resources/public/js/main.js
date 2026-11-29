@@ -4,7 +4,7 @@ import {
 import { createRenderer, TILE } from './render.js';
 import { createInput } from './input.js';
 import {
-  initHud, updateHud, notice, saveReply, showStory, initStory, initPause, initRiseAs,
+  initHud, updateHud, notice, saveReply, showStory, initStory, initPause, initRiseAs, initMatch, matchNotice, lobbyError,
 } from './hud.js';
 import {
   initPicker, showPicker, chosenKit, closeRiseAs, risingAs,
@@ -85,6 +85,8 @@ $('join-form').addEventListener('submit', (e) => {
   if (risingAs()) {
     pick(chosenKit());
     closeRiseAs();
+    // Picked from the match lobby: back to its buttons, to ready up.
+    if (game.match?.phase === 'lobby') $('ready-button').focus();
     return;
   }
   const name = $('name').value.trim();
@@ -218,7 +220,7 @@ function handle(message) {
     case 'state': return applyState(message, performance.now());
     case 'error':
       if (joined) {
-        notice(message.message);
+        if (!lobbyError(message.message)) notice(message.message);
       } else if (rejoining) {
         forgetSession();
         stopRejoining(message.message);
@@ -250,18 +252,23 @@ function welcome(message) {
   game.rules = message.rules;
   loadMap(message.map);
   renderer.buildTerrain();
-  // Frame roughly thirty tiles across, so the legion is readable on any screen.
-  game.camera.zoom = Math.min(1.8, Math.max(1, viewport().width / (TILE * 30)));
+  game.camera.zoom = playZoom();
   initHud();
   if (!nextChapter) {
     initStory();
     initPause();
     initRiseAs();
+    initMatch();
   }
   $('join').hidden = true;
   hideTitle();
   // A rejoin on page load can be welcomed before /modes answers, so wait for it.
   modesLoaded.then(() => { $('leave-title').hidden = !hub; });
+}
+
+/** Frames roughly thirty tiles across, so the legion is readable on any screen. */
+function playZoom() {
+  return Math.min(1.8, Math.max(1, viewport().width / (TILE * 30)));
 }
 
 const session = storedSession();
@@ -289,6 +296,7 @@ function applyState(message, now) {
   game.players = message.players;
   game.story = message.story ?? null;
   game.paused = message.paused ?? null;
+  game.match = message.match ?? null;
 
   const units = new Map();
   for (const u of message.units) {
@@ -354,6 +362,7 @@ function applyState(message, now) {
   for (const text of message.you.notices) {
     notice(text);
     saveReply(text);
+    matchNotice(text);
   }
 
   // Risen as another commander: the kit bar and summons follow the new kit.
@@ -376,11 +385,46 @@ function applyState(message, now) {
 
 // ---------------------------------------------------------------- frame loop
 
+/** The final-blow highlight's camera: where it set off from, while it glides to the last fall. */
+let glide = null;
+const GLIDE_MS = 1200;
+const HIGHLIGHT_ZOOM = 1.6;
+
+/**
+ * While a match's highlight runs (docs/design/matches.md §6 Client), every camera glides over about
+ * 1.2 s to the tile of the final blow and zooms to 1.6 times the play zoom. With reduced motion it jumps.
+ */
+function highlightCamera(now) {
+  const m = game.match;
+  const blow = m?.phase === 'over' && m.highlightFor > 0 ? m.finalBlow : null;
+  if (!blow) {
+    glide = null;
+    return;
+  }
+  const cam = game.camera;
+  const { width, height } = renderer.viewport();
+  if (!glide) {
+    glide = { t0: now, x: cam.x + width / 2 / cam.zoom, y: cam.y + height / 2 / cam.zoom, zoom: cam.zoom };
+    cam.follow = false;
+  }
+  const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const t = still ? 1 : Math.min(1, (now - glide.t0) / GLIDE_MS);
+  const ease = t < 0.5 ? 2 * t * t : 1 - ((-2 * t + 2) ** 2) / 2;
+  const zoom = glide.zoom + (playZoom() * HIGHLIGHT_ZOOM - glide.zoom) * ease;
+  const x = glide.x + ((blow.x + 0.5) * TILE - glide.x) * ease;
+  const y = glide.y + ((blow.y + 0.5) * TILE - glide.y) * ease;
+  cam.zoom = zoom;
+  cam.x = x - width / 2 / zoom;
+  cam.y = y - height / 2 / zoom;
+  input.clampCamera();
+}
+
 let last = performance.now();
 function loop(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
   input.update(dt, now);
+  highlightCamera(now);
   renderer.frame(now);
   requestAnimationFrame(loop);
 }

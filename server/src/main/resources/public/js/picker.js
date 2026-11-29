@@ -77,9 +77,23 @@ export function openRiseAs(fallen, seconds) {
   document.querySelector('.kit-tile[aria-pressed="true"]')?.focus();
 }
 
+/**
+ * Opens the picker over a match lobby, for Pick another (docs/design/matches.md §12 #3): the join
+ * screen's own heading, the current pick lit, and the pick sent as in Rise as another.
+ */
+export function openLobbyPick(current) {
+  if (!roster.length) return;
+  showPicker();
+  if (current && roster.some((k) => k.id === current)) select(current);
+  $('join').classList.add('rise-mode', 'lobby-pick');
+  $('name').required = false;
+  $('join').hidden = false;
+  document.querySelector('.kit-tile[aria-pressed="true"]')?.focus();
+}
+
 export function closeRiseAs() {
   $('join').hidden = true;
-  $('join').classList.remove('rise-mode');
+  $('join').classList.remove('rise-mode', 'lobby-pick');
   $('name').required = true;
   if (shownBefore) {
     $('join-title').textContent = shownBefore.title;
