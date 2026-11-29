@@ -173,17 +173,18 @@ Start the server with `--match <minutes>` and it runs matches instead of an open
 players gather in a lobby, fight a timed match on a fresh world, see the results, and go back to the
 lobby for the next one. A `--match` server is a dedicated match server on its `--map` (the default
 map when none is given), with no other modes. The title screen's Match tile is not open yet, so
-players reach a match server by its address.
+players reach a match server by its address. The browser client has no lobby, ready or results
+screens yet, so for now a match is started by bots or by the host's `start`.
 
 ```bash
-java -jar target/undying-dominion-0.1.0-SNAPSHOT-jar-with-dependencies.jar -m classpath:/maps/arena.properties --match 10
+java -jar target/undying-dominion-0.1.0-SNAPSHOT-jar-with-dependencies.jar --match 10
 ```
 
 - **The lobby.** The world is the home map, held still (`paused` with reason `lobby`). Players join
   and pick a commander, then send `ready`. The match begins when every connected player is ready and
   at least 2 are seated, or when the host types `start` at the console, ready or not. A player who
-  joins mid-lobby is not ready, and readiness resets each time the lobby opens. `ready` needs a pick
-  first: join with a `commander`, or send `pick`. The host's `start` leaves anyone who never picked
+  joins mid-lobby is not ready, and readiness resets each time the lobby opens. `ready: true` needs a
+  pick first (join with a `commander`, or send `pick`); `ready: false` is always accepted. The host's `start` leaves anyone who never picked
   the commander they were given at random.
 - **The match.** Everyone starts again on a fresh copy of the map: level 1, no kills, no legion, no
   wild creatures. Each commander **rises once**: the first fall leaves one rise, and the second puts
@@ -289,19 +290,20 @@ reading the same commands plus `quit` from standard input.
 
 On a match server, `start` starts the match from the lobby, ready or not. It answers
 `A match needs at least 2 commanders` with fewer seated, and `A match is already under way` outside
-the lobby. `results` prints the last 10 recorded matches, newest first:
+the lobby. `results` prints the last 10 recorded matches, oldest first, so the newest is the last block
+printed and stays in view at the bottom of the dashboard's log pane:
 
 ```text
-2026-11-29 19:30 · arena · 13:00 · drawn
-    Corvin · 5 · 1 kill · 1 necromancer · in
-    Vesper · 5 · 5 kills · 0 necromancers · in
-2026-11-28 18:00 · arena · 4:12 · Vesper won
-    Vesper · 10 · 2 kills · 2 necromancers · in
-    Corvin · 3 · 3 kills · 0 necromancers · out
+2026-11-28 18:00 SAST · default · 4:12 · Vesper won
+    Vesper · 10 · 2 kills · 2 commanders · in
+    Corvin · 3 · 3 kills · 0 commanders · out
+2026-11-29 19:30 SAST · default · 13:00 · drawn
+    Corvin · 5 · 1 kill · 1 commander · in
+    Vesper · 5 · 5 kills · 0 commanders · in
 ```
 
-Each match reads when, map, length, and the winner or `drawn`, then every player's score, kills,
-commanders destroyed (`necromancers`) and whether they were still in. With none it prints
+Each match reads when (in the server's time zone), map, length, and the winner or `drawn`, then
+every player's score, kills, commanders destroyed (`commanders`) and whether they were still in. With none it prints
 `No matches recorded.` Elsewhere both answer `This Dominion is not running matches.`
 
 ## Web API
@@ -378,8 +380,8 @@ player reading pauses the world until the card is closed, but with others in the
 `dismiss` lets units go from your legion to free their slots. They crumble to nothing: no corpse,
 no soul back, and no kill for anyone. It works on units that are rooted, and never on your
 necromancer. The reply is a notice, `Dismissed 2 from your legion.`
-`ready` readies you up, or stands you down, in a match server's lobby (see Matches). Without a pick
-it answers `Pick a commander first`; outside the lobby, `The match has already begun`; without a
+`ready` readies you up, or stands you down, in a match server's lobby (see Matches). A `ready: true`
+without a pick answers `Pick a commander first` (`ready: false` is accepted); outside the lobby, `The match has already begun`; without a
 boolean `ready`, `Could not parse arguments`; and on a server not running matches,
 `Unsupported command`.
 `save` saves a solo campaign (see Saving). The reply comes back as a notice in `you.notices`:

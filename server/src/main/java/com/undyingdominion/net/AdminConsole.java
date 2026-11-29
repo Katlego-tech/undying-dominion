@@ -88,7 +88,7 @@ public class AdminConsole implements Runnable {
                       purge <name>   destroy a necromancer's legion and remove them
                       chapter <n>    jump the campaign to chapter n
                       start          start the match from the lobby, ready or not
-                      results        list the last 10 matches played here
+                      results        list the last 10 matches played here, oldest first
                       save <name>    save a solo campaign (save --force <name> replaces one)
                       saves          list saved games
                       quit           close the Dominion""");

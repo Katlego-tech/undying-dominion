@@ -164,8 +164,9 @@ public final class MatchDirector {
     }
 
     /**
-     * The host's {@code results}: the last {@value #RESULTS_LISTED} recorded matches, newest first, each
-     * with when, map, length and winner (or draw), then every standing. Reads only the store, so it is
+     * The host's {@code results}: the last {@value #RESULTS_LISTED} recorded matches, oldest first so the
+     * newest is the last printed (the dashboard's log pane shows the tail), each with when (with its zone),
+     * map, length and winner (or draw), then every standing. Reads only the store, so it is
      * safe from any thread; GameServer runs it off the loop.
      */
     public String results() {
@@ -173,12 +174,13 @@ public final class MatchDirector {
         try {
             recent = results.recent(RESULTS_LISTED);
         } catch (RuntimeException e) {
-            return "The results could not be read: " + e.getMessage();
+            String why = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            return "The results could not be read: " + why;
         }
         if (recent.isEmpty()) return "No matches recorded.";
-        DateTimeFormatter when = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault());
+        DateTimeFormatter when = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm z").withZone(ZoneId.systemDefault());
         StringBuilder text = new StringBuilder();
-        for (MatchResult result : recent) {
+        for (MatchResult result : recent.reversed()) {
             if (!text.isEmpty()) text.append('\n');
             text.append(when.format(result.playedAt())).append(" · ").append(result.map()).append(" · ")
                     .append(result.seconds() / 60).append(':').append(String.format("%02d", result.seconds() % 60))
@@ -186,7 +188,7 @@ public final class MatchDirector {
             for (Standing s : result.standings()) {
                 text.append("\n    ").append(s.name()).append(" · ").append(s.score())
                         .append(" · ").append(count(s.kills(), "kill"))
-                        .append(" · ").append(count(s.commanderKills(), "necromancer"))
+                        .append(" · ").append(count(s.commanderKills(), "commander"))
                         .append(" · ").append(s.in() ? "in" : "out");
             }
         }

@@ -916,7 +916,7 @@
       },
       "welcome": {
         "name": "welcome",
-        "summary": "After a successful join or rejoin, and on every chapter change: everything about the world that doesn't change, and your token.",
+        "summary": "After a successful join or rejoin, on every chapter change, when a match begins and when the lobby reopens: everything about the world that doesn't change, and your token.",
         "payload": {
           "type": "object",
           "properties": {

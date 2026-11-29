@@ -36,7 +36,7 @@ import static org.junit.jupiter.api.Assertions.fail;
  */
 class MatchConsoleTest {
 
-    private static final DateTimeFormatter WHEN = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault());
+    private static final DateTimeFormatter WHEN = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm z").withZone(ZoneId.systemDefault());
 
     private GameMap map;
     private GameServer server;
@@ -60,7 +60,7 @@ class MatchConsoleTest {
         console.handle("help");
         String help = printed();
         assertTrue(help.contains("  start          start the match from the lobby, ready or not"), help);
-        assertTrue(help.contains("  results        list the last 10 matches played here"), help);
+        assertTrue(help.contains("  results        list the last 10 matches played here, oldest first"), help);
     }
 
     @Test
@@ -71,7 +71,7 @@ class MatchConsoleTest {
     }
 
     @Test
-    void resultsListTheLastTenNewestFirstWithAWinnerOrADraw() {
+    void resultsListTheLastTenOldestFirstWithTheNewestAtTheBottomAndAWinnerOrADraw() {
         matchServer(keeping());
         Instant first = Instant.parse("2026-11-20T18:00:00Z");
         Instant later = Instant.parse("2026-11-28T10:00:00Z");
@@ -88,15 +88,19 @@ class MatchConsoleTest {
         console.handle("results");
 
         String drawn = WHEN.format(last) + " · arena · 13:00 · drawn";
-        awaitLine(drawn);
+        awaitLine("    Vesper · 5 · 5 kills · 0 commanders · in");
         String out = printed();
         List<String> lines = out.lines().toList();
         assertEquals(10, lines.stream().filter(l -> l.contains(" · arena · ")).count(), "the last 10 only:\n" + out);
-        assertTrue(lines.contains("    Corvin · 5 · 1 kill · 1 necromancer · in"), out);
-        assertTrue(lines.contains("    Vesper · 5 · 5 kills · 0 necromancers · in"), out);
+        assertTrue(lines.contains("    Corvin · 5 · 1 kill · 1 commander · in"), out);
+        assertTrue(lines.contains("    Vesper · 5 · 5 kills · 0 commanders · in"), out);
         assertTrue(!out.contains(WHEN.format(first)), "the oldest of twelve is not listed:\n" + out);
         assertTrue(!out.contains(WHEN.format(later) + " "), "nor the next oldest:\n" + out);
-        assertEquals(drawn, lines.getFirst(), "newest first:\n" + out);
+        List<String> headers = lines.stream().filter(l -> l.contains(" · arena · ")).toList();
+        assertEquals(WHEN.format(later.plusSeconds(3600)) + " · arena · 1:00 · Ilsa won", headers.getFirst(),
+                "oldest of the ten first:\n" + out);
+        assertEquals(drawn, headers.getLast(), "newest at the bottom:\n" + out);
+        assertEquals("    Vesper · 5 · 5 kills · 0 commanders · in", lines.getLast(), "its standings end the list:\n" + out);
         assertTrue(lines.contains(WHEN.format(later.plusSeconds(3600L * 9)) + " · arena · 1:00 · Ilsa won"), out);
     }
 
@@ -111,8 +115,8 @@ class MatchConsoleTest {
 
         awaitLine(WHEN.format(played) + " · arena · 4:12 · Vesper won");
         List<String> lines = printed().lines().toList();
-        assertTrue(lines.contains("    Vesper · 10 · 2 kills · 2 necromancers · in"), printed());
-        assertTrue(lines.contains("    Corvin · 3 · 3 kills · 0 necromancers · out"), printed());
+        assertTrue(lines.contains("    Vesper · 10 · 2 kills · 2 commanders · in"), printed());
+        assertTrue(lines.contains("    Corvin · 3 · 3 kills · 0 commanders · out"), printed());
     }
 
     @Test
@@ -125,6 +129,19 @@ class MatchConsoleTest {
         });
         console.handle("results");
         awaitLine("The results could not be read: The match results could not be read");
+    }
+
+    @Test
+    void aReadFailureWithNoMessageNamesWhatFailed() {
+        matchServer(new MatchDao() {
+            @Override public void record(MatchResult result) { }
+            @Override public List<MatchResult> recent(int limit) {
+                throw new IllegalStateException();
+            }
+        });
+        console.handle("results");
+        awaitLine("The results could not be read: IllegalStateException");
+        assertTrue(!printed().contains("null"), printed());
     }
 
     @Test
