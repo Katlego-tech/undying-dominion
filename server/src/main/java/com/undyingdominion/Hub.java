@@ -24,6 +24,9 @@ import java.util.List;
 import java.util.Random;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
@@ -178,6 +181,8 @@ public final class Hub implements Gateway.Router {
         if (!campaigns.remove(entry)) return;
         keeper.execute(() -> {
             entry.server().stop();
+            entry.server().awaitStopped();
+            entry.saves().finishWrites();
             log.info("A campaign world closed{}", entry.save() == null ? "" : " (\"" + entry.save() + "\")");
         });
     }
@@ -268,8 +273,24 @@ public final class Hub implements Gateway.Router {
 
     public void close() {
         if (matchWorld != null) matchWorld.stop();
-        for (CampaignWorld c : campaigns) c.server().stop();
+        for (CampaignWorld c : campaigns) {
+            c.server().stop();
+            c.server().awaitStopped();
+            c.saves().finishWrites();
+        }
         campaigns.clear();
+        finishClosing();
         keeper.shutdownNow();
+    }
+
+    /** Lets the keeper finish closing any campaign world it has already begun on, so its last save is whole. */
+    private void finishClosing() {
+        try {
+            keeper.submit(() -> { }).get(10, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (ExecutionException | TimeoutException | RejectedExecutionException e) {
+            log.warn("A campaign world was still closing as the hub shut down", e);
+        }
     }
 }

@@ -64,6 +64,26 @@ class SaveGameAcceptanceTest {
     }
 
     @Test
+    void closingTheDominionWaitsForASaveStillBeingWritten() throws Exception {
+        for (int round = 0; round < 20; round++) {
+            String roundDb = dir.resolve("close-" + round + ".db").toString();
+            dominion = raise("-p", "0", "--campaign", campaign.toString(), "--db", roundDb, "--seed", "4");
+            TestSocket vesper = join("Vesper");
+            vesper.await("the welcome", m -> m.getString("type").equals("welcome"));
+
+            dominion.server().runOnLoop(() -> dominion.story().jumpTo(2));
+            vesper.await("chapter 2", m -> isState(m) && m.getJSONObject("story").getInt("chapter") == 2);
+            dominion.close();
+
+            assertTrue(new SqliteSaveDao(Path.of(roundDb)).read(SaveService.AUTOSAVE).isPresent(),
+                    "round " + round + ": the autosave begun as chapter 2 started is on disk once close returns");
+            assertFalse(Files.exists(Path.of(roundDb + "-journal")), "round " + round + ": no write is left half done");
+            vesper.abort();
+            dominion = null;
+        }
+    }
+
+    @Test
     void aSavedSoloCampaignResumesExactlyWhereItStopped() throws Exception {
         dominion = raise("-p", "0", "--campaign", campaign.toString(), "--db", db, "--seed", "4");
         TestSocket vesper = join("Vesper");
