@@ -10,8 +10,11 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 
 /**
@@ -29,6 +32,8 @@ public final class SaveService {
     private final SaveDao dao;
     /** Of the files this game was loaded from, so a save can tell if they change before it is resumed. */
     private final String fingerprint;
+    /** The saves being written right now, each on its own thread. */
+    private final Set<Thread> writing = ConcurrentHashMap.newKeySet();
 
     /** {@code story} is null in a free-for-all, where every save is refused. */
     public SaveService(GameServer server, StoryDirector story, SaveDao dao) {
@@ -70,7 +75,7 @@ public final class SaveService {
                 RandomState.of(story.random()), story.capture(), server.engine().capture());
         String saved = "Saved \"" + name + "\": chapter " + story.chapterNumber() + ", " + story.current().title() + ".";
 
-        Thread.ofVirtual().name("save-" + name).start(() -> {
+        Thread writer = Thread.ofVirtual().name("save-" + name).unstarted(() -> {
             String outcome;
             try {
                 outcome = dao.write(save, force) ? saved : nameTaken(name);
@@ -78,10 +83,29 @@ public final class SaveService {
             } catch (RuntimeException e) {
                 log.warn("Could not save \"{}\"", name, e);
                 outcome = "The save could not be written: " + e.getMessage();
+            } finally {
+                writing.remove(Thread.currentThread());
             }
             String message = outcome;
             server.runOnLoop(() -> reply.accept(message));
         });
+        writing.add(writer);
+        writer.start();
+    }
+
+    /**
+     * Any thread, as the world closes and its loop has stopped: waits for every save still being
+     * written, so closing never cuts one off half way. Gives up on a write after five seconds.
+     */
+    public void finishWrites() {
+        for (Thread writer : List.copyOf(writing)) {
+            try {
+                writer.join(Duration.ofSeconds(5));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
     }
 
     /** The name every autosave is written under, replacing the last. */
