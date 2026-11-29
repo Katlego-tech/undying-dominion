@@ -46,11 +46,21 @@ function retinue() {
   return list ? new Set(list.map((unit) => (typeof unit === 'string' ? unit : unit.name))) : null;
 }
 
+/**
+ * What the campaign hasn't taught yet (you.locked), left out of the panel until it is. Before the first
+ * state, the kit's own locked list. As a key, to tell when the panel needs building again.
+ */
+function lockedNow() {
+  return game.you?.locked ?? game.commander?.locked ?? [];
+}
+let lockedBuiltFor = '';
+
 /** The commander's summonable unit types, cheapest first. Their hotkeys are 1, 2, 3... in this order. */
 function summonable() {
   const answers = retinue();
+  const locked = new Set(lockedNow());
   return Object.entries(game.unitTypes)
-    .filter(([type, t]) => t.summonCost >= 0 && (!answers || answers.has(type)))
+    .filter(([type, t]) => t.summonCost >= 0 && (!answers || answers.has(type)) && !locked.has(type))
     .sort((a, b) => a[1].summonCost - b[1].summonCost)
     .map(([type]) => type);
 }
@@ -70,6 +80,7 @@ function button(label, key, onClick, extra = '') {
 }
 
 export function initHud() {
+  lockedBuiltFor = lockedNow().join(',');
   summonOrder = summonable();
   const summons = $('summon-buttons');
   summons.replaceChildren(...summonOrder.map((type, i) => {
@@ -86,9 +97,10 @@ export function initHud() {
     ['collect', 'Collect', 'B', cmd.beginCollect],
     ['fuse', 'Fuse king', 'F', cmd.fuse, `<span class="cost">${game.rules.fuseSoulCost} soul</span>`],
   ] : [];
+  const locked = new Set(lockedNow());
   const abilities = [
     ['attack-move', 'Attack-move', 'C', cmd.beginAttackMove],
-    ...necromancy,
+    ...necromancy.filter(([id]) => !locked.has(id)),
     ['mend', 'Mend', 'M', cmd.mend],
     ['trap', 'Lay trap', 'T', cmd.layTrap],
     ['gather', 'Gather', 'G', () => cmd.gather(true)],
@@ -114,6 +126,8 @@ export function initHud() {
 export function updateHud() {
   const you = game.you;
   if (!you) return;
+  // Something learned (or a new chapter's kit): build the panel again, so it takes its place by cost.
+  if ((you.locked ?? []).join(',') !== lockedBuiltFor) initHud();
   const me = game.players.find((p) => p.id === game.playerId);
 
   $('my-name').textContent = game.name;

@@ -1290,6 +1290,13 @@
                     "SPLIT"
                   ],
                   "description": "Necromancer only: how far Corpse Explosion has grown."
+                },
+                "locked": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Necromancer only: the kit's locked summons (unit type names) and abilities (ids) the campaign hasn't taught yet, in roster order; [] when nothing is locked. A client leaves them out of the command panel and rebuilds it when this changes. Summoning or casting one is refused with the notice \"{label} is not learned yet.\"; a trigger that teaches one tells each player who had it locked \"You learned {label}.\"."
                 }
               }
             },
@@ -2201,6 +2208,13 @@
           },
           "passive": {
             "$ref": "#/components/schemas/passive"
+          },
+          "locked": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Campaign commanders only: the summons (unit type names) and abilities (ids) a campaign must teach before they can be used. What is still locked in this world is state.you.locked."
           }
         }
       },
