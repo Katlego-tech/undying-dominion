@@ -54,4 +54,13 @@ class ServerOptionsTest {
         assertThrows(IllegalArgumentException.class, () -> ServerOptions.parse(new String[]{"-p", "70000"}));
         assertThrows(IllegalArgumentException.class, () -> ServerOptions.parse(new String[]{"-p"}));
     }
+
+    @Test
+    void aMatchDominionIsSingleModeOnItsMap() {
+        ServerOptions match = ServerOptions.parse(new String[]{"--match", "10"});
+        assertEquals(10, match.matchMinutes());
+        assertEquals(ServerOptions.DEFAULT_MAP, match.mapLocation(), "on the default map when none is given");
+        assertFalse(match.hub(), "a match Dominion is not a hub");
+        assertEquals(0, ServerOptions.parse(new String[0]).matchMinutes(), "no matches unless asked for");
+    }
 }

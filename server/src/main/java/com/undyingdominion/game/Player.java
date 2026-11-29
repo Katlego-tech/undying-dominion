@@ -34,6 +34,8 @@ public class Player {
     private int rises;
     /** Down after a fall, so the next spawn is a rise. Not saved: a match world is never restored. */
     private boolean fallen;
+    /** Chose their commander, on joining or with a pick, rather than being given one at random. Not saved. */
+    private boolean picked;
 
     private final List<String> notices = new ArrayList<>();
 
@@ -135,7 +137,12 @@ public class Player {
     /** Saves a pick for the next rise. */
     public void pick(Commander next) {
         this.nextCommander = next;
+        this.picked = true;
     }
+
+    /** Whether they chose their commander, on joining or with a pick, rather than being given one at random. */
+    public boolean hasPicked()      { return picked; }
+    void setPicked(boolean picked)  { this.picked = picked; }
 
     /** Takes up the picked commander, if any, with every ability ready. Called as the player rises. */
     public void rise() {

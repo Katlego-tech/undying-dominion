@@ -498,6 +498,59 @@ class GameEngineTest {
     }
 
     @Test
+    void aDeathNamesThePlayerCreditedWithTheKillAndNobodyForTheRest() {
+        Player corvin = join("Corvin");
+        Unit wolf = spawnNear(UnitType.WOLF, Unit.NEUTRAL, necromancerOf(vesper).getPosition(), 3, 0);
+        Unit warrior = spawnNear(UnitType.SKELETON_WARRIOR, corvin.getId(), necromancerOf(corvin).getPosition(), 2, 0);
+        Unit commander = necromancerOf(corvin);
+
+        wolf.takeDamage(10_000, vesper.getId());
+        warrior.takeDamage(10_000, corvin.getId());
+        commander.takeDamage(10_000, vesper.getId());
+        engine.tick();
+
+        assertEquals(vesper.getId(), deathOf(wolf).b(), "a wild creature's killer");
+        assertEquals(vesper.getId(), deathOf(commander).b(), "a commander's killer");
+        assertEquals(0, deathOf(warrior).b(), "a unit felled by its own side is nobody's kill");
+    }
+
+    @Test
+    void aCollapsingLegionNamesNobodyButOneSlainInTheSameTickIsStillTheKillersKill() {
+        Player corvin = join("Corvin");
+        Unit slain = spawnNear(UnitType.SKELETON_WARRIOR, corvin.getId(), necromancerOf(corvin).getPosition(), 2, 0);
+        Unit standing = spawnNear(UnitType.SKELETON_WARRIOR, corvin.getId(), necromancerOf(corvin).getPosition(), 3, 0);
+        Unit commander = necromancerOf(corvin);
+
+        slain.takeDamage(10_000, vesper.getId());
+        commander.takeDamage(10_000, vesper.getId());
+        engine.tick();
+
+        assertEquals(vesper.getId(), deathOf(slain).b());
+        assertEquals(0, deathOf(standing).b(), "the collapse pays nobody");
+        assertEquals(2, vesper.getKills(), "the commander and the warrior slain beside it");
+        assertEquals(1, vesper.getCommanderKills());
+    }
+
+    @Test
+    void aJoinThatNamesACommanderOrAPickCountsAsPickedAndARandomJoinDoesNot() {
+        Roster roster = Roster.builtIn();
+        int chosen = engine.allocatePlayerId();
+        engine.submit(new Command.Join(chosen, "Chosen", roster.get("HEXER")));
+        int given = engine.allocatePlayerId();
+        engine.submit(new Command.Join(given, "Given", roster.get("SEER"), true));
+        engine.tick();
+
+        assertTrue(engine.getPlayer(chosen).hasPicked());
+        assertFalse(engine.getPlayer(given).hasPicked());
+
+        engine.submit(new Command.Pick(given, roster.get("BULWARK")));
+        engine.admit();
+        assertTrue(engine.getPlayer(given).hasPicked(), "a pick lands even while the world is paused");
+        assertEquals("BULWARK", engine.getPlayer(given).nextCommander().id());
+        assertEquals("SEER", engine.getPlayer(given).commander().id(), "it only chooses the next commander");
+    }
+
+    @Test
     void aCommanderFellByItsOwnerOrAWildCreatureIsNoCommanderKill() {
         Player corvin = join("Corvin");
 
@@ -825,6 +878,12 @@ class GameEngineTest {
         engine.tick();
         assertNull(necromancerOf(victim));
         for (int i = 0; i < engine.getRules().respawnTicks(); i++) engine.tick();
+    }
+
+    private GameEvent deathOf(Unit unit) {
+        return engine.getEvents().stream()
+                .filter(e -> e.kind() == GameEvent.Kind.DEATH && e.a() == unit.getId())
+                .findFirst().orElseThrow(() -> new AssertionError("no DEATH event for unit " + unit.getId()));
     }
 
     private Unit necromancerOf(Player player) {

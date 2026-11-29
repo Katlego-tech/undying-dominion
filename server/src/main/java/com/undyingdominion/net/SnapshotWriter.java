@@ -150,6 +150,15 @@ public final class SnapshotWriter {
     /** As above, and {@code paused} ({@code {by, reason}}) while the world is stopped. */
     public static String state(GameEngine engine, Player player, JSONArray scoreboard, JSONObject story,
                                JSONObject paused) {
+        return state(engine, player, scoreboard, story, paused, null, false);
+    }
+
+    /**
+     * As above, with a match Dominion's {@code match} status when there is one. With {@code seesAll}
+     * (a player who is out of the match) there is no fog: every tile is visible and every unit listed.
+     */
+    public static String state(GameEngine engine, Player player, JSONArray scoreboard, JSONObject story,
+                               JSONObject paused, JSONObject match, boolean seesAll) {
         long tick = engine.getTick();
         Visibility sight = engine.sightOf(player);
         int perSecond = engine.getRules().ticksPerSecond();
@@ -157,7 +166,7 @@ public final class SnapshotWriter {
         JSONArray units = new JSONArray();
         for (Unit u : engine.getUnits()) {
             boolean own = u.getOwnerId() == player.getId();
-            if (!sight.shows(u)) continue;
+            if (!seesAll && !sight.shows(u)) continue;
             JSONObject json = new JSONObject()
                     .put("id", u.getId())
                     .put("type", u.getType().name())
@@ -182,7 +191,7 @@ public final class SnapshotWriter {
 
         JSONArray corpses = new JSONArray();
         for (Corpse c : engine.getCorpses()) {
-            if (!sight.sees(c.position())) continue;
+            if (!seesAll && !sight.sees(c.position())) continue;
             corpses.put(new JSONObject()
                     .put("id", c.id())
                     .put("type", c.type().name())
@@ -205,7 +214,7 @@ public final class SnapshotWriter {
         // A paused engine still holds the last tick's events; they were sent once already.
         JSONArray events = new JSONArray();
         for (GameEvent e : paused == null ? engine.getEvents() : List.<GameEvent>of()) {
-            boolean seen = switch (e.kind()) {
+            boolean seen = seesAll || switch (e.kind()) {
                 case LEVEL_UP -> true;
                 case ATTACK, CAST -> sight.sees(e.x(), e.y()) || sight.sees(e.x2(), e.y2());
                 default -> sight.sees(e.x(), e.y());
@@ -259,17 +268,26 @@ public final class SnapshotWriter {
         JSONObject message = new JSONObject();
         if (story != null) message.put("story", story);
         if (paused != null) message.put("paused", paused);
+        if (match != null) message.put("match", match);
         return message
                 .put("type", "state")
                 .put("tick", tick)
                 .put("you", you)
-                .put("fog", Base64.getEncoder().encodeToString(sight.toBits()))
+                .put("fog", Base64.getEncoder().encodeToString(seesAll ? allVisible(engine.getMap()) : sight.toBits()))
                 .put("units", units)
                 .put("corpses", corpses)
                 .put("traps", traps)
                 .put("events", events)
                 .put("players", scoreboard)
                 .toString();
+    }
+
+    /** Every tile visible, packed as {@link Visibility#toBits} packs them. */
+    private static byte[] allVisible(GameMap map) {
+        int tiles = map.getWidth() * map.getHeight();
+        byte[] bits = new byte[(tiles + 7) / 8];
+        for (int i = 0; i < tiles; i++) bits[i >> 3] |= (byte) (1 << (i & 7));
+        return bits;
     }
 
     /** Ticks as seconds to one decimal place. */

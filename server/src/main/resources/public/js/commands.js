@@ -81,7 +81,7 @@ export function gather(showMarker) {
 /** Pauses the world for everyone, or resumes it if a player or the host paused it. */
 export function togglePause() {
   if (!game.paused) game.send({ command: 'pause' });
-  else if (game.paused.reason !== 'story') game.send({ command: 'resume' });
+  else if (!['story', 'lobby', 'over'].includes(game.paused.reason)) game.send({ command: 'resume' });
 }
 
 /** Saves a solo campaign under a name; with force, replaces a save of that name. */

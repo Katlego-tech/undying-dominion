@@ -26,9 +26,13 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
+import java.util.function.IntFunction;
+import java.util.function.IntPredicate;
 import java.util.function.LongSupplier;
+import java.util.function.Supplier;
 
 /**
  * Hosts one Dominion: runs the game loop, serves the browser client, and speaks the WebSocket
@@ -57,6 +61,7 @@ public class GameServer {
     private final ScheduledExecutorService loop = Executors.newSingleThreadScheduledExecutor(r -> new Thread(r, "game-loop"));
 
     private final List<Consumer<GameEngine>> tickListeners = new CopyOnWriteArrayList<>();
+    private final List<Runnable> stepListeners = new CopyOnWriteArrayList<>();
     private final List<IntConsumer> joinListeners = new CopyOnWriteArrayList<>();
     private final List<IntConsumer> leaveListeners = new CopyOnWriteArrayList<>();
     private volatile double lastTickMillis;
@@ -76,6 +81,14 @@ public class GameServer {
     /** The commanders players pick from, or null where everyone is the necromancer, as in a campaign. */
     private volatile Roster roster;
     private final Random picks = new Random();
+
+    /** A match Dominion's hooks (docs/design/matches.md §6, §11); all null elsewhere. */
+    private volatile IntFunction<JSONObject> match;
+    private volatile BiConsumer<Integer, Boolean> readyHandler;
+    private volatile Supplier<String> joinGate;
+    private volatile IntPredicate seesAll;
+    private volatile Supplier<String> matchPause;
+    private volatile Supplier<String> matchStart;
 
     /** What to do when a player asks to save. Called on the game loop thread. */
     @FunctionalInterface
@@ -167,7 +180,14 @@ public class GameServer {
         tickListeners.add(listener);
     }
 
-    /** Calls {@code listener} with a player's id right after they join and are sent the welcome. */
+    /**
+     * Calls {@code listener} on the game loop thread once per loop step, paused or not, after the tick
+     * listeners when the world ticked. It must be quick, like a tick listener.
+     */
+    public void addStepListener(Runnable listener) {
+        stepListeners.add(listener);
+    }
+
     /**
      * Calls {@code listener} with a player's id when their seat goes for good (left, purged, or away past
      * their grace), on whichever thread removed it. Work on the engine goes through {@link #runOnLoop}.
@@ -176,6 +196,7 @@ public class GameServer {
         leaveListeners.add(listener);
     }
 
+    /** Calls {@code listener} with a player's id right after they join and are sent the welcome. */
     public void addJoinListener(IntConsumer listener) {
         joinListeners.add(listener);
     }
@@ -214,6 +235,47 @@ public class GameServer {
         this.story = story;
     }
 
+    /** The {@code match} object in each player's state, built on the loop as it is sent; null (or a null object) for none. */
+    public void setMatch(IntFunction<JSONObject> status) {
+        this.match = status;
+    }
+
+    /** Who answers {@code ready}, on the loop thread once the player's join has landed. Without one, ready is unsupported. */
+    public void setReadyHandler(BiConsumer<Integer, Boolean> handler) {
+        this.readyHandler = handler;
+    }
+
+    /** Asked before every new join, on the socket's thread: null lets it in, anything else is the error the player is sent. */
+    public void setJoinGate(Supplier<String> refusal) {
+        this.joinGate = refusal;
+    }
+
+    /** Players whose state has no fog: every tile visible and every unit listed. Asked on the loop thread. */
+    public void setSeesAll(IntPredicate seesAll) {
+        this.seesAll = seesAll;
+    }
+
+    /** A match's own pause reason ({@code lobby}, {@code over}), or null; asked on the loop thread each step. */
+    public void setMatchPause(Supplier<String> reason) {
+        this.matchPause = reason;
+    }
+
+    /** What the host's {@code start} does, on the loop thread, giving the console line to print. */
+    public void setMatchStart(Supplier<String> start) {
+        this.matchStart = start;
+    }
+
+    /**
+     * Starts a match from the host's console, on the loop, handing the line to print to {@code reply}.
+     * False, and nothing done, where this world runs no matches.
+     */
+    public boolean startMatch(Consumer<String> reply) {
+        Supplier<String> start = matchStart;
+        if (start == null) return false;
+        runOnLoop(() -> reply.accept(start.get()));
+        return true;
+    }
+
     /** Sends to a player's live socket. A player who is away misses it. */
     public void sendTo(int playerId, String json) {
         Seat seat = seats.get(playerId);
@@ -235,6 +297,14 @@ public class GameServer {
      * Must be called on the game loop thread, for example from a tick listener.
      */
     public void replaceEngine(GameEngine next) {
+        replaceEngine(next, true);
+    }
+
+    /**
+     * As above; with {@code carryProgress} false, every seat joins the new world fresh, as a match does:
+     * level 1, no record and no legion, fielding the commander they picked for next if they did.
+     */
+    public void replaceEngine(GameEngine next, boolean carryProgress) {
         GameEngine previous = engine;
         Map<Integer, Command.Restore> carrying = new HashMap<>();
         seats.withLock(() -> {
@@ -244,16 +314,20 @@ public class GameServer {
             for (Seat seat : seats.all()) {
                 int id = seat.playerId;
                 Player before = previous.getPlayer(id);
+                // A fresh world fields what the player picked for next, if they picked.
+                if (!carryProgress && before != null && before.nextCommander() != null) seat.commander = before.nextCommander();
                 next.submit(new Command.Join(id, seat.name, seat.commander));
-                // A second swap in the same step finds the previous world's joins still queued, so
-                // what they were carrying is carried on rather than lost.
-                Command.Restore restore = before != null
-                        ? new Command.Restore(id, before.getLevel(), before.getXp(), before.getKills(),
-                                before.getDeaths(), previous.legionOf(id), previous.raisedOf(id), List.copyOf(before.ossuary()))
-                        : carried.get(id);
-                if (restore != null) {
-                    next.submit(restore);
-                    carrying.put(id, restore);
+                if (carryProgress) {
+                    // A second swap in the same step finds the previous world's joins still queued, so
+                    // what they were carrying is carried on rather than lost.
+                    Command.Restore restore = before != null
+                            ? new Command.Restore(id, before.getLevel(), before.getXp(), before.getKills(),
+                                    before.getDeaths(), previous.legionOf(id), previous.raisedOf(id), List.copyOf(before.ossuary()))
+                            : carried.get(id);
+                    if (restore != null) {
+                        next.submit(restore);
+                        carrying.put(id, restore);
+                    }
                 }
                 ClientConnection connection = seat.connection();
                 if (connection != null) connection.send(welcome(seat, next, roster));
@@ -366,6 +440,10 @@ public class GameServer {
                 // Leave to title: the seat goes now, not after the rejoin grace (docs/design/modes.md).
                 if (seats.remove(playerId)) log.info("{} left for the title screen", connection.getName());
                 connection.close(1000, "Left the Dominion");
+            } else if ("ready".equals(command) && readyHandler != null) {
+                if (!(message.opt("ready") instanceof Boolean ready)) throw new ProtocolException(ProtocolParser.BAD_ARGUMENTS);
+                BiConsumer<Integer, Boolean> handler = readyHandler;
+                whenAdmitted(playerId, () -> handler.accept(playerId, ready));
             } else if ("reading".equals(command)) {
                 boolean open = message.optBoolean("open", false);
                 runOnLoop(() -> {
@@ -382,6 +460,9 @@ public class GameServer {
 
     private void join(ClientConnection connection, String requestedName, Object requestedCommander)
             throws ProtocolException {
+        Supplier<String> gate = joinGate;
+        String refusal = gate == null ? null : gate.get();
+        if (refusal != null) throw new ProtocolException(refusal);
         String name = ProtocolParser.validName(requestedName);
         Roster roster = this.roster;
         Commander commander = null;
@@ -504,27 +585,48 @@ public class GameServer {
             }
 
             JSONArray scoreboard = SnapshotWriter.scoreboard(engine, this::isAway);
+            IntFunction<JSONObject> match = this.match;
+            IntPredicate seesAll = this.seesAll;
             for (Seat seat : seats.all()) {
                 Player player = engine.getPlayer(seat.playerId);
                 if (player == null) continue;
                 if (roster != null) seat.commander = player.commander();
                 ClientConnection connection = seat.connection();
                 if (connection == null || !connection.isOpen()) continue;
-                connection.offerState(SnapshotWriter.state(engine, player, scoreboard, story, pause));
+                connection.offerState(SnapshotWriter.state(engine, player, scoreboard, story, pause,
+                        match == null ? null : match.apply(seat.playerId),
+                        seesAll != null && seesAll.test(seat.playerId)));
             }
 
             if (engine.getTick() % engine.getRules().ticksPerSecond() == 0) {
                 worldJson.set(describeWorld());
             }
             lastTickMillis = (System.nanoTime() - started) / 1_000_000.0;
-            if (pause != null) return;
-            for (Consumer<GameEngine> listener : tickListeners) {
-                listener.accept(engine);
+            if (pause == null) {
+                for (Consumer<GameEngine> listener : tickListeners) {
+                    listener.accept(engine);
+                }
+            }
+            for (Runnable listener : stepListeners) {
+                listener.run();
             }
         } catch (Throwable t) {
             // A scheduled task that throws is never run again, so the loop must not let anything out.
             log.error("Tick {} failed", engine.getTick(), t);
         }
+    }
+
+    /**
+     * Runs {@code task} on the loop once the player's join has landed in the world, after a step's
+     * admit or tick; a join that arrived after this step's admit waits for the next one.
+     */
+    private void whenAdmitted(int playerId, Runnable task) {
+        runAfterStep(() -> {
+            if (engine.getPlayer(playerId) != null) task.run();
+            else runOnLoop(() -> runAfterStep(() -> {
+                if (engine.getPlayer(playerId) != null) task.run();
+            }));
+        });
     }
 
     /** What a removed player held on the loop: an open story card, and the pause if it was theirs. */
@@ -556,6 +658,11 @@ public class GameServer {
         }
         if (seats.everyoneAway()) {
             return new JSONObject().put("by", JSONObject.NULL).put("reason", "away");
+        }
+        Supplier<String> matchPause = this.matchPause;
+        String matchReason = matchPause == null ? null : matchPause.get();
+        if (matchReason != null) {
+            return new JSONObject().put("by", JSONObject.NULL).put("reason", matchReason);
         }
         if (!reading.isEmpty() && joinedCount() == 1) {
             return new JSONObject().put("by", JSONObject.NULL).put("reason", "story");

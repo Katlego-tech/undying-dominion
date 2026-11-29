@@ -201,6 +201,8 @@ public final class ServerTui {
             case "story" -> "a player is reading";
             case "resume" -> "waiting for the saved player";
             case "away" -> "everyone is away";
+            case "lobby" -> "the match lobby";
+            case "over" -> "the match results";
             default -> reason;
         };
     }

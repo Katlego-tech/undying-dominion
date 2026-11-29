@@ -119,6 +119,9 @@ public class AdminConsole implements Runnable {
                     });
                 }
             }
+            case "start" -> {
+                if (!server.startMatch(out::println)) out.println("This Dominion is not running matches.");
+            }
             case "save" -> save(argument);
             case "saves" -> printSaves();
             case "quit" -> {
