@@ -440,6 +440,46 @@ class MatchAcceptanceTest {
         }
     }
 
+    // ------------------------------------------------------------------ Pause (matches.md §12 #6)
+
+    @Test
+    void aPlayersPauseIsRefusedInEveryMatchPhaseAndTheHostsStillWorks() {
+        dominion = raise();
+        StringBuilderConsole console = console();
+        TestSocket vesper = joinAs("Vesper", "HEXER");
+        awaitMatch(vesper, "the lobby", match -> match.getString("phase").equals("lobby"));
+
+        assertPauseRefused(vesper, "lobby");
+
+        TestSocket corvin = joinAs("Corvin", "BULWARK");
+        awaitMatch(corvin, "both seated", match -> match.getJSONArray("standings").length() == 2);
+        ready(vesper, true);
+        ready(corvin, true);
+        awaitRunning(vesper);
+        assertPauseRefused(vesper, null);
+
+        console.handle("pause");
+        JSONObject held = vesper.awaitState(m -> m.has("paused"));
+        assertEquals("host", held.getJSONObject("paused").getString("reason"), "the host's console pause still works");
+        console.handle("resume");
+        vesper.awaitState(m -> !m.has("paused"));
+
+        console.handle("purge Corvin");
+        vesper.awaitNotice("Vesper is the last one standing.");
+        assertPauseRefused(vesper, "over");
+    }
+
+    /** A player's pause is answered with the error, and the world stays as it was: paused for {@code reason}, or running. */
+    private static void assertPauseRefused(TestSocket socket, String reason) {
+        socket.drain();
+        socket.send("{\"command\":\"pause\"}");
+        assertEquals("A match can't be paused", socket.awaitType("error").getString("message"));
+        for (JSONObject state : states(socket.collect(600))) {
+            if (reason == null) assertFalse(state.has("paused"), "a player's pause doesn't stop the match");
+            else assertEquals(reason, state.getJSONObject("paused").getString("reason"), "the match's own pause stands");
+        }
+    }
+
     // ------------------------------------------------------------------ Options
 
     @Test

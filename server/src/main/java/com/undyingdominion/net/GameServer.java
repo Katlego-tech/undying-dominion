@@ -83,6 +83,9 @@ public class GameServer {
     private final Random picks = new Random();
 
     /** A match Dominion's hooks (docs/design/matches.md §6, §11); all null elsewhere. */
+    /** A player's {@code pause} on a match server, in every phase; the host's console pause still works. */
+    static final String NO_PAUSE_IN_MATCH = "A match can't be paused";
+
     private volatile IntFunction<JSONObject> match;
     private volatile BiConsumer<Integer, Boolean> readyHandler;
     private volatile Supplier<String> joinGate;
@@ -450,6 +453,8 @@ public class GameServer {
                     else connection.send(SnapshotWriter.error(ProtocolParser.BAD_ARGUMENTS));
                 });
             } else if ("pause".equals(command)) {
+                // A match is everyone's clock: only the host's console stops it (matches.md §12 #6).
+                if (match != null) throw new ProtocolException(NO_PAUSE_IN_MATCH);
                 runOnLoop(() -> pause(playerId, connection.getName()));
             } else if ("resume".equals(command)) {
                 runOnLoop(this::lift);
