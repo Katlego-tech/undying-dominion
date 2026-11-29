@@ -565,6 +565,7 @@ public class GameEngine {
             if (player.getNecromancerId() == null && player.getRespawnAtTick() >= 0
                     && tick >= player.getRespawnAtTick()) {
                 spawnCommander(player);
+                if (player.getNecromancerId() != null) player.addRise();
             }
         }
     }
@@ -751,6 +752,7 @@ public class GameEngine {
             }
         }
         if (victim.getType().isCommander()) {
+            killer.addCommanderKill();
             Player victimOwner = players.get(victim.getOwnerId());
             if (victimOwner != null) killer.notice("You slew " + victimOwner.getName() + ".");
         }
@@ -762,7 +764,8 @@ public class GameEngine {
         owner.setNecromancerId(null);
         owner.addDeath();
         owner.setSoul(owner.getSoul() / 2);
-        owner.setRespawnAtTick(tick + rules.respawnTicks());
+        boolean risesLeft = rules.rises() < 0 || owner.getRises() < rules.rises();
+        owner.setRespawnAtTick(risesLeft ? tick + rules.respawnTicks() : -1);
         owner.notice("You have fallen. Your legion crumbles to bone.");
         for (Unit unit : units.values()) {
             if (unit.getOwnerId() == owner.getId()) unit.collapse();

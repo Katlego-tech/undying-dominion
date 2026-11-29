@@ -28,6 +28,10 @@ public class Player {
     private final List<UnitType> ossuary = new ArrayList<>();
     private int kills;
     private int deaths;
+    /** Kills whose victim was a commander, the necromancer or any from the roster. */
+    private int commanderKills;
+    /** How many times the commander has risen after a fall in this world. */
+    private int rises;
 
     private final List<String> notices = new ArrayList<>();
 
@@ -201,4 +205,10 @@ public class Player {
     public void addKill()           { kills++; }
     public int getDeaths()          { return deaths; }
     public void addDeath()          { deaths++; }
+    public int getCommanderKills()  { return commanderKills; }
+    void addCommanderKill()         { commanderKills++; }
+    public int getRises()           { return rises; }
+    void addRise()                  { rises++; }
+    /** Counts the rises as already spent, so the next fall is final (sudden death). */
+    void useUpRises(int rises)      { this.rises = rises; }
 }
