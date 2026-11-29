@@ -64,7 +64,8 @@ docker run -p 5050:5050 -v dominion-data:/data undying-dominion
 | | `--plain` | off | Plain line console instead of the dashboard |
 | | `--campaign` | none | Play a story campaign from a folder instead of a free-for-all (see Campaigns) |
 | | `--resume` | none | Carry on from a saved game instead (see Saving). Takes its campaign from the save, so it can't be combined with `--campaign` or `--map` |
-| | `--db` | `undying-dominion.db` | The SQLite file saved games are kept in |
+| | `--match` | off | Run timed matches of this many minutes, 1 to 60, on the `--map` (see Matches). Anything else is refused with `--match takes 1 to 60 minutes`, and with `--campaign` or `--resume` it's refused with `--match plays on a map; drop --campaign and --resume` |
+| | `--db` | `undying-dominion.db` | The SQLite file saved games and match results are kept in |
 | | `--grace` | `30` | Seconds a dropped player's place is kept for them to rejoin, 0 to 3600. `0` removes them as soon as their connection drops |
 
 ## How to play
@@ -166,6 +167,77 @@ an ability that needs a target shows its range as a dashed square, then takes a 
 the tile or unit. A fallen commander can pick who rises next with **Rise as…**. On a phone the game
 is always landscape: held upright, the page draws itself turned.
 
+## Matches
+
+Start the server with `--match <minutes>` and it runs matches instead of an open free-for-all:
+players gather in a lobby, fight a timed match on a fresh world, see the results, and go back to the
+lobby for the next one. A `--match` server is a dedicated match server on its `--map` (the default
+map when none is given), with no other modes. The title screen's Match tile is not open yet, so
+players reach a match server by its address.
+
+```bash
+java -jar target/undying-dominion-0.1.0-SNAPSHOT-jar-with-dependencies.jar -m classpath:/maps/arena.properties --match 10
+```
+
+- **The lobby.** The world is the home map, held still (`paused` with reason `lobby`). Players join
+  and pick a commander, then send `ready`. The match begins when every connected player is ready and
+  at least 2 are seated, or when the host types `start` at the console, ready or not. A player who
+  joins mid-lobby is not ready, and readiness resets each time the lobby opens. `ready` needs a pick
+  first: join with a `commander`, or send `pick`. The host's `start` leaves anyone who never picked
+  the commander they were given at random.
+- **The match.** Everyone starts again on a fresh copy of the map: level 1, no kills, no legion, no
+  wild creatures. Each commander **rises once**: the first fall leaves one rise, and the second puts
+  that player out. An out player watches the whole map with no fog.
+- **Score.** 5 points per enemy commander destroyed, 1 per other enemy unit. A retinue that
+  collapses when its commander falls scores nothing.
+- **Deciding the winner, in order.**
+  1. **Last one standing:** when only one player is left in, they win, even over a higher score
+     held by someone who is out.
+  2. **At time up, the highest score wins.** If that score is shared, the tied players still in go
+     to **sudden death**. If only one of them is still in, that one wins. If none is, they draw.
+     Everyone still in falling in the same tick is decided on score, a draw if level.
+  3. **Sudden death** lasts 3 minutes: only the tied players play on, with no rises, and everyone
+     else is out. The last contender standing wins. When the 3 minutes run out, or every contender left
+     falls in the same tick, the contenders draw.
+- **Leaving.** A player who leaves, or whose connection stays dropped past their grace, is out and
+  keeps the line they had in the standings. While a match runs or its results show, a new `join` is
+  refused with `A match is under way. Join when it ends`; a `rejoin` with your token still takes your
+  place back.
+- **The end.** The world pauses with reason `over`. When a fall ended the match, the first 4
+  seconds are the **final-blow highlight**: `match.finalBlow` names the victim, the killer and the
+  tile. The out notice comes at once, and **the win notice follows when the highlight ends**. With no
+  final blow (a win on score, a draw, or a player leaving), the win notice comes at once. The results
+  show for 20 seconds, then a fresh lobby opens with `Back to the lobby. Ready up for the next match.`
+- **Results** are recorded in the `--db` file, one row per match: when, the map, how long it ran,
+  the winner (none for a draw) and every player's standing. The host's `results` lists the last 10.
+
+### Home and away
+
+A Dominion's home map is its `--map`, and whoever runs the server is its host. Two players can play
+a **series**, two matches between the same players: leg one on one player's Dominion and leg two on
+the other's, each joining the other's server. The series goes to the higher total score over both
+legs, with leg wins as the tiebreak. Each host records only its own leg, so the players read the
+series off both hosts' `results`.
+
+### Playing a match from a bot
+
+1. Connect to `ws://<host>:<port>/ws` and send `join` with a `name` and a `commander` (an id from
+   `GET /roster`). Keep the `welcome`'s `token` for `rejoin`.
+2. Every `state` carries `match`. While `match.phase` is `lobby`, send
+   `{"command":"ready","ready":true}`. You can send it straight after `join`: it is applied once the
+   join has landed, and the latest value sent wins. `{"command":"ready","ready":false}` stands down.
+3. When the match begins you get a **second `welcome`** for the fresh world, with the same
+   `playerId`, then states with `match.phase` `running` and the notice `The match begins: 10
+   minutes. Each commander rises once.` Play as in a free-for-all. Watch `match.endsIn` for the
+   clock, `match.you.score`, `match.you.risesLeft` (1, then 0 after your first fall) and
+   `match.standings` for everyone else.
+4. If the phase turns `sudden-death`, `match.contenders` lists the player ids still fighting. If
+   you're not among them, `match.you.out` is true and you can only watch.
+5. In `over`, read `match.winner` (null for a draw), `match.draw` and `match.finalBlow`.
+   `match.highlightFor` counts the highlight down to 0, and `match.endsIn` counts down to the lobby.
+6. Back in the lobby you get another `welcome`, `match.phase` is `lobby` again and nobody is ready:
+   send `ready` for the next match.
+
 ## Play on Android
 
 The app plays the same game as the browser, fullscreen and always landscape, and finds a server on
@@ -194,7 +266,10 @@ Started in a terminal, the server takes over the window with a live dashboard:
 - **Necromancers:** level, soul, legion, kills and deaths for each player.
 - **Log:** joins, leaves, warnings and the output of your commands.
 - **Header:** the port, the tick time, a link other players on your network can open, and who has
-  paused the world, when someone has.
+  paused the world, when someone has. A campaign shows its chapter there, and a match server its
+  headline instead: `Match · {phase} · {m:ss} · {leader} {score}`, for example
+  `Match · running · 4:12 · Vesper 7`, with the match clock (the full length in the lobby, the time
+  to the lobby in `over`).
 - **Worlds** (on a plain start): every world running, the free-for-all first and then each player's
   campaign, with the one drawn marked: `Worlds  ▸ Free-for-all 2 · Campaign · Lin`. Press `[` or `]`
   to watch another. The panels, purging and console commands all follow the world drawn.
@@ -205,12 +280,29 @@ Started in a terminal, the server takes over the window with a live dashboard:
 | `[` `]` | On a plain start: watch the previous or next world |
 | `p` | Purge the selected necromancer (asks to confirm): their legion crumbles and they are disconnected |
 | `o` | Open the game in your browser |
-| `:` | Type a console command: `players`, `dump`, `pause`, `resume`, `purge <name>`, `chapter <n>`, `save <name>`, `save --force <name>`, `saves`, `help` |
+| `:` | Type a console command: `players`, `dump`, `pause`, `resume`, `purge <name>`, `chapter <n>`, `start`, `results`, `save <name>`, `save --force <name>`, `saves`, `help` |
 | `q` | Close the Dominion (asks to confirm) |
 
 The dashboard needs a terminal of at least 94 x 26, or 94 x 27 on a plain start for the Worlds line. When output isn't an interactive terminal (piped,
 a service, a container without `-t`), or with `--plain`, the server runs a plain line console instead,
 reading the same commands plus `quit` from standard input.
+
+On a match server, `start` starts the match from the lobby, ready or not. It answers
+`A match needs at least 2 commanders` with fewer seated, and `A match is already under way` outside
+the lobby. `results` prints the last 10 recorded matches, newest first:
+
+```text
+2026-11-29 19:30 · arena · 13:00 · drawn
+    Corvin · 5 · 1 kill · 1 necromancer · in
+    Vesper · 5 · 5 kills · 0 necromancers · in
+2026-11-28 18:00 · arena · 4:12 · Vesper won
+    Vesper · 10 · 2 kills · 2 necromancers · in
+    Corvin · 3 · 3 kills · 0 necromancers · out
+```
+
+Each match reads when, map, length, and the winner or `drawn`, then every player's score, kills,
+commanders destroyed (`necromancers`) and whether they were still in. With none it prints
+`No matches recorded.` Elsewhere both answer `This Dominion is not running matches.`
 
 ## Web API
 
@@ -221,7 +313,7 @@ so the API can't be used to see through the fog.
 
 - the free-for-all, with how full it is;
 - the campaign, with its saves to continue (or why there's none);
-- matches, which aren't open yet.
+- matches, which aren't open yet on a plain start (a `--match` server runs them; see Matches).
 
 A plain start runs every mode at once: one shared free-for-all, and a private world for each player
 who starts or continues the campaign. That world autosaves as `{name}-auto` when its player leaves.
@@ -260,6 +352,7 @@ Connect a WebSocket to `ws://<host>:<port>/ws`. Every client message is a JSON o
 { "command": "resume" }
 { "command": "reading", "open": true }
 { "command": "save", "name": "crypt", "force": false }
+{ "command": "ready", "ready": true }
 ```
 
 `join` takes an optional `commander` (an id from the welcome's `roster`); a campaign ignores it.
@@ -285,6 +378,10 @@ player reading pauses the world until the card is closed, but with others in the
 `dismiss` lets units go from your legion to free their slots. They crumble to nothing: no corpse,
 no soul back, and no kill for anyone. It works on units that are rooted, and never on your
 necromancer. The reply is a notice, `Dismissed 2 from your legion.`
+`ready` readies you up, or stands you down, in a match server's lobby (see Matches). Without a pick
+it answers `Pick a commander first`; outside the lobby, `The match has already begun`; without a
+boolean `ready`, `Could not parse arguments`; and on a server not running matches,
+`Unsupported command`.
 `save` saves a solo campaign (see Saving). The reply comes back as a notice in `you.notices`:
 `Saved "crypt": chapter 2, The Hall.`, or a refusal such as `Saving only works in a story campaign`,
 `Saving only works with one player in the world`, `Save names are 1 to 32 letters, digits, - or _`
@@ -303,9 +400,49 @@ The server sends four kinds of message:
   level, kills, deaths, whether they're `alive`, and whether they're `away` with their place held), and `fog`, a base64 bitmask of
   visible tiles, one bit per tile, row by row, lowest bit first. If a client falls behind, it skips
   stale states rather than queueing them. While the world is stopped, `state` also carries
-  `paused`: `{ "by": "Vesper", "reason": "player" }`, with `reason` `player`, `host`, `story`, `resume` (a resumed save waiting for its player) or
-  `away` (every player's connection has dropped, so no connected client ever sees it).
-  The tick stands still and `events` stays empty.
+  `paused`: `{ "by": "Vesper", "reason": "player" }`, with `reason` `player`, `host`, `story`, `resume` (a resumed save waiting for its player),
+  `away` (every player's connection has dropped, so no connected client ever sees it), or on a match
+  server `lobby` and `over` (`by` is null for both).
+  The tick stands still and `events` stays empty. A `DEATH` event's `b` is the player credited with
+  the kill, 0 for nobody.
+  On a match server every `state` also carries `match`:
+
+  ```json
+  {"match": {
+    "phase": "over", "endsIn": 21, "minutes": 10,
+    "you": {"score": 7, "risesLeft": 0, "out": false, "ready": false},
+    "standings": [
+      {"id": 1, "name": "Vesper", "score": 7, "kills": 3, "commanderKills": 1, "in": true, "ready": false, "away": false, "commander": "SHADE"},
+      {"id": 2, "name": "Corvin", "score": 2, "kills": 2, "commanderKills": 0, "in": false, "ready": false, "away": false, "commander": "BULWARK"}
+    ],
+    "contenders": [],
+    "winner": "Vesper", "draw": false,
+    "finalBlow": {"victim": "Corvin", "by": "Vesper", "x": 17, "y": 9, "tick": 4412},
+    "highlightFor": 1
+  }}
+  ```
+
+  | Field | Meaning |
+  |---|---|
+  | `phase` | `lobby`, `running`, `sudden-death` or `over` |
+  | `endsIn` | whole seconds left in the phase: the match clock, the sudden-death clock, or the time back to the lobby. `null` in the lobby |
+  | `minutes` | the match length, from `--match` |
+  | `you.score` | your score: 5 per enemy commander, 1 per other enemy unit |
+  | `you.risesLeft` | rises you still have: 1 at the start, 0 from your first fall, and 0 in sudden death |
+  | `you.out` | true once you're out of this match. Your `state` then has no fog: `fog` marks every tile visible, and `units` lists every unit |
+  | `you.ready` | whether you're ready in the lobby. It clears as the match begins |
+  | `standings` | every player in the match, leavers included, by `score` (highest first), then those still `in`, then name. `kills` counts every enemy unit destroyed, commanders included. `away` means their place is held while their connection is down. `commander` is the one picked in the lobby (`null` until they pick), and once the match begins the one fielded |
+  | `contenders` | the player ids still fighting in sudden death, otherwise empty |
+  | `winner` / `draw` | set in `over`. A draw has `winner: null` and `draw: true` |
+  | `finalBlow` | in `over`, when a fall ended the match: the victim, the player credited (`by`, `null` if none), the tile and the tick. Otherwise `null` |
+  | `highlightFor` | in `over`, whole seconds of the final-blow highlight left (4 down to 0). `0` with no final blow, and once the results should show |
+
+  The match notices come in `you.notices`: `The match begins: 10 minutes. Each commander rises once.`
+  (`1 minute` for one), `Corvin has fallen. One rise left.`, `Corvin has fallen and is out.`,
+  `Time. Corvin and Vesper are level on 5. Sudden death: no rises, last one standing wins.`,
+  `Vesper is the last one standing.`, `Vesper wins the match with 7.`,
+  `The match is drawn between Corvin and Vesper.` and `Back to the lobby. Ready up for the next match.`
+  Names are joined `A, B and C`, in standings order.
 - `story`, in a campaign: a chapter's `briefing`, a line said mid-chapter (`say`), `victory`,
   `defeat` or the `finale`, with the chapter's title, objective and `lines`. During a campaign every
   `state` also carries `story`: chapter, objective and progress. A second `welcome` means the
@@ -313,7 +450,8 @@ The server sends four kinds of message:
 - `error`, when a message can't be acted on: `Unsupported command`, `Could not parse arguments`,
   `Join the Dominion first`, `You have already joined`, `No commander called WIZARD`,
   `The Necromancer walks only in the campaign`, `The campaign is played as the Necromancer`, `Too many of you in this world` (name
-  taken), `No more space in this world` (server full) or `That session has ended. Join again` (a
+  taken), `A match is under way. Join when it ends` (a `join` while a match runs or its results show), `Pick a commander first`,
+  `The match has already begun`, `No more space in this world` (server full) or `That session has ended. Join again` (a
   `rejoin` whose token is unknown, expired or purged). After a refused `join` or `rejoin`, the
   socket stays open, so you can send `join` on it.
 
