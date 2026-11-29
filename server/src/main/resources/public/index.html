@@ -50,6 +50,8 @@
         <span class="mb-phase" id="mb-phase" hidden>Sudden death</span>
         <span class="mb-rise"><span class="pip" id="mb-pip" role="img"></span></span>
       </div>
+      <!-- On a hub only (docs/design/modes.md §11.6): opens #leave-confirm; never leaves by itself. -->
+      <button type="button" class="mb-leave" id="mb-leave" aria-haspopup="dialog" aria-controls="leave-confirm" aria-expanded="false" hidden>Leave</button>
       <div class="mb-row">
         <span class="mb-you"><span class="label">You</span><span><b id="mb-place"></b> · <span id="mb-score"></span></span></span>
         <span class="mb-lead" id="mb-lead"><span class="label">Leader</span><span class="who"><span class="swatch" id="mb-lead-swatch"></span><b id="mb-lead-name"></b> <span id="mb-lead-score"></span></span></span>
@@ -66,6 +68,8 @@
         <button type="button" class="pick-button" id="pick-button">Pick another</button>
       </div>
       <p class="error" id="lobby-error" role="alert"></p>
+      <!-- On a hub only (modes.md §11.6): sends leave at once. -->
+      <button type="button" class="leave-match" id="lobby-leave" hidden>Leave to title</button>
     </section>
 
     <div class="panel out-banner" id="out-banner" role="status" hidden>You are out. Watching the match.</div>
@@ -174,7 +178,11 @@
         <thead><tr><th scope="col"><span class="visually-hidden">Player</span></th><th scope="col">Score</th><th scope="col">Kills</th><th scope="col">Commander kills</th><th scope="col"><span class="visually-hidden">In or out</span></th></tr></thead>
         <tbody id="results-rows"></tbody>
       </table>
-      <p class="results-foot" id="results-foot" aria-live="off">Back to the lobby in <b id="results-in"></b>s</p>
+      <div class="results-end">
+        <p class="results-foot" id="results-foot" aria-live="off">Back to the lobby in <b id="results-in"></b>s</p>
+        <!-- On a hub only (modes.md §11.6): sends leave at once. -->
+        <button type="button" class="leave-match" id="results-leave" hidden>Leave to title</button>
+      </div>
     </section>
   </div>
 
@@ -233,6 +241,20 @@
       </div>
       <aside class="panel kit-card" id="kit-card" aria-live="polite" hidden></aside>
     </form>
+  </div>
+
+  <!-- The match bar's Leave asks first (modes.md §11.6, §11.14). The match runs on behind it (no pause
+       in a match). Stay takes focus on opening; Escape is Stay. -->
+  <div class="overlay leave-confirm" id="leave-confirm" role="alertdialog" aria-modal="true"
+       aria-labelledby="leave-confirm-title" aria-describedby="leave-confirm-cost" hidden>
+    <div class="fallen-box">
+      <h2 id="leave-confirm-title">Leave the match?</h2>
+      <p id="leave-confirm-cost">You'll be out, and can't come back to this one.</p>
+      <div class="leave-actions">
+        <button type="button" class="leave-go" id="leave-go">Leave to title</button>
+        <button type="button" class="leave-stay" id="leave-stay">Stay</button>
+      </div>
+    </div>
   </div>
 
   <div class="overlay" id="lost" hidden>

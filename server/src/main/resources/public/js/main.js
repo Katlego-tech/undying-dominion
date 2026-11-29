@@ -164,15 +164,27 @@ function startTitle(reason) {
         showPicker();
       },
       onCampaign(name, save) {
-        game.name = name;
-        lockLandscape();
-        const join = { command: 'join', name, mode: 'campaign', ...(save ? { save } : {}) };
-        if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(join));
-        else connect(join);
+        joinFromTitle({ command: 'join', name, mode: 'campaign', ...(save ? { save } : {}) });
+      },
+      // Straight to the lobby, which has its own pick (modes.md §11.3): the join carries no commander.
+      onMatch(name) {
+        joinFromTitle({ command: 'join', name, mode: 'match' });
       },
     });
     if (reason) titleError(reason);
   });
+}
+
+/**
+ * A join straight from the title screen. A refused one leaves the socket open, so the next goes on it;
+ * a press while the first socket is still opening is dropped, so one press can't open two seats.
+ */
+function joinFromTitle(join) {
+  if (socket?.readyState === WebSocket.CONNECTING) return;
+  game.name = join.name;
+  lockLandscape();
+  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(join));
+  else connect(join);
 }
 
 /** Why a join didn't take, where the player is looking: the title screen or the join form. */
@@ -182,13 +194,17 @@ function joinRefused(text) {
   $('join-button').disabled = false;
 }
 
-// Leave to title: the seat goes at once, and a campaign world saves and closes behind it.
-$('leave-title').addEventListener('click', () => {
+/**
+ * Leave to title: the seat goes at once, and a campaign world saves and closes behind it; in a match
+ * the player is out for good (modes.md §11.6). The token is forgotten, so the reload shows the title.
+ */
+function leaveToTitle() {
   leaving = true;
   forgetSession();
   game.send({ command: 'leave' });
   setTimeout(() => location.reload(), 1500);
-});
+}
+$('leave-title').addEventListener('click', leaveToTitle);
 
 function connect(first) {
   const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
@@ -196,7 +212,11 @@ function connect(first) {
   game.send = (message) => {
     if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
   };
-  socket.addEventListener('open', () => socket.send(JSON.stringify(first)));
+  let opened = false;
+  socket.addEventListener('open', () => {
+    opened = true;
+    socket.send(JSON.stringify(first));
+  });
   socket.addEventListener('message', (e) => handle(JSON.parse(e.data)));
   socket.addEventListener('close', (e) => {
     if (leaving) {
@@ -207,6 +227,9 @@ function connect(first) {
     } else if (rejoining) {
       // The session is kept, so a later refresh tries again.
       stopRejoining('Could not reach the Dominion. Is the server running?');
+    } else if (opened) {
+      // A refused join's socket, closed by the server once idle: the reason already shown stands,
+      // and the next join opens a new socket.
     } else {
       joinRefused('Could not reach the Dominion. Is the server running?');
     }
@@ -258,12 +281,15 @@ function welcome(message) {
     initStory();
     initPause();
     initRiseAs();
-    initMatch();
+    initMatch(leaveToTitle);
   }
   $('join').hidden = true;
   hideTitle();
   // A rejoin on page load can be welcomed before /modes answers, so wait for it.
-  modesLoaded.then(() => { $('leave-title').hidden = !hub; });
+  // Only a hub has a title screen to go back to (modes.md §11.6), so only there are there ways to leave.
+  modesLoaded.then(() => {
+    for (const id of ['leave-title', 'lobby-leave', 'results-leave', 'mb-leave']) $(id).hidden = !hub;
+  });
 }
 
 /** Frames roughly thirty tiles across, so the legion is readable on any screen. */

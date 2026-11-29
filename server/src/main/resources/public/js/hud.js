@@ -593,7 +593,39 @@ export function lobbyError(text) {
   return true;
 }
 
-export function initMatch() {
+/**
+ * Wires the lobby's buttons and the ways out of a match (modes.md §11.6): Leave to title in the lobby
+ * and on the results calls {@code onLeave} at once; the match bar's Leave asks first. main.js shows
+ * the Leave buttons on a hub only.
+ */
+export function initMatch(onLeave) {
+  $('lobby-leave').addEventListener('click', onLeave);
+  $('results-leave').addEventListener('click', onLeave);
+  $('mb-leave').addEventListener('click', openLeaveConfirm);
+  // The field's keys (Space centres the camera) mustn't take the press from the button.
+  $('mb-leave').addEventListener('keydown', (e) => {
+    if (e.key === ' ' || e.key === 'Enter') e.stopPropagation();
+  });
+  $('leave-stay').addEventListener('click', () => closeLeaveConfirm(true));
+  $('leave-go').addEventListener('click', () => {
+    closeLeaveConfirm(false);
+    onLeave();
+  });
+  // A press on the scrim keeps the focus on the buttons.
+  $('leave-confirm').addEventListener('mousedown', (e) => {
+    if (!e.target.closest('button')) e.preventDefault();
+  });
+  // An alertdialog: Tab stays between its two buttons, Escape is Stay, and no key reaches the field.
+  $('leave-confirm').addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      closeLeaveConfirm(true);
+    } else if (e.key === 'Tab') {
+      e.preventDefault();
+      (document.activeElement === $('leave-go') ? $('leave-stay') : $('leave-go')).focus();
+    }
+  });
   $('ready-button').addEventListener('click', () => {
     const m = game.match;
     if (m?.phase !== 'lobby') return;
@@ -608,6 +640,21 @@ export function initMatch() {
     if (m.you.ready) game.send({ command: 'ready', ready: false });
     openLobbyPick(m.standings.find((row) => row.id === game.playerId)?.commander ?? game.commander?.id);
   });
+}
+
+/** The match bar's Leave: asks first, with Stay focused (modes.md §11.14). The match runs on behind. */
+function openLeaveConfirm() {
+  $('leave-confirm').hidden = false;
+  $('mb-leave').setAttribute('aria-expanded', 'true');
+  $('leave-stay').focus();
+}
+
+/** Closes the confirm; on Stay the focus goes back to the Leave that opened it. */
+function closeLeaveConfirm(refocus) {
+  if ($('leave-confirm').hidden) return;
+  $('leave-confirm').hidden = true;
+  $('mb-leave').setAttribute('aria-expanded', 'false');
+  if (refocus && !$('match-bar').hidden) $('mb-leave').focus();
 }
 
 function updateMatch() {
@@ -630,6 +677,8 @@ function updateMatch() {
   $('highlight').hidden = !highlighting;
   $('hud').classList.toggle('faded', highlighting);
   $('results').hidden = !results;
+  // The match ended under the confirm: there is nothing left to leave mid-match.
+  if (!playing) closeLeaveConfirm(false);
   document.querySelector('#scores h2').textContent = m || !playsNecromancer() ? 'Commanders' : 'Necromancers';
   // Pick another's picker belongs to the lobby: the match beginning closes it.
   if (phase !== 'lobby' && $('join').classList.contains('lobby-pick')) closeRiseAs();

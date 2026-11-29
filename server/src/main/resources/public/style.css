@@ -1005,6 +1005,19 @@ body.phone.touch .corpse-card .blast { font-size: 17px; }
 .mode .soon { position: absolute; top: 16px; right: 16px; padding: 1px 8px; border-radius: 99px; font-size: 10px;
   letter-spacing: 0.1em; text-transform: uppercase; border: 1px solid rgba(232, 226, 208, 0.25); color: var(--bone-dim); }
 
+/* The Match tile's states (modes.md §11.5, §11.14; mockups/modes-match-*.png). Open: pressable, a
+   button like Free-for-all, in the title's own violet (the glow behind "Undying Dominion"); campaign
+   keeps gold and free-for-all soul, so each way to play has its ink. Every other state keeps the
+   closed look: dimmed, aria-disabled, the badge in the `soon` style. */
+.mode.match.live { --mode-ink: var(--violet); --mode-edge: rgba(167, 139, 250, 0.6); --mode-wash: rgba(167, 139, 250, 0.06);
+  cursor: pointer; opacity: 1; }
+.mode.match.live:hover, .mode.match.live:focus-visible { border-color: var(--mode-edge); background: var(--mode-wash); }
+.mode.match.live:focus-visible { outline: 2px solid var(--violet); outline-offset: 2px; }
+/* Closed, the meta carries a clock the player waits on (Under way, Results), so it is set in bone-dim,
+   not bone-faint, to stay readable through the tile's dimming. The mark stays bone-faint. */
+.mode.match.shut { --mode-ink: var(--bone-faint); }
+.mode.match.shut .meta { color: var(--bone-dim); }
+
 /* The Campaign tile, opened: Continue the saves on this server, or begin anew. */
 .mode.campaign.open { grid-column: span 2; cursor: default; border-color: var(--mode-edge); background: var(--mode-wash); }
 .saves { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
@@ -1271,6 +1284,93 @@ body.phone .standings td { padding: 5px 8px; }
 body.phone .standings td.score { font-size: 14px; }
 body.phone .standings .who small { font-size: 11px; }
 body.phone .results-foot { margin-top: 8px; font-size: 12px; }
+
+/* ================================================================ leaving a match (docs/design/modes.md §11.6, §11.14)
+   On a hub only, drawn in mockups/matches-*-leave*.png. Hierarchy, everywhere: the thing the screen is
+   for stays the one lit button (Ready, Stay); leaving is quieter than everything else around it, and
+   only the confirm's Leave to title wears blood. Only the :root tokens and the HUD glass; no new colour. */
+
+/* ---------------------------------------------------------------- match bar: Leave */
+
+/* The bar becomes two columns so Leave can sit at the end of the clock row (desktop) or take the
+   bar's full height as its own column (phone). The rest of the bar keeps its place. */
+.match-bar { grid-template-columns: minmax(0, 1fr) auto; column-gap: 10px; }
+.match-bar .mb-top { grid-column: 1; grid-row: 1; }
+.match-bar .mb-row { grid-column: 1 / -1; grid-row: 2; }
+.mb-leave {
+  grid-column: 2; grid-row: 1; align-self: center;
+  height: 26px; padding: 0 10px; border-radius: 6px;
+  border: 1px solid var(--hud-edge); background: transparent;
+  color: var(--hud-dim); font: 600 12px var(--ui); letter-spacing: 0.02em; cursor: pointer;
+}
+/* Pointing at it says what it costs before the confirm does. */
+.mb-leave:hover { color: var(--blood); border-color: rgba(248, 113, 113, 0.55); }
+.mb-leave:focus-visible { outline: 2px solid var(--soul); outline-offset: 2px; }
+.mb-leave[aria-expanded="true"] { color: var(--hud-text); background: var(--hud-fill-hover); }
+
+/* ---------------------------------------------------------------- lobby: Leave to title */
+
+/* Third in line: Ready is filled, Pick another is outlined, Leave to title is text only. */
+.leave-match {
+  cursor: pointer; background: transparent; font: 600 13px var(--ui); letter-spacing: 0.02em;
+  border: 1px solid transparent; border-radius: 8px;
+}
+.lobby .leave-match {
+  display: block; width: 100%; margin-top: 8px; min-height: 36px; padding: 0 12px;
+  color: var(--hud-dim);
+}
+.lobby .leave-match:hover { color: var(--hud-text); border-color: var(--hud-edge); }
+.lobby .leave-match:focus-visible { outline: 2px solid var(--soul); outline-offset: 2px; }
+
+/* ---------------------------------------------------------------- results: Leave to title */
+
+/* The countdown and the way out share the foot: wait for the lobby, or go now. Outlined like the
+   pause card's Leave to title, so it reads as the same action it is there. */
+.results-end { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 14px; }
+.results-end .results-foot { margin: 0; text-align: left; }
+.results .leave-match {
+  min-height: 38px; padding: 0 16px; border-color: var(--panel-edge); color: var(--bone-dim);
+}
+.results .leave-match:hover { border-color: var(--bone-faint); color: var(--bone); }
+.results .leave-match:focus-visible { outline: 2px solid var(--soul); outline-offset: 2px; }
+
+/* ---------------------------------------------------------------- the confirm */
+
+/* The match runs on behind it (there is no pause in a match), so the scrim is light enough to see
+   the field, and the card carries its own panel. */
+.leave-confirm { background: radial-gradient(ellipse at center, rgba(9, 8, 12, 0.35), rgba(9, 8, 12, 0.78)); }
+.leave-confirm .fallen-box {
+  width: min(400px, 100%); padding: 22px 24px 20px;
+  background: var(--panel); border: 1px solid var(--panel-edge); border-radius: var(--radius);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45); backdrop-filter: blur(6px);
+}
+.leave-confirm h2 { margin: 0 0 6px; font: 700 26px var(--display); color: var(--bone); text-shadow: none; letter-spacing: 0.02em; }
+.leave-confirm p { margin: 0; color: var(--bone-dim); font-size: 15px; }
+.leave-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 18px; }
+.leave-confirm .leave-actions button { margin: 0; min-height: 44px; }
+/* Stay is the lit button and takes focus; Leave to title is outlined in blood. */
+.leave-confirm .leave-go {
+  background: transparent; border: 1px solid rgba(248, 113, 113, 0.55); color: var(--blood);
+  font: 600 14px var(--ui); letter-spacing: 0.02em;
+}
+.leave-confirm .leave-go:hover { border-color: var(--blood); background: rgba(248, 113, 113, 0.08); }
+.leave-confirm .leave-actions button:focus-visible { outline: 2px solid var(--bone); outline-offset: 3px; }
+
+/* ---------------------------------------------------------------- phone (landscape) */
+
+/* Leave takes the bar's height as its own column: a 44 px target at the top middle of the screen,
+   the one place neither thumb rests (the stick is bottom left, the abilities bottom right). */
+body.phone.touch .match-bar { column-gap: 10px; }
+body.phone.touch .match-bar .mb-row { grid-column: 1; }
+body.phone.touch .mb-leave { grid-column: 2; grid-row: 1 / span 2; align-self: stretch; height: auto; min-height: 44px; min-width: 56px; font-size: 13px; }
+body.phone.touch .lobby .leave-match { min-height: 44px; margin-top: 4px; }
+body.phone.touch .results-end { margin-top: 8px; }
+body.phone.touch .results .leave-match { min-height: 44px; }
+body.phone .leave-confirm .fallen-box { padding: 16px 20px 16px; }
+body.phone .leave-confirm h2 { font-size: 22px; }
+body.phone .leave-confirm p { font-size: 14px; }
+body.phone .leave-actions { margin-top: 14px; }
+body.phone .results-end .results-foot { margin: 0; }
 
 /* A match has no pause for players (matches.md §12 #6): only the host's console stops it. */
 body.match .pause-button { display: none; }

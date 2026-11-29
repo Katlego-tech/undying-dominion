@@ -51,13 +51,48 @@ function mark(id) {
   return svg;
 }
 
+/** How often the title screen asks the server again (docs/design/modes.md §11.5). */
+const REFRESH_MS = 5000;
+
+/** "10 minutes", "1 minute". */
+const minutesText = (n) => `${n} minute${n === 1 ? '' : 's'}`;
+const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+
+/** The live title screen's timers and its refresh, while it shows. */
+let live = null;
+
+/** What the Match tile shows for its entry in /modes (modes.md §11.4, §11.5, §11.14), copy verbatim. */
+function matchState(m, left) {
+  if (m.open) {
+    return { open: true, line: 'Every kill scores. Each commander rises once.', meta: `${minutesText(m.minutes)} · ${m.players} in the lobby` };
+  }
+  switch (m.phase) {
+    case 'lobby':
+      return { badge: 'Full', line: 'No more space in this world.', meta: `${minutesText(m.minutes)} · ${m.players} in the lobby` };
+    case 'running':
+      return { badge: 'Under way', line: 'A match is under way. Join when it ends.', meta: `${m.players} playing · ${clock(left)} left` };
+    case 'sudden-death':
+      return { badge: 'Under way', line: 'A match is under way. Join when it ends.', meta: `${m.players} playing · sudden death` };
+    case 'over':
+      return { badge: 'Results', line: 'The results are in.', meta: `The lobby opens in ${left}s` };
+    default:
+      // No match world on this server: the reason is the one a join would get.
+      return { line: `${m.reason ?? 'Matches are off on this server'}.` };
+  }
+}
+
 /**
  * Shows the title screen. {@code onFreeForAll(name)} goes on to the commander picker;
- * {@code onCampaign(name, save)} joins a campaign, new ({@code save} null) or continued.
+ * {@code onCampaign(name, save)} joins a campaign, new ({@code save} null) or continued;
+ * {@code onMatch(name)} joins the match lobby. While it shows, it asks /modes again every 5 s and
+ * the Match tile's clock counts down each second between.
  */
-export function showTitle(modes, { onFreeForAll, onCampaign }) {
+export function showTitle(modes, { onFreeForAll, onCampaign, onMatch }) {
+  stopRefresh();
   const byId = Object.fromEntries(modes.map((m) => [m.id, m]));
   let campaignOpen = false;
+  /** When the match entry was fetched, so its clock can count down until the next fetch. */
+  let matchAt = performance.now();
 
   /** The name, or null with the reason shown. */
   const name = () => {
@@ -137,33 +172,100 @@ export function showTitle(modes, { onFreeForAll, onCampaign }) {
     return tile;
   }
 
+  /** The match's clock now: endsIn as fetched, less the whole seconds since. */
+  const matchLeft = () => Math.max(0, (byId.match.endsIn ?? 0) - Math.floor((performance.now() - matchAt) / 1000));
+
   function matchTile() {
-    const m = byId.match;
-    const tile = el('div', 'mode match');
-    tile.setAttribute('aria-disabled', 'true');
-    tile.append(mark('match'), el('span', 'soon', 'Coming'), el('h2', null, 'Match'), el('span', 'sub', `${m.reason ?? 'Matches are coming'}.`));
+    const state = matchState(byId.match, matchLeft());
+    // Open, it is a button like Free-for-all; every other state is shown but can't be pressed.
+    const tile = el(state.open ? 'button' : 'div', `mode match ${state.open ? 'live' : 'shut'}`);
+    if (state.open) {
+      tile.type = 'button';
+      tile.addEventListener('click', () => {
+        const who = name();
+        if (who) onMatch(who);
+      });
+    } else {
+      tile.setAttribute('aria-disabled', 'true');
+    }
+    tile.append(mark('match'));
+    if (state.badge) tile.append(el('span', 'soon', state.badge));
+    tile.append(el('h2', null, 'Match'), el('span', 'sub', state.line));
+    if (state.meta) tile.append(el('span', 'meta', state.meta));
     return tile;
   }
 
+  /** Draws the tiles, keeping an open Campaign tile as it is and the focus on the tile it was on. */
   function render() {
+    const box = $('modes');
+    const focused = box.contains(document.activeElement) ? document.activeElement.closest('.mode') : null;
+    const focusedMode = focused?.dataset.mode;
+    const kept = campaignOpen ? box.querySelector('.mode.campaign.open') : null;
     const tiles = [];
-    if (byId.campaign) tiles.push(campaignTile());
+    if (byId.campaign) tiles.push(kept ?? campaignTile());
     if (byId['free-for-all']) tiles.push(freeForAllTile());
     if (byId.match && !campaignOpen) tiles.push(matchTile());
-    $('modes').replaceChildren(...tiles);
+    tiles.forEach((tile) => { tile.dataset.mode ??= ['campaign', 'ffa', 'match'].find((c) => tile.classList.contains(c)); });
+    if (kept) {
+      // Moving the open tile would drop the focus inside it, so it stays put and only the rest are redrawn.
+      [...box.children].filter((tile) => tile !== kept).forEach((tile) => tile.remove());
+      box.append(...tiles.filter((tile) => tile !== kept));
+    } else {
+      box.replaceChildren(...tiles);
+    }
+    if (focusedMode && focused !== kept) {
+      const again = tiles.find((tile) => tile.dataset.mode === focusedMode);
+      if (again && again.tabIndex >= 0) again.focus();
+    }
+  }
+
+  /** Asks the server again; an open Campaign tile keeps the saves it was opened with. */
+  async function refresh() {
+    const fresh = await loadModes();
+    if (!fresh || live?.render !== render) return;
+    for (const m of fresh) {
+      if (!(m.id === 'campaign' && campaignOpen)) byId[m.id] = m;
+    }
+    matchAt = performance.now();
+    render();
+  }
+
+  /** Between fetches, only the Match tile's meta changes: its clock counts down. */
+  function tick() {
+    const meta = $('modes').querySelector('.mode.match .meta');
+    if (!meta || !byId.match) return;
+    const text = matchState(byId.match, matchLeft()).meta;
+    if (text && meta.textContent !== text) meta.textContent = text;
   }
 
   render();
+  live = {
+    render,
+    refresh,
+    timers: [setInterval(refresh, REFRESH_MS), setInterval(tick, 1000)],
+  };
   $('join').hidden = true;
   $('title').hidden = false;
   $('title-name').focus();
 }
 
-/** Shows why a title-screen join didn't take. */
-export function titleError(text) {
-  $('title-error').textContent = text;
+function stopRefresh() {
+  if (!live) return;
+  live.timers.forEach(clearInterval);
+  live = null;
 }
 
+/**
+ * Shows why a title-screen join didn't take. The name stays, and the tiles are fetched again at
+ * once: a match that began since the last fetch now shows as under way (modes.md §11.5).
+ */
+export function titleError(text) {
+  $('title-error').textContent = text;
+  live?.refresh();
+}
+
+/** Hides the title screen and stops its refresh. */
 export function hideTitle() {
+  stopRefresh();
   $('title').hidden = true;
 }

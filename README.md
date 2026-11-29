@@ -172,8 +172,11 @@ is always landscape: held upright, the page draws itself turned.
 Start the server with `--match <minutes>` and it runs matches instead of an open free-for-all:
 players gather in a lobby, fight a timed match on a fresh world, see the results, and go back to the
 lobby for the next one. A `--match` server is a dedicated match server on its `--map` (the default
-map when none is given), with no other modes. The title screen's Match tile is not open yet, so
-players reach a match server by its address. In the browser, the lobby lists every player with their
+map when none is given), with no other modes. A plain start runs a match world beside its
+free-for-all (`--match-minutes`, 10 by default): the title screen's **Match** tile opens its lobby,
+and reads *Under way* or *Results* while it can't be joined. There, **Leave to title** in the lobby and
+on the results, or the match bar's **Leave** (after a confirm; you're out of that match), goes back
+to the title screen. In the browser, the lobby lists every player with their
 commander and a ready mark, with **Ready** and **Pick another**; a running match shows its clock, your
 place and score, the leader, your rise and every commander's score; and the match ends with the
 final-blow highlight and the results.
