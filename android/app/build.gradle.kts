@@ -31,5 +31,5 @@ dependencies {
     implementation("androidx.webkit:webkit:1.12.1")
     testImplementation("junit:junit:4.13.2")
     // android.jar's org.json is a stub in local unit tests; the real one parses beacons there.
-    testImplementation("org.json:json:20240303")
+    testImplementation("org.json:json:20260719")
 }
