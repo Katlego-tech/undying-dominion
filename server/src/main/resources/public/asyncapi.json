@@ -404,7 +404,7 @@
                 "campaign",
                 "match"
               ],
-              "description": "On a hub (a plain start, docs/design/modes.md), which world to join. Without it, the free-for-all. GET /modes lists what's open."
+              "description": "On a hub (a plain start, docs/design/modes.md), which world to join. Without it, the free-for-all. GET /modes lists what's open. On a hub, `match` joins the match lobby (GET /modes says whether it is open); with no match world (`--match-minutes 0`) it answers `Matches are off on this server`, and the socket stays open."
             },
             "save": {
               "type": "string",

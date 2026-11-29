@@ -270,8 +270,8 @@ class MatchCyclesAcceptanceTest {
         server = new GameServer(director.firstEngine(), 8, Duration.ofSeconds(30));
         server.offerCommanders(Roster.builtIn());
         server.mode("match");
-        server.start(0);
         director.attach(server);
+        server.start(0);
     }
 
     private Pair begin() {

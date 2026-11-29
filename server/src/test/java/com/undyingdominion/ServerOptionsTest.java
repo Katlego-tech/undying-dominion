@@ -62,5 +62,41 @@ class ServerOptionsTest {
         assertEquals(ServerOptions.DEFAULT_MAP, match.mapLocation(), "on the default map when none is given");
         assertFalse(match.hub(), "a match Dominion is not a hub");
         assertEquals(0, ServerOptions.parse(new String[0]).matchMinutes(), "no matches unless asked for");
+        assertEquals(0, match.hubMatchMinutes(), "a single-mode server has no hub match world");
+    }
+
+    @Test
+    void aPlainStartRunsTenMinuteMatchesUnlessToldOtherwise() {
+        assertEquals(10, ServerOptions.parse(new String[0]).hubMatchMinutes());
+        assertEquals(1, ServerOptions.parse(new String[]{"--match-minutes", "1"}).hubMatchMinutes());
+        assertEquals(60, ServerOptions.parse(new String[]{"--match-minutes", "60"}).hubMatchMinutes());
+        ServerOptions off = ServerOptions.parse(new String[]{"--match-minutes", "0"});
+        assertEquals(0, off.hubMatchMinutes(), "0 leaves the match world out");
+        assertTrue(off.hub(), "still a hub");
+        assertEquals(0, off.matchMinutes(), "and not a match server");
+    }
+
+    @Test
+    void matchMinutesOutOfRangeIsRefused() {
+        for (String raw : new String[]{"61", "-1", "ten"}) {
+            IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                    () -> ServerOptions.parse(new String[]{"--match-minutes", raw}), raw);
+            assertEquals("--match-minutes takes 0 to 60 minutes", e.getMessage());
+        }
+    }
+
+    @Test
+    void matchMinutesIsOnlyForAPlainStart() {
+        String[][] singleMode = {
+                {"--match", "5", "--match-minutes", "3"},
+                {"--match-minutes", "3", "--campaign", "story/arc1"},
+                {"--match-minutes", "3", "--resume", "Lin-auto"},
+                {"--match-minutes", "3", "-m", "maps/arena.properties"},
+        };
+        for (String[] args : singleMode) {
+            IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                    () -> ServerOptions.parse(args), String.join(" ", args));
+            assertEquals("--match-minutes is for a plain start, which runs every mode", e.getMessage());
+        }
     }
 }

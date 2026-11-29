@@ -8,7 +8,9 @@ import com.undyingdominion.game.Unit;
 import com.undyingdominion.match.MatchDirector.Ending;
 import com.undyingdominion.match.MatchDirector.Phase;
 import com.undyingdominion.match.MatchDirector.Verdict;
+import com.undyingdominion.net.GameServer;
 import com.undyingdominion.world.GameMap;
+import org.json.JSONObject;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -18,6 +20,7 @@ import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -187,6 +190,55 @@ class MatchDirectorTest {
             assertEquals(row.ending(), verdict.ending(), row.situation());
             assertEquals(row.winner(), verdict.winner(), row.situation());
             assertEquals(row.players(), verdict.players(), row.situation());
+        }
+    }
+
+    // ------------------------------------------------------------------ the hub's GET /modes entry
+
+    /** A moment in the match world, and the {@code match} entry GET /modes gives for it (modes.md §11.4). */
+    private record Entry(String situation, Phase phase, long players, Integer endsIn, String json) {}
+
+    @Test
+    void theModesEntryFollowsThePhaseAsTheDocWritesIt() {
+        List<Entry> table = List.of(
+                new Entry("lobby", Phase.LOBBY, 1, null,
+                        "{\"id\":\"match\",\"open\":true,\"phase\":\"lobby\",\"minutes\":10,\"players\":1,\"max\":8,\"endsIn\":null}"),
+                new Entry("lobby, every seat taken", Phase.LOBBY, 8, null,
+                        "{\"id\":\"match\",\"open\":false,\"reason\":\"No more space in this world\",\"phase\":\"lobby\",\"minutes\":10,\"players\":8,\"max\":8,\"endsIn\":null}"),
+                new Entry("running", Phase.RUNNING, 3, 412,
+                        "{\"id\":\"match\",\"open\":false,\"reason\":\"A match is under way. Join when it ends\",\"phase\":\"running\",\"minutes\":10,\"players\":3,\"max\":8,\"endsIn\":412}"),
+                new Entry("sudden-death", Phase.SUDDEN_DEATH, 3, 95,
+                        "{\"id\":\"match\",\"open\":false,\"reason\":\"A match is under way. Join when it ends\",\"phase\":\"sudden-death\",\"minutes\":10,\"players\":3,\"max\":8,\"endsIn\":95}"),
+                new Entry("over", Phase.OVER, 3, 21,
+                        "{\"id\":\"match\",\"open\":false,\"reason\":\"A match is under way. Join when it ends\",\"phase\":\"over\",\"minutes\":10,\"players\":3,\"max\":8,\"endsIn\":21}"));
+        for (Entry row : table) {
+            JSONObject entry = MatchDirector.modeEntry(row.phase(), RULES.minutes(), row.players(), 8, row.endsIn());
+            JSONObject expected = new JSONObject(row.json());
+            assertTrue(expected.similar(entry), row.situation() + ": " + entry);
+            assertEquals(expected.keySet(), entry.keySet(), row.situation());
+        }
+    }
+
+    @Test
+    void aDirectorBeforeItsWorldStartsGivesTheOpenLobby() {
+        MatchDirector director = new MatchDirector(new GameMap(20, 20, List.of()), RULES, null, "default", new Random(3));
+        GameServer world = new GameServer(director.firstEngine(), 8).mode("match");
+        director.attach(world);
+        JSONObject expected = new JSONObject(
+                "{\"id\":\"match\",\"open\":true,\"phase\":\"lobby\",\"minutes\":10,\"players\":0,\"max\":8,\"endsIn\":null}");
+        assertTrue(expected.similar(director.modeEntry()), director.modeEntry().toString());
+    }
+
+    @Test
+    void aDirectorIsAttachedBeforeItsWorldRuns() {
+        MatchDirector director = new MatchDirector(new GameMap(20, 20, List.of()), RULES, null, "default", new Random(3));
+        GameServer world = new GameServer(director.firstEngine(), 8).mode("match");
+        world.startLoop();
+        try {
+            assertThrows(IllegalStateException.class, () -> director.attach(world),
+                    "a running world could step, or take a join, before it had a director");
+        } finally {
+            world.stop();
         }
     }
 

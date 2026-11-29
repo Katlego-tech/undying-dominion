@@ -7,6 +7,7 @@ import com.undyingdominion.game.GameRules;
 import com.undyingdominion.game.Player;
 import com.undyingdominion.game.Unit;
 import com.undyingdominion.net.GameServer;
+import com.undyingdominion.net.SeatTable;
 import com.undyingdominion.net.SnapshotWriter;
 import com.undyingdominion.persistence.MatchDao;
 import com.undyingdominion.world.GameMap;
@@ -38,7 +39,7 @@ import java.util.Set;
  *
  * <p>Everything here runs on the game loop thread: from the tick listener (a match world advancing),
  * the step listener (counting the lobby and the results, which are paused), or tasks run on the loop.
- * Only {@link #phase} and {@link #headline} are read from other threads.
+ * Only {@link #phase}, {@link #headline} and {@link #modeEntry} are read from other threads.
  */
 public final class MatchDirector {
 
@@ -76,10 +77,16 @@ public final class MatchDirector {
     private final MatchDao results;
     private final String host;
     private final Random random;
-    private GameServer server;
+    /** Set once by {@link #attach}, before the world's loop or any Gateway runs, and read from every thread. */
+    private volatile GameServer server;
 
     private volatile Phase phase = Phase.LOBBY;
     private volatile String headline = "";
+    /** A phase and its {@code endsIn}, published together each step with the headline. */
+    private record Clock(Phase phase, Integer endsIn) {}
+
+    /** The clock as of the last step, for {@link #modeEntry}, so its phase and endsIn always agree. */
+    private volatile Clock published = new Clock(Phase.LOBBY, null);
     /** When the match or sudden-death clock runs out, in the match world's ticks. */
     private long phaseEndsAtTick = -1;
     private long startedAtTick;
@@ -115,8 +122,15 @@ public final class MatchDirector {
         return lobbyWorld();
     }
 
-    /** Starts directing once the server is up: the tick and step listeners, the match status, ready, the join gate. */
+    /**
+     * Starts directing a world: the tick and step listeners, the match status, ready, the join gate. Called
+     * before the world's loop starts and before a Gateway serves it, so no join, step or {@code GET /modes}
+     * ever finds the world undirected.
+     */
     public void attach(GameServer server) {
+        if (server.isLooping()) {
+            throw new IllegalStateException("A match director is attached before its world's loop starts");
+        }
         this.server = server;
         server.setMatch(this::status);
         server.setReadyHandler(this::ready);
@@ -207,6 +221,28 @@ public final class MatchDirector {
     /** {@code Match · {phase} · {m:ss} · {leader} {score}}, for the dashboard. Safe from any thread. */
     public String headline() {
         return headline;
+    }
+
+    /**
+     * This match world's entry in a hub's {@code GET /modes} (docs/design/modes.md §11.4): open exactly when
+     * a join would be accepted, and otherwise the error that join would get. Safe from any thread.
+     *
+     * <p>The phase and {@code endsIn} here are the ones published at the end of the last loop step, so they
+     * always agree with each other, but the phase can trail the live one by a step (0.1 s) when it has just
+     * changed. The join gate reads the live phase, so a join made in that step can get an answer the entry
+     * didn't predict; the title screen shows the server's refusal and fetches the entry again.
+     */
+    public JSONObject modeEntry() {
+        Clock now = published;
+        return modeEntry(now.phase(), rules.minutes(), server.joinedCount(), server.capacity(), now.endsIn());
+    }
+
+    static JSONObject modeEntry(Phase phase, int minutes, long players, int max, Integer endsIn) {
+        String reason = phase != Phase.LOBBY ? JOINS_CLOSED : players >= max ? SeatTable.NO_SPACE : null;
+        JSONObject entry = new JSONObject().put("id", "match").put("open", reason == null);
+        if (reason != null) entry.put("reason", reason);
+        return entry.put("phase", label(phase)).put("minutes", minutes).put("players", players).put("max", max)
+                .put("endsIn", endsIn == null ? JSONObject.NULL : endsIn);
     }
 
     // ------------------------------------------------------------------ the rules, as tested in MatchDirectorTest
@@ -569,6 +605,7 @@ public final class MatchDirector {
     private void publishHeadline() {
         GameEngine engine = server.engine();
         Integer endsIn = endsIn(engine);
+        published = new Clock(phase, endsIn);
         int clock = endsIn == null ? rules.minutes() * 60 : endsIn;
         StringBuilder line = new StringBuilder("Match · ").append(label(phase))
                 .append(" · ").append(clock / 60).append(':').append(String.format("%02d", clock % 60));
