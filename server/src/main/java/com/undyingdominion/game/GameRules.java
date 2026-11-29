@@ -53,6 +53,8 @@ public final class GameRules {
     private int neutralSpawnClearance = 8;
     /** Whether the dead leave corpses. Only a campaign has someone to raise them. */
     private boolean corpses = true;
+    /** How many times a fallen commander rises again; -1 is unlimited. A match allows one. */
+    private int rises = -1;
 
     public static GameRules defaults() {
         return new GameRules();
@@ -87,6 +89,7 @@ public final class GameRules {
     public int neutralSpawnIntervalTicks() { return neutralSpawnIntervalTicks; }
     public int neutralSpawnClearance()     { return neutralSpawnClearance; }
     public boolean corpses()               { return corpses; }
+    public int rises()                     { return rises; }
 
     public GameRules startingSoul(int value)       { startingSoul = value; return this; }
     public GameRules soulRegenPerSecond(int value) { soulRegenPerSecond = value; return this; }
@@ -103,4 +106,6 @@ public final class GameRules {
     public GameRules trapSetTicks(int value)       { trapSetTicks = value; return this; }
     public GameRules maxNeutrals(int value)        { maxNeutrals = value; return this; }
     public GameRules corpses(boolean value)        { corpses = value; return this; }
+    /** -1 = unlimited (default). */
+    public GameRules rises(int rises)              { this.rises = rises; return this; }
 }
