@@ -151,6 +151,14 @@ class DashboardTest {
     }
 
     @Test
+    void theHubsMatchWorldIsListedSecond() throws IOException {
+        dashboard.setWorlds(List.of("Free-for-all 2", "Match 3", "Campaign · Lin"), 0);
+
+        String worlds = line(render(140, 42), "Worlds").strip();
+        assertEquals("Worlds  ▸ Free-for-all 2 · Match 3 · Campaign · Lin", worlds);
+    }
+
+    @Test
     void theBracketsAskForThePreviousOrNextWorld() {
         dashboard.setWorlds(List.of("Free-for-all 2", "Campaign · Lin"), 0);
 

@@ -88,9 +88,14 @@ class ServerTuiTest {
     void aWorldIsLabelledByItsModeAndWhoIsInIt() {
         WorldSnapshot.PlayerRow lin = new WorldSnapshot.PlayerRow(1, "Lin", "#5eead4", 1, 0, 0, 10, 0, 10, 0, 0, 0, true, false);
 
-        assertEquals("Free-for-all 1", ServerTui.worldLabel(true, List.of(lin)));
-        assertEquals("Free-for-all 0", ServerTui.worldLabel(true, List.of()));
-        assertEquals("Campaign · Lin", ServerTui.worldLabel(false, List.of(lin)));
-        assertEquals("Campaign · starting", ServerTui.worldLabel(false, List.of()), "before its player is in");
+        WorldSnapshot.PlayerRow vesper = new WorldSnapshot.PlayerRow(2, "Vesper", "#f472b6", 1, 0, 0, 10, 0, 10, 0, 0, 0, true, false);
+        WorldSnapshot.PlayerRow corvin = new WorldSnapshot.PlayerRow(3, "Corvin", "#93c5fd", 1, 0, 0, 10, 0, 10, 0, 0, 0, true, false);
+
+        assertEquals("Free-for-all 1", ServerTui.worldLabel("free-for-all", List.of(lin)));
+        assertEquals("Free-for-all 0", ServerTui.worldLabel("free-for-all", List.of()));
+        assertEquals("Match 3", ServerTui.worldLabel("match", List.of(lin, vesper, corvin)));
+        assertEquals("Match 0", ServerTui.worldLabel("match", List.of()), "an empty lobby");
+        assertEquals("Campaign · Lin", ServerTui.worldLabel("campaign", List.of(lin)));
+        assertEquals("Campaign · starting", ServerTui.worldLabel("campaign", List.of()), "before its player is in");
     }
 }

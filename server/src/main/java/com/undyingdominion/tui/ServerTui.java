@@ -10,6 +10,7 @@ import com.undyingdominion.Dominion;
 import com.undyingdominion.Hub;
 import com.undyingdominion.ServerOptions;
 import com.undyingdominion.game.Player;
+import com.undyingdominion.match.MatchDirector;
 import com.undyingdominion.net.AdminConsole;
 import com.undyingdominion.net.GameServer;
 import com.undyingdominion.story.StoryDirector;
@@ -90,16 +91,25 @@ public final class ServerTui {
         Function<GameServer, AtomicReference<WorldSnapshot>> snapshotOf = world -> snapshots.computeIfAbsent(world, w -> {
             StoryDirector story = w == server ? dominion.story() : hub.storyOf(w);
             AtomicReference<WorldSnapshot> latest = new AtomicReference<>(WorldSnapshot.EMPTY);
-            w.addTickListener(e -> {
-                if (e.getTick() % 2 == 0) latest.set(WorldSnapshot.of(e, w.lastTickMillis(),
-                        story == null ? null : story.headline(), w::isAway));
-            });
+            if ("match".equals(w.mode())) {
+                // The lobby and the results are paused and never tick, so a match world is drawn from its steps.
+                int[] steps = {0};
+                w.addStepListener(() -> {
+                    if (steps[0]++ % 2 == 0) latest.set(WorldSnapshot.of(w.engine(), w.lastTickMillis(), null, w::isAway));
+                });
+            } else {
+                w.addTickListener(e -> {
+                    if (e.getTick() % 2 == 0) latest.set(WorldSnapshot.of(e, w.lastTickMillis(),
+                            story == null ? null : story.headline(), w::isAway));
+                });
+            }
             return latest;
         });
         Function<GameServer, AdminConsole> consoleOf = world -> consoles.computeIfAbsent(world, w ->
                 new AdminConsole(w, InputStream.nullInputStream(), captured, () -> running.set(false))
                         .withStory(w == server ? dominion.story() : hub.storyOf(w))
-                        .withSaves(w == server ? dominion.saves() : hub.savesOf(w)));
+                        .withSaves(w == server ? dominion.saves() : hub.savesOf(w))
+                        .withMatchWorld(hub == null ? null : hub.matchWorld()));
         Supplier<String> lanUrl = inviteLink(ServerTui::lanAddress, port, System::nanoTime);
 
         Dashboard[] holder = new Dashboard[1];
@@ -137,7 +147,7 @@ public final class ServerTui {
                     @Override
                     public void cycleWorld(int delta) {
                         GameServer world = watch.cycle(worlds.get(), delta);
-                        holder[0].flash("Watching " + worldLabel(world == server, snapshotOf.apply(world).get().players()) + ".");
+                        holder[0].flash("Watching " + worldLabel(world.mode(), snapshotOf.apply(world).get().players()) + ".");
                     }
                 });
         holder[0] = dashboard;
@@ -159,14 +169,16 @@ public final class ServerTui {
                 consoles.keySet().retainAll(all);
                 GameServer drawn = watch.current(all);
                 if (hub != null) {
-                    dashboard.setWorlds(all.stream().map(w -> worldLabel(w == server, snapshotOf.apply(w).get().players())).toList(),
+                    dashboard.setWorlds(all.stream().map(w -> worldLabel(w.mode(), snapshotOf.apply(w).get().players())).toList(),
                             all.indexOf(drawn));
                 }
                 dashboard.setSnapshot(snapshotOf.apply(drawn).get());
                 dashboard.setCapacity(drawn.capacity());
                 dashboard.setPaused(pauseLabel(drawn.pause()));
                 // Read each frame, not from the snapshot: the lobby and results are paused, and a paused world doesn't tick.
-                dashboard.setHeadline(dominion.match() == null ? null : dominion.match().headline());
+                // On a hub, the match headline only while its match world is the one drawn, as a campaign shows its chapter.
+                MatchDirector match = hub == null ? dominion.match() : hub.matchOf(drawn);
+                dashboard.setHeadline(match == null ? null : match.headline());
                 // A drawing bug skips the frame; a terminal that's gone (IOException) closes the Dominion as before.
                 drawSafely(() -> {
                     try {
@@ -209,10 +221,16 @@ public final class ServerTui {
         };
     }
 
-    /** A world's name on the dashboard: {@code Free-for-all 2}, or {@code Campaign · Lin} after the player in it. */
-    static String worldLabel(boolean freeForAll, List<WorldSnapshot.PlayerRow> players) {
-        if (freeForAll) return "Free-for-all " + players.size();
-        return "Campaign · " + (players.isEmpty() ? "starting" : players.getFirst().name());
+    /**
+     * A world's name on the dashboard, by its mode: {@code Free-for-all 2} and {@code Match 3} by how many
+     * are in them, or {@code Campaign · Lin} after the player in it.
+     */
+    static String worldLabel(String mode, List<WorldSnapshot.PlayerRow> players) {
+        return switch (mode) {
+            case "free-for-all" -> "Free-for-all " + players.size();
+            case "match" -> "Match " + players.size();
+            default -> "Campaign · " + (players.isEmpty() ? "starting" : players.getFirst().name());
+        };
     }
 
     private static String mapName(ServerOptions options) {

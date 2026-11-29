@@ -1,5 +1,8 @@
 package com.undyingdominion.match;
 
+import com.undyingdominion.Dominion;
+import com.undyingdominion.ServerOptions;
+import com.undyingdominion.TestSocket;
 import com.undyingdominion.game.GameEngine;
 import com.undyingdominion.game.GameRules;
 import com.undyingdominion.net.AdminConsole;
@@ -11,12 +14,15 @@ import com.undyingdominion.world.GameMap;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.time.ZoneId;
@@ -32,7 +38,8 @@ import static org.junit.jupiter.api.Assertions.fail;
 
 /**
  * The host's console in a match Dominion (docs/design/matches.md §6, "Server options and console"):
- * {@code start} and {@code results}, and what both say where no matches are run.
+ * {@code start} and {@code results}, and what both say where no matches are run; on a hub, typed at
+ * any world's console (docs/design/modes.md §11.7).
  */
 class MatchConsoleTest {
 
@@ -49,9 +56,17 @@ class MatchConsoleTest {
         map = MapConfig.load("classpath:/maps/arena.properties");
     }
 
+    @TempDir
+    Path dir;
+
+    private Dominion dominion;
+    private final List<TestSocket> sockets = new ArrayList<>();
+
     @AfterEach
     void stop() {
         if (server != null) server.stop();
+        sockets.forEach(TestSocket::abort);
+        if (dominion != null) dominion.close();
     }
 
     @Test
@@ -162,7 +177,61 @@ class MatchConsoleTest {
                 printed().lines().toList());
     }
 
+    // ------------------------------------------------------------------ on a hub (modes.md §11.7)
+
+    @Test
+    void onAHubStartTypedAtTheFreeForAllsConsoleStartsTheMatchAndResultsListIt() {
+        hub("1");
+        console = console(dominion.server()).withMatchWorld(dominion.hub().matchWorld());
+        TestSocket vesper = matchJoin("Vesper");
+        TestSocket corvin = matchJoin("Corvin");
+        vesper.await("both in the lobby", m -> TestSocket.isState(m) && m.has("match")
+                && m.getJSONObject("match").getJSONArray("standings").length() == 2);
+
+        console.handle("start");
+
+        awaitLine("The match begins: 1 minute. Each commander rises once.");
+        corvin.await("the match running", m -> TestSocket.isState(m) && m.has("match")
+                && m.getJSONObject("match").getString("phase").equals("running"));
+        assertEquals(0, dominion.server().joinedCount(), "the free-for-all's own world is untouched");
+        vesper.send(new JSONObject().put("command", "leave"));
+        corvin.awaitNotice("Corvin is the last one standing.");
+
+        console.handle("results");
+
+        awaitLine("    Corvin · 0 · 0 kills · 0 commanders · in");
+        assertTrue(printed().lines().anyMatch(l -> l.matches(".* · default · 0:\\d\\d · Corvin won")), printed());
+        assertTrue(printed().lines().anyMatch("    Vesper · 0 · 0 kills · 0 commanders · out"::equals), printed());
+    }
+
+    @Test
+    void onAHubWithNoMatchWorldStartAndResultsSaySo() {
+        hub("0");
+        console = console(dominion.server()).withMatchWorld(dominion.hub().matchWorld());
+        console.handle("start");
+        console.handle("results");
+        assertEquals(List.of("This Dominion is not running matches.", "This Dominion is not running matches."),
+                printed().lines().toList());
+    }
+
     // ------------------------------------------------------------------ helpers
+
+    private void hub(String matchMinutes) {
+        try {
+            dominion = Dominion.raise(ServerOptions.parse(new String[] {"-p", "0", "--no-beacon", "--no-wild", "--grace", "0",
+                    "--db", dir.resolve("hub.db").toString(), "--campaign-folder", dir.resolve("none").toString(),
+                    "--match-minutes", matchMinutes}));
+        } catch (IOException e) {
+            fail("the hub would not start: " + e.getMessage());
+        }
+    }
+
+    private TestSocket matchJoin(String name) {
+        TestSocket socket = TestSocket.open(dominion.server().port());
+        sockets.add(socket);
+        socket.send(new JSONObject().put("command", "join").put("name", name).put("mode", "match"));
+        return socket;
+    }
 
     private void matchServer(MatchDao results) {
         MatchDirector director = new MatchDirector(map, MatchRules.of(1), results, "arena", new Random(7));
