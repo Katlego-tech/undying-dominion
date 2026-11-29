@@ -7,6 +7,7 @@ import com.undyingdominion.game.GameEngine;
 import com.undyingdominion.game.GameRules;
 import com.undyingdominion.net.AdminConsole;
 import com.undyingdominion.net.GameServer;
+import com.undyingdominion.tui.ServerTui;
 import com.undyingdominion.persistence.MatchDao;
 import com.undyingdominion.persistence.SaveStoreException;
 import com.undyingdominion.world.MapConfig;
@@ -205,6 +206,30 @@ class MatchConsoleTest {
     }
 
     @Test
+    void onAHubStartAndResultsReachTheMatchWorldFromACampaignWorldsConsole() throws Exception {
+        hub("1", trialCampaign().toString());
+        TestSocket lin = TestSocket.open(dominion.server().port());
+        sockets.add(lin);
+        lin.send(new JSONObject().put("command", "join").put("name", "Lin").put("mode", "campaign"));
+        lin.awaitType("welcome");
+        GameServer campaignWorld = dominion.hub().campaignWorlds().getFirst();
+        console = ServerTui.consoleFor(dominion, campaignWorld, new PrintStream(printed, true, StandardCharsets.UTF_8), () -> { });
+        TestSocket vesper = matchJoin("Vesper");
+        TestSocket corvin = matchJoin("Corvin");
+        vesper.await("both in the lobby", m -> TestSocket.isState(m) && m.has("match")
+                && m.getJSONObject("match").getJSONArray("standings").length() == 2);
+
+        console.handle("start");
+
+        awaitLine("The match begins: 1 minute. Each commander rises once.");
+        vesper.send(new JSONObject().put("command", "leave"));
+        corvin.awaitNotice("Corvin is the last one standing.");
+        console.handle("results");
+        awaitLine("    Vesper · 0 · 0 kills · 0 commanders · out");
+        assertTrue(printed().lines().anyMatch(l -> l.matches(".* · default · 0:\\d\\d · Corvin won")), printed());
+    }
+
+    @Test
     void onAHubWithNoMatchWorldStartAndResultsSaySo() {
         hub("0");
         console = console(dominion.server()).withMatchWorld(dominion.hub().matchWorld());
@@ -217,13 +242,27 @@ class MatchConsoleTest {
     // ------------------------------------------------------------------ helpers
 
     private void hub(String matchMinutes) {
+        hub(matchMinutes, dir.resolve("none").toString());
+    }
+
+    private void hub(String matchMinutes, String campaignFolder) {
         try {
             dominion = Dominion.raise(ServerOptions.parse(new String[] {"-p", "0", "--no-beacon", "--no-wild", "--grace", "0",
-                    "--db", dir.resolve("hub.db").toString(), "--campaign-folder", dir.resolve("none").toString(),
+                    "--db", dir.resolve("hub.db").toString(), "--campaign-folder", campaignFolder,
                     "--match-minutes", matchMinutes}));
         } catch (IOException e) {
             fail("the hub would not start: " + e.getMessage());
         }
+    }
+
+    private Path trialCampaign() throws Exception {
+        Path source = Path.of(getClass().getResource("/campaigns/trial/campaign.json").toURI()).getParent();
+        Path campaign = dir.resolve("trial");
+        java.nio.file.Files.createDirectories(campaign.resolve("maps"));
+        for (String file : List.of("campaign.json", "maps/yard.properties", "maps/hall.properties")) {
+            java.nio.file.Files.copy(source.resolve(file), campaign.resolve(file));
+        }
+        return campaign;
     }
 
     private TestSocket matchJoin(String name) {
