@@ -165,6 +165,8 @@ public final class ServerTui {
                 dashboard.setSnapshot(snapshotOf.apply(drawn).get());
                 dashboard.setCapacity(drawn.capacity());
                 dashboard.setPaused(pauseLabel(drawn.pause()));
+                // Read each frame, not from the snapshot: the lobby and results are paused, and a paused world doesn't tick.
+                dashboard.setHeadline(dominion.match() == null ? null : dominion.match().headline());
                 // A drawing bug skips the frame; a terminal that's gone (IOException) closes the Dominion as before.
                 drawSafely(() -> {
                     try {

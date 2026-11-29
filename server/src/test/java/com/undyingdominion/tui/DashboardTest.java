@@ -170,6 +170,25 @@ class DashboardTest {
         assertFalse(screen.contains("[ ] world"));
     }
 
+    @Test
+    void aMatchHeadlineTakesTheMapNamesPlaceInTheHeader() throws IOException {
+        dashboard.setHeadline("Match · running · 4:12 · Vesper 7");
+
+        String header = line(render(140, 42), "UNDYING DOMINION");
+        assertTrue(header.contains("Match · running · 4:12 · Vesper 7"), header);
+        assertFalse(header.contains("The Sundered Barrow"), "the headline stands where the map's name was: " + header);
+
+        dashboard.setHeadline(null);
+        assertTrue(line(render(140, 42), "UNDYING DOMINION").contains("The Sundered Barrow"), "no match, the map's name");
+    }
+
+    @Test
+    void theCommandPromptNamesStartAndResults() throws IOException {
+        dashboard.handle(KeyStroke.fromString(":"));
+        String prompt = line(render(240, 42), ":█");
+        assertTrue(prompt.contains("start, results"), prompt);
+    }
+
     /** The screen row holding {@code text}, or a failure naming it. */
     private static String line(String screen, String text) {
         return screen.lines().filter(l -> l.contains(text)).findFirst()

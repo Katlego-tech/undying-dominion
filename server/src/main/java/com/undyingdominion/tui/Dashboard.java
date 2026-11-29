@@ -75,6 +75,7 @@ public class Dashboard {
     private final StringBuilder input = new StringBuilder();
     private String status = "";
     private String paused;
+    private volatile String headline;
     private long statusUntil;
     /** On a hub, a label per world and the index of the one drawn; empty on a single-mode server. */
     private List<String> worlds = List.of();
@@ -233,6 +234,14 @@ public class Dashboard {
         drawFooter(g, height - 1, width);
     }
 
+    /**
+     * A match's one-line summary, {@code Match · running · 4:12 · Vesper 7}, shown in the header where
+     * a campaign shows its chapter; null where no match is run.
+     */
+    public void setHeadline(String headline) {
+        this.headline = headline;
+    }
+
     /** Who or what stopped the world, shown in the header; null while it runs. */
     public void setPaused(String paused) {
         this.paused = paused;
@@ -247,7 +256,8 @@ public class Dashboard {
         g.disableModifiers(SGR.BOLD);
 
         int x = 19;
-        x = segment(g, x, snapshot.story() != null ? snapshot.story() : mapName, snapshot.story() != null ? GOLD : DIM, width);
+        String title = headline != null ? headline : snapshot.story();
+        x = segment(g, x, title != null ? title : mapName, title != null ? GOLD : DIM, width);
         x = segment(g, x, "● open on :" + port, SOUL, width);
         if (paused != null) x = segment(g, x, "PAUSED · " + paused, GOLD, width);
         x = segment(g, x, "tick " + String.format(Locale.ROOT, "%,d", snapshot.tick()), DIM, width);
@@ -433,7 +443,7 @@ public class Dashboard {
             }
             case COMMAND -> {
                 g.setForegroundColor(SOUL);
-                put(g, 1, y, ":" + input + "█   (players, dump, pause, resume, purge <name>, chapter <n>, save <name>, saves, help · Enter to run, Esc to cancel)", width - 2);
+                put(g, 1, y, ":" + input + "█   (players, dump, pause, resume, purge <name>, chapter <n>, start, results, save <name>, saves, help · Enter to run, Esc to cancel)", width - 2);
             }
             case NORMAL -> {
                 if (System.currentTimeMillis() < statusUntil) {

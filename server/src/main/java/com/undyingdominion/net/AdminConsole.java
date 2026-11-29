@@ -24,6 +24,8 @@ import java.util.TreeMap;
  */
 public class AdminConsole implements Runnable {
 
+    private static final String NO_MATCHES = "This Dominion is not running matches.";
+
     private final GameServer server;
     private final InputStream in;
     private final PrintStream out;
@@ -86,6 +88,7 @@ public class AdminConsole implements Runnable {
                       purge <name>   destroy a necromancer's legion and remove them
                       chapter <n>    jump the campaign to chapter n
                       start          start the match from the lobby, ready or not
+                      results        list the last 10 matches played here
                       save <name>    save a solo campaign (save --force <name> replaces one)
                       saves          list saved games
                       quit           close the Dominion""");
@@ -121,7 +124,10 @@ public class AdminConsole implements Runnable {
                 }
             }
             case "start" -> {
-                if (!server.startMatch(out::println)) out.println("This Dominion is not running matches.");
+                if (!server.startMatch(out::println)) out.println(NO_MATCHES);
+            }
+            case "results" -> {
+                if (!server.matchResults(out::println)) out.println(NO_MATCHES);
             }
             case "save" -> save(argument);
             case "saves" -> printSaves();

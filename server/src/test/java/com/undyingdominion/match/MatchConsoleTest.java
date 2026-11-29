@@ -1,0 +1,186 @@
+package com.undyingdominion.match;
+
+import com.undyingdominion.game.GameEngine;
+import com.undyingdominion.game.GameRules;
+import com.undyingdominion.net.AdminConsole;
+import com.undyingdominion.net.GameServer;
+import com.undyingdominion.persistence.MatchDao;
+import com.undyingdominion.persistence.SaveStoreException;
+import com.undyingdominion.world.MapConfig;
+import com.undyingdominion.world.GameMap;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.sql.SQLException;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Random;
+import java.util.concurrent.TimeUnit;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
+
+/**
+ * The host's console in a match Dominion (docs/design/matches.md §6, "Server options and console"):
+ * {@code start} and {@code results}, and what both say where no matches are run.
+ */
+class MatchConsoleTest {
+
+    private static final DateTimeFormatter WHEN = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault());
+
+    private GameMap map;
+    private GameServer server;
+    private final List<MatchResult> recorded = new ArrayList<>();
+    private final ByteArrayOutputStream printed = new ByteArrayOutputStream();
+    private AdminConsole console;
+
+    @BeforeEach
+    void setUp() throws IOException {
+        map = MapConfig.load("classpath:/maps/arena.properties");
+    }
+
+    @AfterEach
+    void stop() {
+        if (server != null) server.stop();
+    }
+
+    @Test
+    void helpListsStartAndResults() {
+        matchServer(keeping());
+        console.handle("help");
+        String help = printed();
+        assertTrue(help.contains("  start          start the match from the lobby, ready or not"), help);
+        assertTrue(help.contains("  results        list the last 10 matches played here"), help);
+    }
+
+    @Test
+    void resultsWithNothingRecordedSaysSo() {
+        matchServer(keeping());
+        console.handle("results");
+        awaitLine("No matches recorded.");
+    }
+
+    @Test
+    void resultsListTheLastTenNewestFirstWithAWinnerOrADraw() {
+        matchServer(keeping());
+        Instant first = Instant.parse("2026-11-20T18:00:00Z");
+        Instant later = Instant.parse("2026-11-28T10:00:00Z");
+        Instant last = Instant.parse("2026-11-29T19:30:00Z");
+        recorded.add(new MatchResult("arena", "arena", first, 252, "Vesper", List.of(
+                new Standing("Vesper", 10, 2, 2, true), new Standing("Corvin", 3, 3, 0, false))));
+        for (int i = 0; i < 10; i++) {
+            recorded.add(new MatchResult("arena", "arena", later.plusSeconds(3600L * i), 60, "Ilsa",
+                    List.of(new Standing("Ilsa", 1, 1, 0, true))));
+        }
+        recorded.add(new MatchResult("arena", "arena", last, 780, null, List.of(
+                new Standing("Corvin", 5, 1, 1, true), new Standing("Vesper", 5, 5, 0, true))));
+
+        console.handle("results");
+
+        String drawn = WHEN.format(last) + " · arena · 13:00 · drawn";
+        awaitLine(drawn);
+        String out = printed();
+        List<String> lines = out.lines().toList();
+        assertEquals(10, lines.stream().filter(l -> l.contains(" · arena · ")).count(), "the last 10 only:\n" + out);
+        assertTrue(lines.contains("    Corvin · 5 · 1 kill · 1 necromancer · in"), out);
+        assertTrue(lines.contains("    Vesper · 5 · 5 kills · 0 necromancers · in"), out);
+        assertTrue(!out.contains(WHEN.format(first)), "the oldest of twelve is not listed:\n" + out);
+        assertTrue(!out.contains(WHEN.format(later) + " "), "nor the next oldest:\n" + out);
+        assertEquals(drawn, lines.getFirst(), "newest first:\n" + out);
+        assertTrue(lines.contains(WHEN.format(later.plusSeconds(3600L * 9)) + " · arena · 1:00 · Ilsa won"), out);
+    }
+
+    @Test
+    void aWinIsListedWithEveryStandingInOrOut() {
+        matchServer(keeping());
+        Instant played = Instant.parse("2026-11-28T18:00:00Z");
+        recorded.add(new MatchResult("arena", "arena", played, 252, "Vesper", List.of(
+                new Standing("Vesper", 10, 2, 2, true), new Standing("Corvin", 3, 3, 0, false))));
+
+        console.handle("results");
+
+        awaitLine(WHEN.format(played) + " · arena · 4:12 · Vesper won");
+        List<String> lines = printed().lines().toList();
+        assertTrue(lines.contains("    Vesper · 10 · 2 kills · 2 necromancers · in"), printed());
+        assertTrue(lines.contains("    Corvin · 3 · 3 kills · 0 necromancers · out"), printed());
+    }
+
+    @Test
+    void resultsThatCannotBeReadSaySo() {
+        matchServer(new MatchDao() {
+            @Override public void record(MatchResult result) { }
+            @Override public List<MatchResult> recent(int limit) {
+                throw new SaveStoreException("The match results could not be read", new SQLException("locked"));
+            }
+        });
+        console.handle("results");
+        awaitLine("The results could not be read: The match results could not be read");
+    }
+
+    @Test
+    void startWithTooFewSaysHowManyAreNeeded() {
+        matchServer(keeping());
+        server.startLoop();
+        console.handle("start");
+        awaitLine("A match needs at least 2 commanders");
+    }
+
+    @Test
+    void withoutMatchesStartAndResultsSaySo() {
+        server = new GameServer(new GameEngine(map, GameRules.defaults(), new Random(7)), 4);
+        console = console(server);
+        console.handle("start");
+        console.handle("results");
+        assertEquals(List.of("This Dominion is not running matches.", "This Dominion is not running matches."),
+                printed().lines().toList());
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    private void matchServer(MatchDao results) {
+        MatchDirector director = new MatchDirector(map, MatchRules.of(1), results, "arena", new Random(7));
+        server = new GameServer(director.firstEngine(), 4);
+        director.attach(server);
+        console = console(server);
+    }
+
+    private AdminConsole console(GameServer server) {
+        return new AdminConsole(server, InputStream.nullInputStream(), new PrintStream(printed, true, StandardCharsets.UTF_8), () -> { });
+    }
+
+    /** Newest first, as {@link MatchDao#recent} promises. */
+    private MatchDao keeping() {
+        return new MatchDao() {
+            @Override public void record(MatchResult result) {
+                recorded.add(result);
+            }
+            @Override public List<MatchResult> recent(int limit) {
+                List<MatchResult> newest = new ArrayList<>(recorded).reversed();
+                return List.copyOf(newest.subList(0, Math.min(limit, newest.size())));
+            }
+        };
+    }
+
+    private String printed() {
+        return printed.toString(StandardCharsets.UTF_8);
+    }
+
+    private void awaitLine(String line) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
+        while (System.nanoTime() < deadline) {
+            if (printed().lines().anyMatch(line::equals)) return;
+            Thread.onSpinWait();
+        }
+        fail("the console never printed: " + line + "\n" + printed());
+    }
+}
