@@ -13,6 +13,7 @@ import com.undyingdominion.world.Position;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.OptionalInt;
 import java.util.Random;
 import java.util.Set;
 
@@ -23,6 +24,9 @@ import java.util.Set;
 public class ChapterRun {
 
     public enum Outcome { PLAYING, WON, LOST }
+
+    /** How close the objective is, as numbers for the phone's tracker: {@code done} of {@code of}. */
+    public record Goal(Objective.Kind kind, long done, long of) {}
 
     private static final int START_CLEARANCE = 6;
 
@@ -159,6 +163,28 @@ public class ChapterRun {
             case KILL_COUNT -> Math.min(kills, objective.count()) + " / " + objective.count() + " slain";
             case SURVIVE -> Math.max(0, objective.seconds() - elapsedSeconds()) + "s to hold out";
         } + (chapter.timeLimitSeconds() > 0 ? " · " + Math.max(0, chapter.timeLimitSeconds() - elapsedSeconds()) + "s left" : "");
+    }
+
+    /**
+     * The objective as numbers (controls.md §9.4). Clearing: the creatures slain, of slain and still
+     * alive, so a wave that lands grows it. A kill count: the kills up to the count. A boss: 1 of 1 once
+     * slain. Surviving: the seconds held, of the seconds to hold.
+     */
+    public Goal goal() {
+        Objective objective = chapter.objective();
+        return switch (objective.kind()) {
+            case CLEAR_ALL -> new Goal(objective.kind(), kills, kills + wildAlive());
+            case KILL_COUNT -> new Goal(objective.kind(), Math.min(kills, objective.count()), objective.count());
+            case KILL_BOSS -> new Goal(objective.kind(),
+                    bossSeen && aliveOfType(objective.unitType()) == 0 ? 1 : 0, 1);
+            case SURVIVE -> new Goal(objective.kind(), Math.min(elapsedSeconds(), objective.seconds()), objective.seconds());
+        };
+    }
+
+    /** Whole seconds left on the chapter's clock, or empty when it has no time limit. */
+    public OptionalInt timeLeft() {
+        int limit = chapter.timeLimitSeconds();
+        return limit > 0 ? OptionalInt.of(Math.max(0, limit - elapsedSeconds())) : OptionalInt.empty();
     }
 
     /**

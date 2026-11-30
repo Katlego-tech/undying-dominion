@@ -177,7 +177,7 @@ public class StoryDirector {
     }
 
     private void publishStatus() {
-        server.setStory(new JSONObject()
+        server.setStory(putGoal(new JSONObject(), run)
                 .put("campaign", campaign.title())
                 .put("chapter", chapterNumber())
                 .put("chapters", campaign.chapters().size())
@@ -187,6 +187,18 @@ public class StoryDirector {
                 .put("progress", run.progress())
                 .put("outcome", run.outcome().name())
                 .put("stragglers", stragglers()));
+    }
+
+    /**
+     * Adds the objective as numbers, {@code goal: {kind, done, of}}, and, only when the chapter has a time
+     * limit, {@code timeLeft} and {@code timeLimit} in seconds (controls.md §9.4). Returns {@code story}.
+     */
+    static JSONObject putGoal(JSONObject story, ChapterRun run) {
+        ChapterRun.Goal goal = run.goal();
+        story.put("goal", new JSONObject().put("kind", goal.kind().name()).put("done", goal.done()).put("of", goal.of()));
+        run.timeLeft().ifPresent(left -> story.put("timeLeft", left)
+                .put("timeLimit", run.chapter().timeLimitSeconds()));
+        return story;
     }
 
     /** The last few creatures of a clearing chapter, as {@code [[x, y], ...]}, for the minimap. */
