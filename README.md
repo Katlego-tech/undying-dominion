@@ -38,7 +38,7 @@ docker compose up -d
 ```
 
 The Dominion listens on <http://localhost:5050>, and on port 5050 of this machine for everyone on
-the network. Saves go to the `dominion-data` volume, so they survive rebuilds and restarts. The
+the network. Saves and logs go to the `dominion-data` volume (logs in `/data/logs`), so they survive rebuilds and restarts. The
 container has no dashboard. `docker attach <container>` reaches the plain console, and Ctrl-P
 Ctrl-Q detaches. Options go after the image name or in `command:` in `compose.yaml`. For example,
 mount a campaign folder read-only at `/campaign` and pass `--campaign /campaign`, then later
@@ -68,6 +68,7 @@ docker run -p 5050:5050 -v dominion-data:/data undying-dominion
 | | `--match-minutes` | `10` | On a plain start, the length of the match world's matches, 1 to 60; `0` runs no match world (see Matches). Anything else is refused with `--match-minutes takes 0 to 60 minutes`, and with `--match`, `--campaign`, `--resume` or `-m` it's refused with `--match-minutes is for a plain start, which runs every mode` |
 | | `--db` | `undying-dominion.db` | The SQLite file saved games and match results are kept in |
 | | `--grace` | `30` | Seconds a dropped player's place is kept for them to rejoin, 0 to 3600. `0` removes them as soon as their connection drops |
+| | `--log-dir` | `logs` | The folder `server.log` and `client.log` are kept in (see Logs); `none` keeps no log files |
 
 ## How to play
 
@@ -345,6 +346,11 @@ The campaign is read from `story/arc1` beside the server, or from `--campaign-fo
 
 `--campaign`, `--resume` and `-m` still give a single-mode server, as before.
 
+`POST /log` takes what a client reports for `client.log` (see Logs): at most 16 KB of
+`{"session": "k3f9x2", "name": "...", "entries": [{"t": 1764517212345, "level": "info", "event": "ws-open", "data": {}}]}`,
+with at most 50 entries, `level` `info` or `error` and `event` up to 40 of `a-z`, `0-9` and `-`. It answers
+`204`, or `400` for anything else, `413` over 16 KB and `429` after 60 posts in a minute from one address.
+
 `GET /roster` returns `{"roster": [...], "unitTypes": {...}}`: every pickable kit, as in the welcome,
 and the unit types they name, so a join screen can show them before connecting. A campaign answers
 with both empty.
@@ -596,6 +602,26 @@ campaign with more than one player in it.
   until they press `P`.
 - A save made against a campaign whose files have since changed is refused, because its creatures
   and maps no longer line up.
+
+## Logs
+
+The server keeps two log files in the `--log-dir` folder, `logs` beside where it was started by
+default (Docker: `/data/logs` on the volume). Both roll over daily and at 10 MB, as
+`server.2026-11-30.0.log` and so on, and are kept for 14 days, 200 MB each at most.
+
+- **`server.log`** holds every server line at INFO and above, the ones the console and the
+  dashboard's log pane show, with the full date and time and the world each line came from:
+  `2026-11-30T17:40:12.345+02:00 INFO  [campaign] StoryDirector - Chapter 5 won: …`. On top of joins,
+  chapters and matches it records start-up and shutdown, every connection opening and closing, every
+  command the server refused and why, unreadable messages, steps slower than 100 ms, what the host
+  types at the console and any crash.
+- **`client.log`** holds what each player's browser or app saw: page loads (device, screen, browser
+  or app), the connection opening and closing, the mode chosen, story cards, match phases, refusals,
+  errors and runs of slow frames. Each line names the player's address, a per-page session id and
+  their name once known. The client sends these to `POST /log` every 10 seconds, at once for an
+  error, and as the page closes; they never reach the console.
+
+With `--log-dir none` the server keeps no files and drops what clients send.
 
 ## Drawing maps
 

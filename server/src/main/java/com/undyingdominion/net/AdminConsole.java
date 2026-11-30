@@ -7,6 +7,9 @@ import com.undyingdominion.persistence.SaveService;
 import com.undyingdominion.persistence.SaveSummary;
 import com.undyingdominion.story.StoryDirector;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
@@ -24,6 +27,7 @@ import java.util.TreeMap;
  */
 public class AdminConsole implements Runnable {
 
+    private static final Logger log = LoggerFactory.getLogger(AdminConsole.class);
     private static final String NO_MATCHES = "This Dominion is not running matches.";
 
     private final GameServer server;
@@ -85,6 +89,7 @@ public class AdminConsole implements Runnable {
     /** Handles one console line. Returns false once the server is shutting down. */
     public boolean handle(String line) {
         if (line.isEmpty()) return true;
+        log.info("Host: {}", line);
         String[] parts = line.split("\\s+", 2);
         String command = parts[0].toLowerCase();
         String argument = parts.length > 1 ? parts[1].trim() : "";

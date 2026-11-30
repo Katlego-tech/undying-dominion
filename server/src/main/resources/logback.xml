@@ -1,0 +1,23 @@
+<!--
+  The console: short, readable lines on stderr, as slf4j-simple wrote them before (17:40:12 INFO Gateway - ...).
+  The files (server.log and client.log) are added by com.undyingdominion.Logs once the server knows its
+  log folder, so a test that raises a Dominion without Main writes nothing to disk (docs/design/logging.md).
+-->
+<configuration>
+    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <!-- System.err is looked up on every write, so the dashboard's captured stream receives these lines. -->
+        <target>System.err</target>
+        <encoder>
+            <pattern>%d{HH:mm:ss} %level %logger{0} - %msg%n</pattern>
+        </encoder>
+    </appender>
+
+    <logger name="org.eclipse.jetty" level="WARN"/>
+    <logger name="io.javalin" level="WARN"/>
+    <!-- What players' browsers report goes to client.log only, never to the console. -->
+    <logger name="client" level="INFO" additivity="false"/>
+
+    <root level="INFO">
+        <appender-ref ref="CONSOLE"/>
+    </root>
+</configuration>
