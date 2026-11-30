@@ -2,6 +2,7 @@
 
 import {
   game, selectedUnits, myNecromancer, corpseNear, isMine, unitAtTile, canTarget, aimedAbility, explodeStage,
+  mySummons, isElite,
 } from './state.js';
 import { notice, showModeHint } from './hud.js';
 import { needsTarget } from './kits.js';
@@ -285,23 +286,64 @@ export function beginRaise() {
   setMode(game.mode === 'raise' ? null : 'raise');
 }
 
-export function selectLegion() {
+/** Replaces the selection with these units, remembering it was chosen as this group (for the who line). */
+function selectGroup(kind, units) {
   game.selection.clear();
-  for (const unit of game.units.values()) {
-    if (isMine(unit) && unit.id !== game.you?.necromancerId) game.selection.add(unit.id);
+  for (const unit of units) game.selection.add(unit.id);
+  game.selectedAs = { kind, ids: new Set(game.selection) };
+}
+
+/** The legion, leaving its three marked summons out (controls.md §9.5). */
+export function selectLegion() {
+  selectGroup('legion', mySummons().filter((u) => !isElite(u)));
+}
+
+/** Squad and Same kind wait for a tap on a summon; choosing one again leaves it. */
+export function beginSquad() {
+  setMode(game.mode === 'squad' ? null : 'squad');
+}
+
+export function beginSameKind() {
+  setMode(game.mode === 'same-kind' ? null : 'same-kind');
+}
+
+const SQUAD_SIZE = 4;  // the summon tapped and this many nearest
+
+/** A summon tapped in Squad: it and its 4 nearest unmarked summons; a marked one alone (§9.5). */
+export function selectSquad(unit) {
+  if (isElite(unit)) {
+    selectGroup('squad', [unit]);
+    return;
   }
+  const near = mySummons()
+    .filter((u) => u.id !== unit.id && !isElite(u))
+    .sort((a, b) => Math.hypot(a.x - unit.x, a.y - unit.y) - Math.hypot(b.x - unit.x, b.y - unit.y) || a.id - b.id)
+    .slice(0, SQUAD_SIZE);
+  selectGroup('squad', [unit, ...near]);
+}
+
+/**
+ * A summon tapped in Same kind (or double-tapped): every unmarked summon of its type among {@code shown};
+ * a marked one is picked directly, so alone.
+ */
+export function selectSameKind(unit, shown) {
+  if (isElite(unit)) {
+    selectGroup('same-kind', [unit]);
+    return;
+  }
+  selectGroup('same-kind', shown.filter((u) => u.type === unit.type && !isElite(u)));
 }
 
 /** Clears the selection, and leaves any mode, as Esc does. */
 export function clearSelection() {
   if (game.mode) setMode(null);
   game.selection.clear();
+  game.selectedAs = null;
 }
 
 export function selectNecromancer() {
   const necromancer = myNecromancer();
-  game.selection.clear();
-  if (necromancer) game.selection.add(necromancer.id);
+  selectGroup('necromancer', necromancer ? [necromancer] : []);
 }
 
 // ---------------------------------------------------------------- a commander's abilities

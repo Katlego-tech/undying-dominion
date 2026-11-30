@@ -1,9 +1,10 @@
 import {
   game, unitAtTile, isMine, myNecromancer, playsNecromancer, renderPos, isWalkable, toLayout, layoutRect,
+  mySummons, isElite,
 } from './state.js';
 import { TILE } from './render.js';
 import * as cmd from './commands.js';
-import { summonHotkey, showCameraHint } from './hud.js';
+import { summonHotkey, showCameraHint, notice } from './hud.js';
 
 const PAN_SPEED = 900;     // screen pixels per second
 const MIN_ZOOM = 0.55;
@@ -177,6 +178,10 @@ export function createInput(canvas, minimap, renderer) {
         if (cmd.castAt(tx, ty) && !e.shiftKey) cmd.setMode(null);
         return;
       }
+      if (game.mode === 'squad' || game.mode === 'same-kind') {
+        pickGroup(unitAtTile(tx, ty));
+        return;
+      }
       game.drag = { sx0: sx, sy0: sy, sx1: sx, sy1: sy, additive: e.shiftKey };
     } else if (e.button === 1) {
       e.preventDefault();
@@ -228,16 +233,33 @@ export function createInput(canvas, minimap, renderer) {
     selectSameTypeOnScreen(unitAtTile(game.pointer.tx, game.pointer.ty));
   });
 
-  function selectSameTypeOnScreen(unit) {
-    if (!unit || !isMine(unit)) return;
+  /** Your summons whose tile is on screen. */
+  function summonsOnScreen() {
     const { width, height } = renderer.viewport();
     const { x, y, zoom } = game.camera;
-    for (const other of game.units.values()) {
-      if (!isMine(other) || other.type !== unit.type) continue;
-      const sx = ((other.x + 0.5) * TILE - x) * zoom;
-      const sy = ((other.y + 0.5) * TILE - y) * zoom;
-      if (sx >= 0 && sy >= 0 && sx <= width && sy <= height) game.selection.add(other.id);
+    return mySummons().filter((u) => {
+      const sx = ((u.x + 0.5) * TILE - x) * zoom;
+      const sy = ((u.y + 0.5) * TILE - y) * zoom;
+      return sx >= 0 && sy >= 0 && sx <= width && sy <= height;
+    });
+  }
+
+  /** Squad or Same kind, waiting for a summon (controls.md §9.5): picks the group round the one chosen. */
+  function pickGroup(unit) {
+    if (!unit || !isMine(unit) || unit.id === game.you?.necromancerId) {
+      notice('Tap one of your summons.', true);
+      return;
     }
+    if (game.mode === 'squad') cmd.selectSquad(unit);
+    else cmd.selectSameKind(unit, summonsOnScreen());
+    cmd.setMode(null);
+  }
+
+  /** A double-click or double-tap: every unmarked summon of that type on screen (controls.md §9.5). */
+  function selectSameTypeOnScreen(unit) {
+    if (!unit || !isMine(unit)) return;
+    if (unit.id === game.you?.necromancerId) return;
+    cmd.selectSameKind(unit, summonsOnScreen());
   }
 
   canvas.addEventListener('wheel', (e) => {
@@ -268,8 +290,9 @@ export function createInput(canvas, minimap, renderer) {
     const right = Math.max(sx0, sx1) / zoom + x;
     const top = Math.min(sy0, sy1) / zoom + y;
     const bottom = Math.max(sy0, sy1) / zoom + y;
+    // A box is a group selection: the three marked summons stay out of it (controls.md §9.5).
     for (const unit of game.units.values()) {
-      if (!isMine(unit)) continue;
+      if (!isMine(unit) || isElite(unit)) continue;
       const p = renderPos(unit, now);
       const cx = (p.x + 0.5) * TILE;
       const cy = (p.y + 0.5) * TILE;
@@ -462,6 +485,10 @@ export function createInput(canvas, minimap, renderer) {
     }
     if (game.mode?.startsWith('cast:')) {
       if (cmd.castAt(tx, ty)) cmd.setMode(null);
+      return;
+    }
+    if (game.mode === 'squad' || game.mode === 'same-kind') {
+      pickGroup(unit);
       return;
     }
     if (unit && isMine(unit)) {

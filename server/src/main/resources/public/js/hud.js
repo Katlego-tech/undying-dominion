@@ -1,6 +1,6 @@
 import {
   game, selectedUnits, myNecromancer, playsNecromancer, label, aimedAbility, blastOf, explodeStage, colorOf,
-  toLayout, layoutRect, viewport,
+  toLayout, layoutRect, viewport, elites,
 } from './state.js';
 import * as cmd from './commands.js';
 import {
@@ -24,6 +24,8 @@ const TOUCH_MODE_HINTS = {
   raise: 'Raise the dead: tap a corpse inside the dashed square. Tap here to cancel.',
   explode: 'Corpse Explosion: tap a corpse inside the dashed square. Tap here to cancel.',
   collect: 'Collect: tap a corpse inside the dashed square to carry it. Tap here to cancel.',
+  squad: 'Squad: tap a summon. Tap here to cancel.',
+  'same-kind': 'Same kind: tap a summon. Tap here to cancel.',
 };
 const touch = () => document.body.classList.contains('touch');
 /** Whether a mode belongs to a button: Corpse Explosion stays lit through its picker and target steps. */
@@ -739,16 +741,31 @@ function foldIntro() {
   }, 350);
 }
 
-/** Bottom centre: one line saying who is selected (§9.1). */
+const GROUP_WHO = {
+  legion: ['ph-users-three', 'Legion'],
+  squad: ['ph-users-four', 'Squad'],
+  'same-kind': ['ph-copy', 'Same kind'],
+};
+
+/**
+ * Bottom centre: one line saying who is selected (§9.1): "Legion 8 summons, 3 marked kept apart",
+ * "Squad 5 summons", "Necromancer", "Nothing selected".
+ */
 function updateWho(selected) {
   const box = $('t-who');
   const necromancer = myNecromancer();
   const summons = selected.filter((u) => u.id !== necromancer?.id);
+  const count = `${summons.length} summon${summons.length === 1 ? '' : 's'}`;
+  const group = GROUP_WHO[groupKind()];
   let icon = 'ph-users-three';
   let lead = '';
   let rest = '';
   if (selected.length === 0) {
     rest = 'Nothing selected';
+  } else if (group && summons.length) {
+    [icon, lead] = group;
+    const marked = elites().size;
+    rest = groupKind() === 'legion' && marked ? `${count}, ${marked} marked kept apart` : count;
   } else if (summons.length === 0) {
     icon = 'ph-user';
     lead = playsNecromancer() ? 'Necromancer' : 'Commander';
@@ -758,7 +775,7 @@ function updateWho(selected) {
     rest = `${u.hp}/${game.unitTypes[u.type].maxHp} hp`;
   } else {
     lead = 'Selected';
-    rest = `${summons.length} summon${summons.length === 1 ? '' : 's'}`;
+    rest = count;
   }
   const key = `${icon}|${lead}|${rest}`;
   if (box.dataset.key === key) return;
@@ -885,8 +902,8 @@ function selectorSlots() {
     id: 'select', name: 'Legion', icon: 'ph-users-three', pos: null,
     tap: { label: 'Legion', act: cmd.selectLegion },
     up: { label: playsNecromancer() ? 'Necromancer' : 'Commander', icon: 'ph-user', act: cmd.selectNecromancer },
-    left: null,
-    right: null,
+    left: { label: 'Squad', icon: 'ph-users-four', mode: 'squad', act: cmd.beginSquad },
+    right: { label: 'Same kind', icon: 'ph-copy', mode: 'same-kind', act: cmd.beginSameKind },
     down: { label: 'Clear', icon: 'ph-x-circle', act: cmd.clearSelection },
   };
 }
@@ -1065,6 +1082,24 @@ function updateTouchButtons() {
     if (b.tap?.ability) btn.dataset.ability = b.tap.ability.id;
   }
   updateCooling(document.querySelectorAll('#t-actions .t-btn[data-ability], .t-ring .t-petal[data-ability]'));
+  const selector = document.querySelector('#t-selector .t-btn .name');
+  if (selector) selector.textContent = SELECTOR_NAMES[game.mode] ?? SELECTOR_NAMES[groupKind()] ?? 'Legion';
+}
+
+/** The selector's label: the current choice (§9.5). */
+const SELECTOR_NAMES = {
+  legion: 'Legion',
+  squad: 'Squad',
+  'same-kind': 'Same kind',
+  get necromancer() { return playsNecromancer() ? 'Necro' : 'Commander'; },
+};
+
+/** How the current selection was chosen as a group, while it is still exactly that group; else null. */
+function groupKind() {
+  const as = game.selectedAs;
+  if (!as || as.ids.size !== game.selection.size) return null;
+  for (const id of game.selection) if (!as.ids.has(id)) return null;
+  return as.kind;
 }
 
 // ---------------------------------------------------------------- a match

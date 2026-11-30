@@ -1,6 +1,6 @@
 import {
   game, TERRAIN, colorOf, renderPos, isMine, myNecromancer, levelledLabel, label, terrainAt, viewport as pageSize,
-  kitOf, aimedAbility, canTarget, blastOf,
+  kitOf, aimedAbility, canTarget, blastOf, isElite,
 } from './state.js';
 import {
   roleOf, familyOf, FAMILY_COLORS, statusName,
@@ -592,7 +592,23 @@ export function createRenderer(canvas, minimap) {
     if (unit.shield > 0) drawShield(cx, r, y0, unit.shield / maxHp);
     const kit = kitOf(unit);
     if (kit) drawRoleMark(kit, cx, y0 - (unit.shield > 0 ? 16 : 13), color);
+    if (isMine(unit) && isElite(unit)) drawEliteMark(cx, y0 - (unit.shield > 0 ? 10 : 7));
     drawPips(unit, cx, cy - r - 1);
+  }
+
+  /** One of the legion's three strongest (controls.md §9.5): a small violet diamond above it. */
+  function drawEliteMark(cx, y) {
+    ctx.fillStyle = '#c4b5fd';
+    ctx.strokeStyle = 'rgba(14, 12, 18, 0.8)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(cx, y - 4);
+    ctx.lineTo(cx + 4, y);
+    ctx.lineTo(cx, y + 4);
+    ctx.lineTo(cx - 4, y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
   }
 
   /** A pale line, lightly glowing, over the health bar's top edge: its length the shield's share of max hp. */

@@ -30,7 +30,9 @@ export const game = {
   fogVersion: 0,
 
   selection: new Set(),
-  mode: null,           // null | 'attack-move' | 'raise' | 'collect' | 'explode' | 'explode-drop' | 'explode-target' | 'cast:<ability id>'
+  /** How the selection was last chosen as a group, for the phone's who line: {kind, ids}, or null. */
+  selectedAs: null,
+  mode: null,           // null | 'attack-move' | 'raise' | 'collect' | 'explode' | 'explode-drop' | 'explode-target' | 'cast:<ability id>' | 'squad' | 'same-kind'
   /** The corpse in hand while Corpse Explosion picks its target: {corpse | stored, type, from, marks}. */
   explodeHand: null,
   story: null,          // the campaign's progress, from the latest state
@@ -153,6 +155,38 @@ export function corpseNear(tx, ty) {
   return best;
 }
 
+// ---------------------------------------------------------------- the marked three (docs/design/controls.md §9.5)
+
+/** A legion needs this many summons before its strongest are marked. */
+export const ELITE_FROM = 6;
+export const ELITE_COUNT = 3;
+let elitesAt = -1;
+let eliteIds = new Set();
+
+/** Your summons: every unit of yours but the necromancer (or commander). */
+export function mySummons() {
+  const necromancerId = game.you?.necromancerId;
+  return [...game.units.values()].filter((u) => isMine(u) && u.id !== necromancerId);
+}
+
+/**
+ * The ids of your three strongest summons once you have six or more: highest maxHp of their type, ties
+ * to the lower id (the one raised first). Worked out again for every snapshot; empty below six.
+ */
+export function elites() {
+  if (elitesAt === game.tick && game.units.size) return eliteIds;
+  elitesAt = game.tick;
+  const summons = mySummons();
+  const hp = (u) => game.unitTypes[u.type]?.maxHp ?? 0;
+  eliteIds = new Set(summons.length < ELITE_FROM ? [] : summons
+    .sort((a, b) => hp(b) - hp(a) || a.id - b.id)
+    .slice(0, ELITE_COUNT)
+    .map((u) => u.id));
+  return eliteIds;
+}
+
+export const isElite = (unit) => elites().has(unit.id);
+
 export function selectedUnits() {
   const units = [];
   for (const id of game.selection) {
@@ -179,8 +213,10 @@ export function resetWorld() {
   game.traps = [];
   game.effects = [];
   game.selection.clear();
+  game.selectedAs = null;
   game.mode = null;
   game.explodeHand = null;
+  elitesAt = -1;
 }
 
 // ---------------------------------------------------------------- landscape only
