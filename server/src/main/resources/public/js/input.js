@@ -179,7 +179,7 @@ export function createInput(canvas, minimap, renderer) {
         return;
       }
       if (game.mode === 'squad' || game.mode === 'same-kind') {
-        pickGroup(unitAtTile(tx, ty));
+        pickGroup(tx, ty);
         return;
       }
       game.drag = { sx0: sx, sy0: sy, sx1: sx, sy1: sy, additive: e.shiftKey };
@@ -244,9 +244,19 @@ export function createInput(canvas, minimap, renderer) {
     });
   }
 
-  /** Squad or Same kind, waiting for a summon (controls.md §9.5): picks the group round the one chosen. */
-  function pickGroup(unit) {
+  /**
+   * Squad or Same kind, waiting for a summon (controls.md §9.5): picks the group round the one chosen.
+   * The summon on the tapped tile, or failing that the nearest one touching it, so a big or walking
+   * summon (a Skeleton King) is easy to hit with a thumb.
+   */
+  function pickGroup(tx, ty) {
+    let unit = unitAtTile(tx, ty);
     if (!unit || !isMine(unit) || unit.id === game.you?.necromancerId) {
+      unit = mySummons()
+        .filter((u) => Math.max(Math.abs(u.x - tx), Math.abs(u.y - ty)) <= 1)
+        .sort((a, b) => Math.hypot(a.x - tx, a.y - ty) - Math.hypot(b.x - tx, b.y - ty) || a.id - b.id)[0];
+    }
+    if (!unit) {
       notice('Tap one of your summons.', true);
       return;
     }
@@ -522,7 +532,7 @@ export function createInput(canvas, minimap, renderer) {
       return;
     }
     if (game.mode === 'squad' || game.mode === 'same-kind') {
-      pickGroup(unit);
+      pickGroup(tx, ty);
       return;
     }
     if (unit && isMine(unit)) {
