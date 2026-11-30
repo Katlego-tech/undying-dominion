@@ -90,11 +90,31 @@ class ServerLogLinesTest {
     void aMessageThatIsNotJsonIsAWarning() throws IOException {
         socket = TestSocket.open(dominion.server().port());
         socket.send("this is not json");
-        socket.awaitType("error");
+        String sent = socket.awaitType("error").getString("message");
 
         String line = awaitLine(serverLog, l -> l.contains("Unreadable message from "));
         assertTrue(line.contains(" WARN  "), line);
-        assertTrue(line.endsWith(": not a JSON object"), line);
+        assertTrue(line.endsWith(": " + GameServer.oneLine(sent)), "the line carries the cause: " + line);
+    }
+
+    @Test
+    void oneConnectionLoopingBadCommandsCannotFloodTheLog() throws IOException, InterruptedException {
+        socket = TestSocket.join(dominion.server().port(), "Corvin");
+        socket.awaitType("welcome");
+        for (int i = 0; i < 1000; i++) {
+            socket.send(new JSONObject().put("command", "pick").put("commander", "NOBODY"));
+        }
+        TestSocket other = TestSocket.join(dominion.server().port(), "Mara");
+        try {
+            other.awaitType("welcome");
+            other.send(new JSONObject().put("command", "pick").put("commander", "NOBODY"));
+            awaitLine(serverLog, l -> l.contains("Mara was refused pick: "));
+            Thread.sleep(500);  // let the rest of the flood be read
+            long corvin = Files.readAllLines(serverLog).stream().filter(l -> l.contains("Corvin was refused pick: ")).count();
+            assertTrue(corvin >= 1 && corvin <= 21, "refusal lines for one connection: " + corvin);
+        } finally {
+            other.abort();
+        }
     }
 
     @Test

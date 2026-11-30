@@ -279,7 +279,7 @@ function welcome(message) {
   joined = true;
   joinPending = false;
   rejoining = null;
-  record('joined', { player: message.playerId, world: `${message.map.width}x${message.map.height}` });
+  record('joined', { player: message.playerId, world: `${message.map?.width}x${message.map?.height}` });
   storeSession(message.token, message.name);
   game.playerId = message.playerId;
   game.name = message.name;

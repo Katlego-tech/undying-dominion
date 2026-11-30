@@ -49,6 +49,8 @@ public final class Gateway {
 
     private final Router router;
     private final Map<String, ClientConnection> connections = new ConcurrentHashMap<>();
+    private final Map<String, String> addresses = new ConcurrentHashMap<>();
+    private final LogThrottle throttle = new LogThrottle();
     private final Map<String, GameServer> routed = new ConcurrentHashMap<>();
     private final ClientLog clientLog = new ClientLog();
     private Javalin app;
@@ -81,7 +83,9 @@ public final class Gateway {
             config.routes.ws("/ws", ws -> {
                 ws.onConnect(ctx -> {
                     connections.put(ctx.sessionId(), new ClientConnection(ctx));
-                    log.info("Connection {} opened from {}", ctx.sessionId(), address(ctx.session.getRemoteSocketAddress()));
+                    String from = address(ctx.session.getRemoteSocketAddress());
+                    addresses.put(ctx.sessionId(), from);
+                    if (throttle.allow(from, log)) log.info("Connection {} opened from {}", ctx.sessionId(), from);
                 });
                 ws.onMessage(ctx -> onMessage(ctx.sessionId(), ctx.message()));
                 ws.onClose(ctx -> onClose(ctx.sessionId(), String.valueOf(ctx.status())));
@@ -196,7 +200,10 @@ public final class Gateway {
         GameServer world = routed.remove(sessionId);
         try {
             if (world != null) Logs.world(world.mode());
-            log.info("Connection {} closed ({})", sessionId, code);
+            String from = addresses.remove(sessionId);
+            if (throttle.allow(from == null ? "unknown address" : from, log)) {
+                log.info("Connection {} closed ({})", sessionId, code);
+            }
             if (world != null) world.onClose(connection);
             else connection.stop();
         } finally {

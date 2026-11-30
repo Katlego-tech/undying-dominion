@@ -467,7 +467,10 @@ public class GameServer {
         try {
             message = ProtocolParser.read(raw);
         } catch (ProtocolException e) {
-            log.warn("Unreadable message from {}: not a JSON object", connection.id());
+            if (throttle.allow("Connection " + connection.id(), log)) {
+                String cause = e.getMessage() == null ? "not a JSON object" : oneLine(e.getMessage());
+                log.warn("Unreadable message from {}: {}", connection.id(), cause);
+            }
             connection.send(SnapshotWriter.error(e.getMessage()));
             return;
         }
@@ -543,7 +546,10 @@ public class GameServer {
      * Logs that {@code connection} was refused {@code command}, {@code reason} being what the player is sent
      * (docs/design/logging.md §6). Both can hold what the client typed, so they are kept to one short line.
      */
+    private static final LogThrottle throttle = new LogThrottle();
+
     static void refused(ClientConnection connection, String command, String reason) {
+        if (!throttle.allow("Connection " + connection.id(), log)) return;
         String who = connection.getName() != null ? connection.getName() : "Connection " + connection.id();
         log.info("{} was refused {}: {}", who, command.isEmpty() ? "a message with no command" : oneLine(command),
                 oneLine(reason));
