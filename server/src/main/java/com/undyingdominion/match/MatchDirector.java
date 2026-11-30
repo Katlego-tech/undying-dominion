@@ -156,8 +156,10 @@ public final class MatchDirector {
         Player player = server.engine().getPlayer(playerId);
         if (player == null) return;
         if (phase != Phase.LOBBY) {
+            log.info("{} was refused ready: {}", player.getName(), ALREADY_BEGUN);
             server.sendTo(playerId, SnapshotWriter.error(ALREADY_BEGUN));
         } else if (ready && !player.hasPicked()) {
+            log.info("{} was refused ready: {}", player.getName(), PICK_FIRST);
             server.sendTo(playerId, SnapshotWriter.error(PICK_FIRST));
         } else if (ready) {
             this.ready.add(playerId);

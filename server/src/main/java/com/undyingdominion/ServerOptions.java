@@ -13,6 +13,7 @@ public class ServerOptions {
     public static final String DEFAULT_DB = "undying-dominion.db";
     public static final int DEFAULT_GRACE_SECONDS = 30;
     public static final int DEFAULT_HUB_MATCH_MINUTES = 10;
+    public static final String DEFAULT_LOG_DIR = "logs";
 
     private int port = DEFAULT_PORT;
     private int maxPlayers = DEFAULT_MAX_PLAYERS;
@@ -32,6 +33,7 @@ public class ServerOptions {
     private int matchMinutes;
     private int hubMatchMinutes = DEFAULT_HUB_MATCH_MINUTES;
     private boolean hubMatchMinutesGiven;
+    private String logDir = DEFAULT_LOG_DIR;
 
     /** Options built in code rather than read from the command line. */
     public static ServerOptions of(int port, int maxPlayers, String mapLocation, Long seed, boolean wildCreatures) {
@@ -73,6 +75,7 @@ public class ServerOptions {
                     options.hubMatchMinutes = hubMatchMinutes(value(args, ++i, flag));
                     options.hubMatchMinutesGiven = true;
                 }
+                case "--log-dir" -> options.logDir = value(args, ++i, flag);
                 default -> throw new IllegalArgumentException("Unknown option: " + flag);
             }
         }
@@ -186,4 +189,9 @@ public class ServerOptions {
         return null;
     }
     public int maxCampaigns()     { return maxCampaigns; }
+    /**
+     * The folder {@code server.log} and {@code client.log} are kept in (docs/design/logging.md), relative to
+     * the working directory like the database; null with {@code --log-dir none}, which keeps no files.
+     */
+    public Path logDir()          { return logDir.equalsIgnoreCase("none") ? null : Path.of(logDir); }
 }

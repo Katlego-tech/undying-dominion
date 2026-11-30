@@ -8,6 +8,7 @@ import {
 import {
   openRiseAs, risingAs, openLobbyPick, closeRiseAs,
 } from './picker.js';
+import { record } from './log.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -510,6 +511,7 @@ let sayTimer = null;
 
 /** Shows a story message from the server: a full card, or for "say" a banner over the battlefield. */
 export function showStory(message) {
+  if (message.kind !== 'say') record('story', { kind: message.kind, chapter: message.chapter });
   if (message.kind === 'say') {
     const box = $('say');
     box.textContent = message.lines.join(' ');
@@ -694,9 +696,16 @@ function closeLeaveConfirm(refocus) {
   if (refocus && !$('mb-leave').hidden) $('mb-leave').focus();
 }
 
+/** The match phase last recorded for client.log. */
+let loggedPhase = null;
+
 function updateMatch() {
   const m = game.match;
   const phase = m?.phase ?? null;
+  if (phase !== loggedPhase) {
+    loggedPhase = phase;
+    if (phase) record('match', { phase });
+  }
   const playing = phase === 'running' || phase === 'sudden-death';
   const out = playing && m.you.out;
   const highlighting = phase === 'over' && !!m.finalBlow && m.highlightFor > 0;

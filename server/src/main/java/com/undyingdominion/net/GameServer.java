@@ -1,5 +1,6 @@
 package com.undyingdominion.net;
 
+import com.undyingdominion.Logs;
 import com.undyingdominion.game.Ability;
 import com.undyingdominion.game.Command;
 import com.undyingdominion.game.Commander;
@@ -65,6 +66,14 @@ public class GameServer {
     private final List<IntConsumer> joinListeners = new CopyOnWriteArrayList<>();
     private final List<IntConsumer> leaveListeners = new CopyOnWriteArrayList<>();
     private volatile double lastTickMillis;
+    /** A step slower than this is logged (docs/design/logging.md §6), at most once per {@link #SLOW_STEP_QUIET_NANOS}. */
+    static final long SLOW_STEP_MILLIS = 100;
+    private static final long SLOW_STEP_QUIET_NANOS = 10_000_000_000L;
+    /** When a slow step was last logged, by {@link System#nanoTime}; loop thread only. */
+    private long slowStepLoggedAt;
+    private boolean slowStepLogged;
+    /** The longest a command, a reason or a cause from a client is kept in a log line. */
+    private static final int LOGGED_TEXT = 120;
 
     /** Who paused the world: a player's id, {@link #HOST}, or null while it runs. Loop thread only. */
     private Integer pausedBy;
@@ -166,6 +175,9 @@ public class GameServer {
         looping = true;
         worldJson.set(describeWorld());
         long period = 1000L / engine.getRules().ticksPerSecond();
+        // Every line the loop writes names its world (docs/design/logging.md §6); the loop is one thread, set once.
+        String world = mode;
+        loop.execute(() -> Logs.world(world));
         loop.scheduleAtFixedRate(this::step, period, period, TimeUnit.MILLISECONDS);
     }
 
@@ -451,9 +463,18 @@ public class GameServer {
 
     void onMessage(ClientConnection connection, String raw) {
         if (!connections.containsKey(connection.id())) return;
+        JSONObject message;
         try {
-            JSONObject message = ProtocolParser.read(raw);
-            String command = ProtocolParser.commandName(message);
+            message = ProtocolParser.read(raw);
+        } catch (ProtocolException e) {
+            log.warn("Unreadable message from {}: not a JSON object", connection.id());
+            connection.send(SnapshotWriter.error(e.getMessage()));
+            return;
+        }
+        // As ProtocolParser.commandName reads it, so the refusal below can name it; an empty one is refused there.
+        String command = message.optString("command", "").trim().toLowerCase();
+        try {
+            ProtocolParser.commandName(message);
             Integer playerId = connection.getPlayerId();
             if (playerId != null && !seats.isSeated(playerId, connection)) return;  // stale: its seat moved to another socket
 
@@ -471,8 +492,12 @@ public class GameServer {
                 runOnLoop(() -> {
                     Player player = engine.getPlayer(playerId);
                     if (player == null) return;
-                    if (castable(player.commander(), cast)) engine.submit(cast);
-                    else connection.send(SnapshotWriter.error(ProtocolParser.BAD_ARGUMENTS));
+                    if (castable(player.commander(), cast)) {
+                        engine.submit(cast);
+                    } else {
+                        refused(connection, command, ProtocolParser.BAD_ARGUMENTS);
+                        connection.send(SnapshotWriter.error(ProtocolParser.BAD_ARGUMENTS));
+                    }
                 });
             } else if ("pause".equals(command)) {
                 // A match is everyone's clock: only the host's console stops it (matches.md §12 #6).
@@ -509,8 +534,25 @@ public class GameServer {
                 engine.submit(ProtocolParser.parse(message, playerId));
             }
         } catch (ProtocolException e) {
+            refused(connection, command, e.getMessage());
             connection.send(SnapshotWriter.error(e.getMessage()));
         }
+    }
+
+    /**
+     * Logs that {@code connection} was refused {@code command}, {@code reason} being what the player is sent
+     * (docs/design/logging.md §6). Both can hold what the client typed, so they are kept to one short line.
+     */
+    static void refused(ClientConnection connection, String command, String reason) {
+        String who = connection.getName() != null ? connection.getName() : "Connection " + connection.id();
+        log.info("{} was refused {}: {}", who, command.isEmpty() ? "a message with no command" : oneLine(command),
+                oneLine(reason));
+    }
+
+    /** Client text made safe for a log line: no control characters or line breaks, and not too long. */
+    static String oneLine(String text) {
+        String clean = ClientLog.clean(text);
+        return clean.length() <= LOGGED_TEXT ? clean : clean.substring(0, LOGGED_TEXT) + "…";
     }
 
     private void join(ClientConnection connection, String requestedName, Object requestedCommander)
@@ -671,10 +713,21 @@ public class GameServer {
             for (Runnable listener : stepListeners) {
                 listener.run();
             }
+            slowStep(engine.getTick(), started, System.nanoTime());
         } catch (Throwable t) {
             // A scheduled task that throws is never run again, so the loop must not let anything out.
             log.error("Tick {} failed", engine.getTick(), t);
         }
+    }
+
+    /** Logs a step that took over {@link #SLOW_STEP_MILLIS}, at most once every ten seconds for this world. */
+    private void slowStep(long tick, long started, long ended) {
+        long millis = (ended - started) / 1_000_000;
+        if (millis <= SLOW_STEP_MILLIS) return;
+        if (slowStepLogged && ended - slowStepLoggedAt < SLOW_STEP_QUIET_NANOS) return;
+        slowStepLogged = true;
+        slowStepLoggedAt = ended;
+        log.warn("Slow tick {}: {} ms", tick, millis);
     }
 
     /**

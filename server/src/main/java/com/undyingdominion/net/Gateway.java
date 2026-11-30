@@ -1,6 +1,8 @@
 package com.undyingdominion.net;
 
+import com.undyingdominion.Logs;
 import io.javalin.Javalin;
+import io.javalin.http.Context;
 import io.javalin.http.staticfiles.Location;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -8,6 +10,11 @@ import org.json.JSONObject;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.InetSocketAddress;
+import java.net.SocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -43,6 +50,7 @@ public final class Gateway {
     private final Router router;
     private final Map<String, ClientConnection> connections = new ConcurrentHashMap<>();
     private final Map<String, GameServer> routed = new ConcurrentHashMap<>();
+    private final ClientLog clientLog = new ClientLog();
     private Javalin app;
 
     public Gateway(Router router) {
@@ -71,10 +79,13 @@ public final class Gateway {
             }
 
             config.routes.ws("/ws", ws -> {
-                ws.onConnect(ctx -> connections.put(ctx.sessionId(), new ClientConnection(ctx)));
+                ws.onConnect(ctx -> {
+                    connections.put(ctx.sessionId(), new ClientConnection(ctx));
+                    log.info("Connection {} opened from {}", ctx.sessionId(), address(ctx.session.getRemoteSocketAddress()));
+                });
                 ws.onMessage(ctx -> onMessage(ctx.sessionId(), ctx.message()));
-                ws.onClose(ctx -> onClose(ctx.sessionId()));
-                ws.onError(ctx -> onClose(ctx.sessionId()));
+                ws.onClose(ctx -> onClose(ctx.sessionId(), String.valueOf(ctx.status())));
+                ws.onError(ctx -> onClose(ctx.sessionId(), "error"));
             });
 
             // Robot Worlds' Web API iteration asked for GET /world: the world's layout as JSON.
@@ -84,6 +95,8 @@ public final class Gateway {
             config.routes.get("/roster", ctx -> ctx.contentType("application/json").result(router.lobby().rosterJson()));
             // The title screen's choices (docs/design/modes.md §6).
             config.routes.get("/modes", ctx -> ctx.contentType("application/json").result(router.modes().toString()));
+            // What players' browsers saw, kept in client.log (docs/design/logging.md §6).
+            config.routes.post("/log", this::clientLog);
         });
         app.start(port);
     }
@@ -101,16 +114,49 @@ public final class Gateway {
         }
     }
 
+    /** {@code POST /log}: the size is checked before the body is read, and the rest by {@link ClientLog}. */
+    private void clientLog(Context ctx) throws IOException {
+        if (ctx.contentLength() > ClientLog.MAX_BYTES) {
+            ctx.status(ClientLog.TOO_LARGE);
+            return;
+        }
+        byte[] body;
+        try (InputStream in = ctx.bodyInputStream()) {
+            body = in.readNBytes(ClientLog.MAX_BYTES + 1);
+        }
+        int answer = body.length > ClientLog.MAX_BYTES
+                ? ClientLog.TOO_LARGE
+                : clientLog.accept(ctx.ip(), new String(body, StandardCharsets.UTF_8));
+        ctx.status(answer);
+    }
+
+    /** The host part of a socket's address, for the connection lines. */
+    private static String address(SocketAddress address) {
+        if (address instanceof InetSocketAddress inet && inet.getAddress() != null) return inet.getAddress().getHostAddress();
+        return String.valueOf(address);
+    }
+
     private void onMessage(String sessionId, String raw) {
         ClientConnection connection = connections.get(sessionId);
         if (connection == null) return;
         GameServer world = routed.get(sessionId);
+        try {
+            route(connection, world, raw);
+        } finally {
+            Logs.world(null);
+        }
+    }
+
+    /** Hands a message to its socket's world, choosing one first until the player has a seat; the line it logs names it. */
+    private void route(ClientConnection connection, GameServer world, String raw) {
+        String sessionId = connection.id();
         // Until a player has a seat, each join or rejoin picks its world afresh, so a refused join can try another.
         if (world == null || connection.getPlayerId() == null) {
             GameServer chosen;
             try {
                 chosen = route(raw);
             } catch (ProtocolException e) {
+                GameServer.refused(connection, "join", e.getMessage());
                 connection.send(SnapshotWriter.error(e.getMessage()));
                 return;
             }
@@ -121,6 +167,7 @@ public final class Gateway {
                 world = chosen;
             }
         }
+        Logs.world(world.mode());
         world.onMessage(connection, raw);
     }
 
@@ -143,11 +190,17 @@ public final class Gateway {
         return router.lobby();
     }
 
-    private void onClose(String sessionId) {
+    private void onClose(String sessionId, String code) {
         ClientConnection connection = connections.remove(sessionId);
         if (connection == null) return;
         GameServer world = routed.remove(sessionId);
-        if (world != null) world.onClose(connection);
-        else connection.stop();
+        try {
+            if (world != null) Logs.world(world.mode());
+            log.info("Connection {} closed ({})", sessionId, code);
+            if (world != null) world.onClose(connection);
+            else connection.stop();
+        } finally {
+            Logs.world(null);
+        }
     }
 }

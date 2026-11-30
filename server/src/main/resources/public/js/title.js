@@ -2,6 +2,8 @@
 // Campaign, Free-for-all or Match. A single-mode server has no title screen; main.js goes straight
 // to its join form.
 
+import { record } from './log.js';
+
 const $ = (id) => document.getElementById(id);
 
 const MARKS = {
@@ -87,7 +89,15 @@ function matchState(m, left) {
  * {@code onMatch(name)} joins the match lobby. While it shows, it asks /modes again every 5 s and
  * the Match tile's clock counts down each second between.
  */
-export function showTitle(modes, { onFreeForAll, onCampaign, onMatch }) {
+export function showTitle(modes, handlers) {
+  // Each choice is recorded for client.log as it is made (docs/design/logging.md §6).
+  const chose = (mode, then) => (...args) => {
+    record('mode', { mode });
+    then(...args);
+  };
+  const onFreeForAll = chose('free-for-all', handlers.onFreeForAll);
+  const onCampaign = chose('campaign', handlers.onCampaign);
+  const onMatch = chose('match', handlers.onMatch);
   stopRefresh();
   const byId = Object.fromEntries(modes.map((m) => [m.id, m]));
   let campaignOpen = false;

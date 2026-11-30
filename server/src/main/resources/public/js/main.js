@@ -13,6 +13,9 @@ import { pick, setMode } from './commands.js';
 import {
   loadModes, showTitle, titleError, hideTitle,
 } from './title.js';
+import { record, startLogging } from './log.js';
+
+startLogging();
 
 const $ = (id) => document.getElementById(id);
 
@@ -221,9 +224,13 @@ function connect(first) {
   game.send = (message) => {
     if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
   };
-  ws.addEventListener('open', () => ws.send(JSON.stringify(first)));
+  ws.addEventListener('open', () => {
+    record('ws-open');
+    ws.send(JSON.stringify(first));
+  });
   ws.addEventListener('message', (e) => handle(JSON.parse(e.data)));
   ws.addEventListener('close', (e) => {
+    record('ws-close', { code: e.code, reason: e.reason });
     // A socket already replaced by a newer one has nothing left to say.
     if (ws !== socket) return;
     if (leaving) {
@@ -248,6 +255,7 @@ function handle(message) {
     case 'story': return showStory(message);
     case 'state': return applyState(message, performance.now());
     case 'error':
+      record('refused', { text: message.message });
       if (joined) {
         if (!lobbyError(message.message)) notice(message.message);
       } else if (rejoining) {
@@ -271,6 +279,7 @@ function welcome(message) {
   joined = true;
   joinPending = false;
   rejoining = null;
+  record('joined', { player: message.playerId, world: `${message.map.width}x${message.map.height}` });
   storeSession(message.token, message.name);
   game.playerId = message.playerId;
   game.name = message.name;

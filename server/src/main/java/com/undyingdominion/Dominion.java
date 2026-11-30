@@ -126,7 +126,17 @@ public record Dominion(GameServer server, StoryDirector story, SaveService saves
             story.onChapterBegins(chapter -> server.runAfterStep(() -> saves.autosave(message ->
                     server.engine().getPlayers().forEach(player -> player.notice(message)))));
         }
+        Path logs = Logs.dir();
+        log.info("Starting: port {}, mode {}, db {}, logs {}", server.port(), modeName(options),
+                Path.of(options.database()).toAbsolutePath().normalize(), logs == null ? "none" : logs);
         return new Dominion(server, story, saves, announce(options, server, hub), hub, match);
+    }
+
+    /** The mode the start-up line names: {@code hub}, {@code campaign}, {@code match} or {@code free-for-all}. */
+    static String modeName(ServerOptions options) {
+        if (options.hub()) return "hub";
+        if (options.campaignFolder() != null || options.resume() != null) return "campaign";
+        return options.matchMinutes() > 0 ? "match" : "free-for-all";
     }
 
     /** A map's name from where it was loaded: {@code arena} for {@code classpath:/maps/arena.properties}. */
@@ -198,5 +208,6 @@ public record Dominion(GameServer server, StoryDirector story, SaveService saves
         server.stop();
         server.awaitStopped();
         if (saves != null) saves.finishWrites();
+        log.info("Stopped");
     }
 }

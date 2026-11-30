@@ -1,4 +1,4 @@
-# The Dominion in a container: listens on 5050 and keeps its saves on the /data volume.
+# The Dominion in a container: listens on 5050 and keeps its saves and logs on the /data volume.
 #   docker build -t undying-dominion .
 #   docker run -p 5050:5050 -v dominion-data:/data undying-dominion
 # Options after the image name are passed to the server, e.g. --campaign /campaign or --resume crypt.
@@ -25,5 +25,5 @@ USER dominion
 WORKDIR /app
 VOLUME /data
 EXPOSE 5050
-ENTRYPOINT ["java", "-jar", "/app/undying-dominion.jar", "-p", "5050", "--db", "/data/undying-dominion.db", "--plain"]
+ENTRYPOINT ["java", "-jar", "/app/undying-dominion.jar", "-p", "5050", "--db", "/data/undying-dominion.db", "--log-dir", "/data/logs", "--plain"]
 CMD []

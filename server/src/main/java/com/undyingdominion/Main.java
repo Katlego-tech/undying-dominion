@@ -17,11 +17,13 @@ public class Main {
         } catch (IllegalArgumentException e) {
             System.err.println(e.getMessage());
             System.err.println("Usage: [-p port] [-m map.properties | --campaign folder | --resume save] [--match minutes] [--match-minutes minutes] [--db saves.db]"
-                    + " [-mc max-players] [--grace seconds] [--seed n] [--no-wild] [--plain]");
+                    + " [-mc max-players] [--grace seconds] [--seed n] [--no-wild] [--log-dir folder|none] [--plain]");
             System.exit(2);
             return;
         }
 
+        // Before the world rises, so every line it writes is kept (docs/design/logging.md).
+        Logs.start(options.logDir());
         if (options.dashboard() && System.console() != null) {
             ServerTui.run(options);
             return;
@@ -43,6 +45,7 @@ public class Main {
                 + ": players ready up in the lobby, or type start.");
         if (dominion.hub() != null && dominion.hub().matchWorld() != null) System.out.println("* Matches of "
                 + minutes(options.hubMatchMinutes()) + " in the match world: players ready up in its lobby, or type start.");
+        System.out.println("* Logs: " + (Logs.dir() == null ? "none" : Logs.dir()));
         System.out.printf("* Open http://localhost:%d to play. Type help for console commands.%n", dominion.server().port());
 
         Runtime.getRuntime().addShutdownHook(new Thread(dominion::close));
