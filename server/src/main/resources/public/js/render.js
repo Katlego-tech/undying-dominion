@@ -1199,7 +1199,7 @@ export function createRenderer(canvas, minimap) {
     drawStragglers(minimap.width / width, minimap.height / height);
   }
 
-  /** The last few creatures of a clearing chapter: gold rings on the minimap, breathing unless motion is reduced. */
+  /** The last few creatures of a clearing chapter: gold rings on the minimap (red on touch), breathing unless motion is reduced. */
   function drawStragglers(tileW, tileH) {
     const stragglers = game.story?.stragglers;
     if (!stragglers?.length) return;
@@ -1207,14 +1207,16 @@ export function createRenderer(canvas, minimap) {
     const pulse = still ? 0 : (Math.sin(performance.now() / 260) + 1) / 2;
     const radius = 5 + pulse * 3;  // pixels, so the rings read the same on any map size
     mctx.lineWidth = 1.5;
+    // The phone HUD has no gold (controls.md §9): its marks are the enemy's red.
+    const rgb = document.body.classList.contains('touch') ? '248, 113, 113' : '251, 191, 36';
     for (const [tx, ty] of stragglers) {
       const cx = (tx + 0.5) * tileW;
       const cy = (ty + 0.5) * tileH;
-      mctx.strokeStyle = `rgba(251, 191, 36, ${0.95 - pulse * 0.4})`;
+      mctx.strokeStyle = `rgba(${rgb}, ${0.95 - pulse * 0.4})`;
       mctx.beginPath();
       mctx.arc(cx, cy, radius, 0, Math.PI * 2);
       mctx.stroke();
-      mctx.fillStyle = '#fbbf24';
+      mctx.fillStyle = `rgb(${rgb})`;
       mctx.fillRect(cx - 1.5, cy - 1.5, 3, 3);
     }
   }

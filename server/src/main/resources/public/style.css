@@ -466,20 +466,8 @@ body.touch .desk-only { display: none; }
 
 body.touch .mode-hint, body.touch .camera-hint { pointer-events: auto; cursor: pointer; }
 body.touch .cmd .key { display: none; }
-/* The stick and chips hold the bottom-left corner, so notices rise above them. */
-body.touch .notices { bottom: 300px; }
 
 @media (max-width: 900px) {
-  body.touch .card { top: 10px; left: 10px; width: calc(50vw - 15px); padding: 8px 10px; }
-  body.touch .card .bar { margin-top: 6px; }
-  body.touch .soul { top: 10px; right: 10px; left: auto; width: calc(50vw - 15px); padding: 8px 10px; }
-  body.touch .soul-row, body.touch .legion-row { gap: 8px; }
-  body.touch .soul .label { font-size: 10px; letter-spacing: 0.08em; }
-  body.touch #minimap { top: 86px; bottom: auto; right: 10px; width: 120px; height: 80px; }
-  body.touch .objective { top: 86px; left: 10px; width: calc(100vw - 150px); padding: 6px 10px; }
-  body.touch .notices { top: 86px; bottom: auto; left: 10px; width: calc(100vw - 150px); }
-  /* In a campaign the objective takes the top-left slot, and notices go under it. */
-  body.touch #objective:not([hidden]) ~ .notices { top: 160px; }
   body.touch .command {
     left: 156px;
     right: 10px;
@@ -491,9 +479,6 @@ body.touch .notices { bottom: 300px; }
   body.touch .command .buttons::-webkit-scrollbar { display: none; }
   body.touch .cmd { flex: none; min-width: 0; min-height: 44px; padding: 6px 10px; align-content: center; }
   body.touch .selection { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  body.touch .mode-hint { bottom: auto; top: 176px; width: calc(100vw - 20px); text-align: center; }
-  /* Under the mode pill, so both can show at once. */
-  body.touch .camera-hint { right: auto; left: 50%; transform: translateX(-50%); bottom: auto; top: 222px; white-space: nowrap; }
   body.touch .stick { bottom: 16px; left: 12px; }
 }
 
@@ -793,23 +778,10 @@ body.phone .kit-card .rise { position: sticky; bottom: 0; margin-top: 12px; box-
 /* The phone layout stands on its own: many phones are wider than 900 px in landscape (a Pixel 7 is
    914), so nothing here may lean on the narrow-screen rules above. */
 body.phone.touch .scores { display: none; }
-body.phone.touch .soul { transform: none; min-width: 0; }
 body.phone.touch .command { transform: none; max-width: none; min-width: 0; }
 body.phone.touch .command .buttons { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
 body.phone.touch .command .buttons::-webkit-scrollbar { display: none; }
 body.phone.touch .cmd { flex: none; min-width: 0; align-content: center; }
-body.phone.touch .camera-hint { right: auto; bottom: auto; left: 50%; transform: translateX(-50%); white-space: nowrap; }
-body.phone.touch .card { top: 8px; left: 8px; width: 190px; padding: 6px 10px; }
-body.phone.touch .card .bar { margin-top: 4px; }
-body.phone.touch .card .caption { display: none; }
-body.phone.touch .soul { top: 8px; left: 206px; right: auto; width: 250px; padding: 6px 10px; }
-body.phone.touch .soul .legion-row { margin-top: 2px; }
-body.phone.touch #minimap { top: 8px; right: 8px; bottom: auto; width: 108px; height: 72px; }
-body.phone.touch .objective { top: 60px; left: 8px; width: 260px; }
-body.phone.touch .notices { top: 88px; bottom: auto; left: auto; right: 8px; width: 250px; }
-body.phone.touch .notice { padding: 5px 10px; font-size: 12px; }
-body.phone.touch .mode-hint { top: 60px; bottom: auto; left: 50%; transform: translateX(-50%); width: max-content; max-width: 400px; font-size: 12px; }
-body.phone.touch .camera-hint { top: 92px; }
 body.phone.touch .stick { left: 12px; bottom: 12px; width: 112px; height: 112px; }
 body.phone.touch .stick-knob { width: 46px; height: 46px; }
 body.phone.touch .chips { left: 134px; bottom: 12px; width: 104px; }
@@ -1269,8 +1241,6 @@ body.phone.touch .lobby-wait { margin-top: 8px; font-size: 12px; }
 body.phone.touch .lobby-actions { margin-top: 6px; }
 body.phone.touch .lobby .ready-button { padding: 9px; }
 body.phone.touch.lobby #minimap { display: none; }
-/* The lobby panel holds the top right, so its notices drop to the empty bottom left. */
-body.phone.touch.lobby .notices { top: auto; bottom: 8px; left: 8px; right: auto; }
 body.phone.touch .out-banner { bottom: 12px; padding: 7px 14px; font-size: 13px; }
 body.phone .highlight { padding-top: 7vh; }
 body.phone .highlight h2 { font-size: 30px; }
@@ -1379,3 +1349,210 @@ body.match .pause-button { display: none; }
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
   overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
 }
+
+/* ---------------------------------------------------------------- the phone HUD, round 2 */
+
+/* docs/design/controls.md §9, built from the agreed mockup (docs/design/mockups/hud-src/hud.css) at the
+   A50's 891 x 411 and kept at the same pixel sizes on larger screens. Touch mode only: the world owns
+   the middle, and everything sits on an edge, small and see-through. No gold or amber here. */
+body:not(.touch) .touch-hud, .touch-hud[hidden] { display: none !important; }
+#hud {
+  --t-glass: rgb(14 13 19 / 0.38);
+  --t-glass-strong: rgb(14 13 19 / 0.72);
+  --t-edge: rgb(255 255 255 / 0.09);
+  --t-legion: #d6cfbd;
+  --t-bone-dim: #a8a294;
+}
+
+/* What the phone HUD replaces (§9.1): the player card, the soul panel, the objective panel, the
+   notices list and the story banner. */
+body.touch .card, body.touch #soul-panel, body.touch #objective, body.touch .notices,
+body.touch #say, body.touch .scores { display: none; }
+
+/* Top left: who you are, as three thin bars, no box. */
+.t-status {
+  position: absolute; left: 12px; top: 8px;
+  display: flex; align-items: center; gap: 7px;
+  filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.8));
+  pointer-events: none;
+}
+.t-lvl {
+  position: relative; width: 22px; height: 22px; border-radius: 50%;
+  display: grid; place-items: center;
+  font: 700 11px var(--ui); color: var(--bone);
+  background: conic-gradient(var(--violet) var(--xp-pct, 0%), rgb(255 255 255 / 0.1) 0);
+}
+.t-lvl::before { content: ""; position: absolute; inset: 2px; border-radius: 50%; background: #141219; }
+.t-lvl b { position: relative; }
+.t-bars { display: grid; gap: 3px; width: 140px; }
+.t-meter { display: grid; grid-template-columns: 10px 44px 1fr 24px; align-items: center; gap: 4px; }
+.t-meter .tag { font: 500 9px/1 var(--ui); color: var(--t-bone-dim); letter-spacing: 0.02em; white-space: nowrap; overflow: hidden; }
+.t-meter i { font-size: 9px; opacity: 0.85; }
+.t-meter .track { height: 3px; border-radius: 2px; background: rgb(255 255 255 / 0.1); overflow: hidden; }
+.t-meter .fill { display: block; height: 100%; width: 0; border-radius: 2px; }
+.t-meter .num { font: 500 9px/1 var(--ui); color: var(--t-bone-dim); text-align: right; font-variant-numeric: tabular-nums; }
+.t-meter.t-soul i, .t-meter.t-soul .num b { color: var(--soul); }
+.t-meter.t-soul .fill { background: var(--soul); }
+.t-meter.t-legion .fill { background: var(--t-legion); }
+.t-meter.t-ossuary .pips { display: flex; gap: 3px; }
+.t-meter.t-ossuary .pips span { flex: 1; height: 3px; border-radius: 2px; background: rgb(255 255 255 / 0.1); }
+.t-meter.t-ossuary .pips span.on { background: #c4b5fd; }
+
+/* Top right: the minimap, smaller and fainter, and the pause button to its left. */
+body.touch #minimap {
+  top: 8px; right: 12px; bottom: auto; width: 84px; height: 48px;
+  border-radius: 8px; opacity: 0.8; border: 1px solid var(--t-edge);
+  background: rgb(10 9 14 / 0.45); box-shadow: none; backdrop-filter: none;
+}
+.t-pause {
+  position: absolute; right: 104px; top: 8px;
+  width: 26px; height: 26px; padding: 0; border-radius: 8px; border: 1px solid var(--t-edge);
+  background: rgb(14 13 19 / 0.3); color: var(--bone); display: grid; place-items: center; font-size: 12px;
+  cursor: pointer;
+}
+/* A match refuses pause, so there is no button there (§9.1). */
+body.match .t-pause { display: none !important; }
+
+/* Top centre: the objective as a fraction (§9.4). */
+.t-tracker {
+  position: absolute; left: 50%; top: 10px; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 7px;
+  padding: 3px 8px; border-radius: 999px; border: 0;
+  background: rgb(14 13 19 / 0.25); color: var(--bone);
+  filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.8));
+  font: 600 12px/1 var(--ui); cursor: pointer; white-space: nowrap;
+}
+.t-tracker .frac { font-variant-numeric: tabular-nums; }
+.t-tracker .frac small { font-size: inherit; font-weight: 500; color: var(--t-bone-dim); }
+.t-tracker .ring {
+  width: 13px; height: 13px; border-radius: 50%;
+  background: conic-gradient(var(--blood) var(--pct, 0%), rgb(255 255 255 / 0.12) 0);
+  -webkit-mask: radial-gradient(circle, transparent 3.5px, #000 4px);
+          mask: radial-gradient(circle, transparent 3.5px, #000 4px);
+}
+.t-tracker #t-done { font-size: 13px; color: var(--soul); }
+.t-tracker .clock { font: 500 10px/1 var(--ui); color: var(--t-bone-dim); font-variant-numeric: tabular-nums; }
+.t-tracker .frac:not(:empty) + .clock { padding-left: 7px; border-left: 1px solid var(--t-edge); }
+
+/* Announcements (§9.6): one line under the tracker, at most two, each fading after 3 s. */
+.t-toasts {
+  position: absolute; left: 50%; top: 34px; transform: translateX(-50%);
+  display: grid; gap: 6px; justify-items: center; pointer-events: none !important;
+}
+.t-toast {
+  position: relative; overflow: hidden; max-width: min(560px, calc(100vw - 280px));
+  padding: 6px 14px 8px; border-radius: 10px;
+  background: var(--t-glass-strong); border: 1px solid var(--t-edge);
+  font: 500 12.5px/1.25 var(--ui); color: var(--bone); text-align: center;
+  animation: t-toast-in 0.18s ease-out, t-toast-out 0.4s ease-in 2.8s forwards;
+}
+.t-toast b { color: var(--soul); font-weight: 600; }
+.t-toast.bad, .t-toast.bad b { color: var(--blood); }
+.t-toast::after {
+  content: ""; position: absolute; left: 0; bottom: 0; height: 2px; width: 100%;
+  background: var(--soul); opacity: 0.55; transform-origin: left;
+  animation: t-drain 3s linear forwards;
+}
+.t-toast.bad::after { background: var(--blood); }
+@keyframes t-toast-in { from { opacity: 0; transform: translateY(-4px); } }
+@keyframes t-toast-out { to { opacity: 0; transform: translateY(-4px); } }
+@keyframes t-drain { to { transform: scaleX(0); } }
+/* The lobby panel holds the top right, so a lobby's announcements drop to the empty bottom left. */
+body.touch.lobby .t-toasts { top: auto; bottom: 12px; left: 12px; transform: none; justify-items: start; }
+
+/* The objective in words, once, when the chapter's story card closes (§9.4). */
+.t-intro {
+  position: absolute; left: 50%; top: 58px; transform: translateX(-50%);
+  width: 430px; max-width: calc(100vw - 24px); text-align: center; cursor: pointer;
+  padding: 16px 22px 14px; border-radius: 16px;
+  background: rgb(10 9 14 / 0.78); border: 1px solid var(--t-edge);
+  animation: t-toast-in 0.2s ease-out;
+}
+.t-intro.folding { animation: t-fold 0.35s ease-in forwards; }
+@keyframes t-fold { to { opacity: 0; transform: translate(-50%, -48px) scale(0.4); } }
+.t-intro .ch { font: 500 10.5px/1 var(--ui); letter-spacing: 0.14em; text-transform: uppercase; color: var(--violet); }
+.t-intro h3 { margin: 6px 0 4px; font: 700 20px/1.15 var(--display); color: var(--bone); }
+.t-intro p { margin: 0; font-size: 13.5px; color: var(--bone); }
+.t-intro .goal { display: inline-flex; gap: 6px; align-items: center; margin-top: 10px; font-size: 12px; color: var(--t-bone-dim); }
+.t-intro .goal i { color: var(--blood); }
+.t-intro .later { margin-top: 10px; height: 2px; border-radius: 1px; background: rgb(255 255 255 / 0.1); overflow: hidden; }
+.t-intro .later span { display: block; height: 100%; background: var(--soul); opacity: 0.6; transform-origin: left; animation: t-drain 4s linear forwards; }
+.t-intro .hint { margin-top: 6px; font-size: 10.5px; color: #77726a; }
+
+/* Bottom centre: who is selected (§9.1), with the mode and free-look pills just above it. */
+.t-who {
+  position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 7px; white-space: nowrap;
+  padding: 4px 10px; border-radius: 999px;
+  background: var(--t-glass); border: 1px solid var(--t-edge);
+  font: 500 11px/1.2 var(--ui); color: var(--t-bone-dim); pointer-events: none !important;
+}
+.t-who b { color: var(--bone); font-weight: 600; }
+.t-who i { color: var(--violet); font-size: 13px; }
+body.touch .mode-hint, body.touch .camera-hint {
+  left: 50%; right: auto; top: auto; bottom: 44px; transform: translateX(-50%);
+  width: max-content; max-width: min(400px, calc(100vw - 440px)); text-align: center; font-size: 12px;
+}
+body.touch .camera-hint { white-space: nowrap; }
+body.touch .mode-hint:not([hidden]) + .camera-hint { bottom: 80px; }
+
+/* Popups that wait for the player get a 36 px X in the top-right corner (§9.6). */
+/* Doubled, to win over the overlays' own button rules. */
+.t-x.t-x {
+  position: absolute; right: 8px; top: 8px; z-index: 1;
+  width: 36px; height: 36px; padding: 0; margin: 0; border-radius: 10px;
+  display: grid; place-items: center; font-size: 18px; line-height: 1;
+  background: rgb(255 255 255 / 0.07); border: 1px solid rgb(255 255 255 / 0.14); color: var(--bone);
+  cursor: pointer; box-shadow: none;
+}
+.t-x.t-x:hover { background: rgb(255 255 255 / 0.14); }
+.story-box .t-x.t-x { position: sticky; float: right; top: 0; margin: 0 0 0 8px; padding: 0; background: rgb(255 255 255 / 0.07); color: var(--bone); font: 18px/1 var(--ui); letter-spacing: 0; }
+body.touch .fallen-box, body.touch .corpse-picker { position: relative; }
+body.touch .corpse-picker { padding-right: 52px; }
+body.touch .corpse-picker .t-x.t-x { top: 50%; transform: translateY(-50%); }
+.join .rise-x { position: fixed; z-index: 2; }
+.join:not(.rise-mode) .rise-x { display: none !important; }
+
+/* No gold in the touch HUD: the story card's chapter label and objective, and Replace, go violet. */
+body.touch .story-kicker { color: var(--violet); }
+body.touch .story-objective { border-left-color: var(--violet); background: rgba(167, 139, 250, 0.08); }
+body.touch #paused .save-form .save-replace { border-color: rgba(167, 139, 250, 0.45); color: var(--violet); }
+
+/* Pause: the chapter's objectives in full, then Resume, the save form and Leave to title (§9.4). */
+body.touch #paused { background: rgb(6 5 9 / 0.62); backdrop-filter: blur(2px) grayscale(0.6); }
+body.touch #paused .fallen-box {
+  display: flex; flex-direction: column; align-items: stretch;
+  width: min(470px, calc(100vw - 24px)); max-height: calc(var(--page-h, 100vh) - 16px); overflow: auto;
+  padding: 18px 20px 16px; border-radius: 16px; text-align: left;
+  background: rgb(14 13 19 / 0.94); border: 1px solid rgb(255 255 255 / 0.12); backdrop-filter: none;
+}
+body.touch #paused .fallen-box > * { order: 2; }
+body.touch #paused .fallen-box h2 { order: 0; margin: 0 44px 6px 0; font-size: 22px; }
+body.touch #paused .t-goals { order: 0; }
+body.touch #paused.has-goals .fallen-box h2 { display: none; }
+body.touch #paused #paused-by { order: 1; margin: 0 0 12px; font-size: 12px; }
+body.touch #paused #paused-by:empty { display: none; }
+body.touch #paused #resume-button {
+  order: 1; align-self: flex-start; width: auto; height: 36px; margin: 0; padding: 0 18px; border-radius: 10px;
+  background: var(--soul); color: #04211d; font: 600 12.5px/1 var(--ui); letter-spacing: 0;
+}
+body.touch #paused .save-form { order: 2; margin-top: 12px; }
+body.touch #paused .leave-title {
+  order: 3; align-self: flex-start; width: auto; height: 36px; margin-top: 10px; padding: 0 14px; border-radius: 10px;
+  background: rgb(255 255 255 / 0.05); border: 1px solid rgb(255 255 255 / 0.12); color: var(--bone); font: 600 12.5px/1 var(--ui);
+}
+body.touch #paused .paused-hint { display: none; }
+.t-goals .ch { font: 500 10.5px/1 var(--ui); letter-spacing: 0.14em; text-transform: uppercase; color: var(--violet); }
+.t-goals h3 { margin: 6px 44px 4px 0; font: 700 19px/1.15 var(--display); color: var(--bone); }
+.t-goals .why { margin: 0 44px 12px 0; font-size: 13px; color: var(--t-bone-dim); }
+.t-goals .goals { list-style: none; margin: 0 0 14px; padding: 0; display: grid; gap: 9px; }
+.t-goals .goals li {
+  display: grid; grid-template-columns: 16px 1fr auto; grid-template-rows: auto 4px;
+  column-gap: 8px; row-gap: 4px; align-items: center;
+}
+.t-goals .goals i { font-size: 14px; grid-row: 1 / 3; }
+.t-goals .goals .what { font-size: 12.5px; color: var(--bone); }
+.t-goals .goals .count { font: 600 12.5px/1 var(--ui); font-variant-numeric: tabular-nums; color: var(--bone); }
+.t-goals .goals .count small { font-size: inherit; color: var(--t-bone-dim); font-weight: 500; }
+.t-goals .goals .track { grid-column: 2 / 4; height: 4px; border-radius: 2px; background: rgb(255 255 255 / 0.09); overflow: hidden; }
+.t-goals .goals .track span { display: block; height: 100%; border-radius: 2px; }

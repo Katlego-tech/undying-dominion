@@ -119,6 +119,7 @@ export function initHud() {
 
   const necromancer = playsNecromancer();
   document.querySelector('#soul-panel .label').textContent = game.commander?.energy ?? 'Soul';
+  $('t-energy').textContent = game.commander?.energy ?? 'Soul';
   document.querySelector('#scores h2').textContent = necromancer ? 'Necromancers' : 'Commanders';
   $('select-necromancer').textContent = necromancer ? 'Necromancer' : 'Commander';
 
@@ -138,7 +139,8 @@ export function updateHud() {
   $('my-level').textContent = you.level;
   const previousLevelXp = 50 * (you.level - 1) * you.level;
   const span = Math.max(1, you.xpNext - previousLevelXp);
-  $('xp-fill').style.width = `${Math.min(100, ((you.xp - previousLevelXp) / span) * 100)}%`;
+  const xpPercent = Math.min(100, ((you.xp - previousLevelXp) / span) * 100);
+  $('xp-fill').style.width = `${xpPercent}%`;
   $('xp-text').textContent = you.level >= 10 ? `${you.xp} xp · max level` : `${you.xp} / ${you.xpNext} xp`;
 
   $('soul-value').textContent = you.soul;
@@ -178,6 +180,9 @@ export function updateHud() {
   updateMatch();
   updateScoreboard();
   updateObjective();
+  updateTouchStatus(you, you.level >= 10 ? 100 : xpPercent);
+  updateTracker();
+  updateWho(selected);
 
   updateKitBar(alive);
   updateStatuses();
@@ -346,7 +351,12 @@ function updateScoreboard() {
   }));
 }
 
-export function notice(text) {
+/** A notice, or a refusal when {@code refused}: in the notices list, or on touch as an announcement. */
+export function notice(text, refused = false) {
+  if (touch()) {
+    announce(text, { refused });
+    return;
+  }
   const box = $('notices');
   const el = document.createElement('div');
   el.className = 'notice';
@@ -463,15 +473,28 @@ function showPause() {
   // Only the host stops a match, and only the host's console sets it going again (matches.md §12 #6).
   $('resume-button').hidden = !!game.match;
   document.querySelector('#paused .paused-hint').hidden = !!game.match;
+  const goals = shown && touch() && !!game.story?.goal;
+  $('paused').classList.toggle('has-goals', goals);
+  $('paused-goals').hidden = !goals;
+  $('paused-x').hidden = !!game.match;
   if (!shown) return;
-  $('paused-by').textContent = paused.reason === 'host'
+  const alone = game.players.length === 1 && paused.reason !== 'host';
+  // On touch the objectives say where you are; the line is kept for who stopped a shared world.
+  $('paused-by').textContent = goals && alone ? '' : paused.reason === 'host'
     ? 'The keeper of the Dominion has stopped the world.'
     : game.players.length === 1 ? 'The world waits for you.'
       : `${paused.by === game.name ? 'You' : paused.by} stopped the world for everyone.`;
+  if (goals) updatePausedGoals(game.story);
 }
 
 export function initPause() {
   $('pause-button').addEventListener('click', cmd.togglePause);
+  $('t-pause').addEventListener('click', cmd.togglePause);
+  $('paused-x').addEventListener('click', cmd.togglePause);
+  // The other popups' X does what their own close or cancel does (controls.md §9.6).
+  $('corpse-x').addEventListener('click', cmd.explodeBack);
+  $('rise-x').addEventListener('click', closeRiseAs);
+  $('leave-x').addEventListener('click', () => closeLeaveConfirm(true));
   $('resume-button').addEventListener('click', cmd.togglePause);
   $('save-form').addEventListener('submit', (e) => {
     e.preventDefault();
@@ -508,10 +531,16 @@ const STORY_KICKERS = {
 };
 
 let sayTimer = null;
+/** The kind of the story card last opened: closing a briefing shows the objective in words on touch. */
+let storyKind = null;
 
 /** Shows a story message from the server: a full card, or for "say" a banner over the battlefield. */
 export function showStory(message) {
   if (message.kind !== 'say') record('story', { kind: message.kind, chapter: message.chapter });
+  if (message.kind === 'say' && touch()) {
+    announce(message.lines.join(' '));
+    return;
+  }
   if (message.kind === 'say') {
     const box = $('say');
     box.textContent = message.lines.join(' ');
@@ -531,6 +560,7 @@ export function showStory(message) {
   $('story-objective').textContent = message.kind === 'briefing' ? `Objective: ${message.objective}` : '';
   $('story-close').textContent = message.kind === 'briefing' ? 'Begin' : 'Continue';
   $('story').hidden = false;
+  storyKind = message.kind;
   const box = document.querySelector('.story-box');
   box.classList.toggle('scrolls', box.scrollHeight > box.clientHeight);
   document.body.classList.add('reading');
@@ -539,11 +569,20 @@ export function showStory(message) {
 
 export function initStory() {
   const close = () => {
+    if ($('story').hidden) return;
     $('story').hidden = true;
     document.body.classList.remove('reading');
     game.send({ command: 'reading', open: false });
+    // On touch the objective is shown once in words as the chapter begins (controls.md §9.4).
+    if (storyKind === 'briefing') showIntro();
   };
   $('story-close').addEventListener('click', close);
+  $('story-x').addEventListener('click', close);
+  $('t-intro').addEventListener('click', foldIntro);
+  $('t-tracker').addEventListener('click', () => {
+    const story = game.story;
+    if (story) announce(goalProgress(story), { lead: story.outcome === 'WON' ? 'Chapter complete' : story.objective });
+  });
   window.addEventListener('keydown', (e) => {
     if (!$('story').hidden && (e.key === 'Enter' || e.key === 'Escape' || e.key === ' ')) {
       e.preventDefault();
@@ -560,6 +599,219 @@ function updateObjective() {
   $('objective-text').textContent = story.outcome === 'WON' ? 'Chapter complete' : story.objective;
   const marked = story.stragglers?.length ? ' · marked on the minimap' : '';
   $('objective-progress').textContent = story.progress + marked;
+}
+
+// ---------------------------------------------------------------- the phone HUD (controls.md §9)
+
+const ANNOUNCE_MS = 3300;
+const MAX_ANNOUNCEMENTS = 2;
+const INTRO_MS = 4000;
+
+/**
+ * One announcement under the tracker (§9.6): at most two at once, each fading after 3 s. A refusal
+ * is red. {@code lead}, when given, is the bold part before the text.
+ */
+function announce(text, { refused = false, lead = null } = {}) {
+  const box = $('t-toasts');
+  const el = document.createElement('div');
+  el.className = `t-toast${refused ? ' bad' : ''}`;
+  if (lead) {
+    const b = document.createElement('b');
+    b.textContent = lead;
+    el.append(b);
+    if (text) el.append(` · ${text}`);
+  } else {
+    el.textContent = text;
+  }
+  box.append(el);
+  while (box.children.length > MAX_ANNOUNCEMENTS) box.firstElementChild.remove();
+  setTimeout(() => el.remove(), ANNOUNCE_MS);
+}
+
+/** Top left: the level ring, and the soul, legion and ossuary bars (§9.1). */
+function updateTouchStatus(you, xpPercent) {
+  $('t-lvl').style.setProperty('--xp-pct', `${Math.max(0, xpPercent)}%`);
+  $('t-lvl').setAttribute('aria-label', `Level ${you.level}`);
+  $('t-level').textContent = you.level;
+  $('t-soul').textContent = you.soul;
+  $('t-soul-fill').style.width = `${Math.min(100, (you.soul / Math.max(1, you.soulMax)) * 100)}%`;
+  $('t-legion').textContent = `${you.legion}/${you.legionCap}`;
+  $('t-legion-fill').style.width = `${Math.min(100, (you.legion / Math.max(1, you.legionCap)) * 100)}%`;
+  $('t-ossuary').hidden = !you.ossuary;
+  if (!you.ossuary) return;
+  const pips = $('t-pips');
+  if (pips.children.length !== you.ossuaryCap) {
+    pips.replaceChildren(...Array.from({ length: you.ossuaryCap }, () => document.createElement('span')));
+  }
+  [...pips.children].forEach((pip, i) => pip.classList.toggle('on', i < you.ossuary.length));
+  $('t-ossuary-num').textContent = `${you.ossuary.length}/${you.ossuaryCap}`;
+}
+
+/** A length of time in words, as the objective gives it: "24 minutes", "45 seconds" or "1:30". */
+function duration(seconds) {
+  if (seconds < 60) return `${seconds} seconds`;
+  if (seconds % 60 === 0) return `${seconds / 60} minute${seconds === 60 ? '' : 's'}`;
+  return clock(seconds);
+}
+
+/** The goal's count and time in words, for the chapter-start card: "77 monsters · 24 minutes". */
+function goalWords(story) {
+  const { goal } = story;
+  const words = {
+    CLEAR_ALL: `${goal.of} monster${goal.of === 1 ? '' : 's'}`,
+    KILL_COUNT: `${goal.of} to slay`,
+    KILL_BOSS: '1 boss',
+    SURVIVE: `hold ${duration(goal.of)}`,
+  }[goal.kind] ?? '';
+  return story.timeLimit ? `${words} · ${duration(story.timeLimit)}` : words;
+}
+
+/** How far along the goal is in words, for the tracker's announcement: "12 of 77 down". */
+function goalProgress(story) {
+  const { goal } = story;
+  if (!goal || story.outcome === 'WON') return '';
+  const words = {
+    CLEAR_ALL: `${goal.done} of ${goal.of} down`,
+    KILL_COUNT: `${goal.done} of ${goal.of} slain`,
+    KILL_BOSS: goal.done ? 'slain' : 'not yet slain',
+    SURVIVE: `${clock(goal.of - goal.done)} to hold`,
+  }[goal.kind] ?? '';
+  return story.timeLeft != null ? `${words} · ${clock(story.timeLeft)} left` : words;
+}
+
+/**
+ * Top centre: a ring and done/of, and the clock when the chapter has one. Surviving shows only the
+ * clock; a won chapter a tick and "Chapter complete" (§9.4).
+ */
+function updateTracker() {
+  const story = game.story;
+  const tracker = $('t-tracker');
+  tracker.hidden = !story?.goal;
+  if (tracker.hidden) return;
+  const { goal } = story;
+  const won = story.outcome === 'WON';
+  const survive = goal.kind === 'SURVIVE';
+  $('t-done').hidden = !won;
+  $('t-ring').hidden = won;
+  $('t-ring').style.setProperty('--pct', `${goal.of ? Math.min(100, (goal.done / goal.of) * 100) : 0}%`);
+  const frac = $('t-frac');
+  if (won) {
+    frac.textContent = 'Chapter complete';
+  } else if (survive) {
+    frac.textContent = '';
+  } else {
+    const of = document.createElement('small');
+    of.textContent = `/${goal.of}`;
+    frac.replaceChildren(String(goal.done), of);
+  }
+  const time = won ? null : survive ? goal.of - goal.done : story.timeLeft;
+  $('t-clock').hidden = time == null;
+  $('t-clock').textContent = time == null ? '' : clock(Math.max(0, time));
+  tracker.setAttribute('aria-label', won ? 'Chapter complete'
+    : `Objective: ${goalProgress(story)}. Tap to read it again.`);
+}
+
+let introTimer = 0;
+
+/** The objective once in words as a chapter begins, for 4 s or until tapped, then into the tracker (§9.4). */
+function showIntro() {
+  const story = game.story;
+  if (!touch() || !story?.goal) return;
+  $('t-intro-ch').textContent = `Chapter ${story.chapter} of ${story.chapters}`;
+  $('t-intro-title').textContent = story.title;
+  $('t-intro-text').textContent = story.objective;
+  $('t-intro-goal').textContent = goalWords(story);
+  const intro = $('t-intro');
+  intro.classList.remove('folding');
+  intro.hidden = false;
+  clearTimeout(introTimer);
+  introTimer = setTimeout(foldIntro, INTRO_MS);
+}
+
+function foldIntro() {
+  const intro = $('t-intro');
+  if (intro.hidden || intro.classList.contains('folding')) return;
+  clearTimeout(introTimer);
+  intro.classList.add('folding');
+  introTimer = setTimeout(() => {
+    intro.hidden = true;
+    intro.classList.remove('folding');
+  }, 350);
+}
+
+/** Bottom centre: one line saying who is selected (§9.1). */
+function updateWho(selected) {
+  const box = $('t-who');
+  const necromancer = myNecromancer();
+  const summons = selected.filter((u) => u.id !== necromancer?.id);
+  let icon = 'ph-users-three';
+  let lead = '';
+  let rest = '';
+  if (selected.length === 0) {
+    rest = 'Nothing selected';
+  } else if (summons.length === 0) {
+    icon = 'ph-user';
+    lead = playsNecromancer() ? 'Necromancer' : 'Commander';
+  } else if (selected.length === 1) {
+    const u = selected[0];
+    lead = `${u.raised ? 'Raised ' : ''}${label(u.type)}`;
+    rest = `${u.hp}/${game.unitTypes[u.type].maxHp} hp`;
+  } else {
+    lead = 'Selected';
+    rest = `${summons.length} summon${summons.length === 1 ? '' : 's'}`;
+  }
+  const key = `${icon}|${lead}|${rest}`;
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  const i = document.createElement('i');
+  i.className = `ph-fill ${icon}`;
+  i.setAttribute('aria-hidden', 'true');
+  const parts = [i];
+  if (lead) {
+    const b = document.createElement('b');
+    b.textContent = lead;
+    parts.push(b);
+  }
+  if (rest) parts.push(rest);
+  box.replaceChildren(...parts);
+}
+
+/** The pause screen's objectives in full: one row per measure, with its icon, name, done/of and bar (§9.4). */
+function updatePausedGoals(story) {
+  const { goal } = story;
+  $('paused-chapter').textContent = `Paused · Chapter ${story.chapter} of ${story.chapters}`;
+  $('paused-title').textContent = story.title;
+  $('paused-why').textContent = story.outcome === 'WON' ? 'Chapter complete' : story.objective;
+  const BLOOD = '#f87171';
+  const SOUL = '#5eead4';
+  const rows = [{
+    CLEAR_ALL: { icon: 'ph-skull', color: BLOOD, what: 'Monsters cleared', done: goal.done, of: goal.of },
+    KILL_COUNT: { icon: 'ph-skull', color: BLOOD, what: 'Slain', done: goal.done, of: goal.of },
+    KILL_BOSS: { icon: 'ph-crown-simple', color: BLOOD, what: 'Boss slain', done: goal.done, of: goal.of },
+    SURVIVE: { icon: 'ph-hourglass', color: SOUL, what: 'Held', done: clock(goal.done), of: clock(goal.of) },
+  }[goal.kind]];
+  rows[0].part = goal.of ? goal.done / goal.of : 0;
+  if (story.timeLimit) {
+    rows.push({ icon: 'ph-timer', color: SOUL, what: 'Time left', done: clock(story.timeLeft ?? 0),
+      of: clock(story.timeLimit), part: (story.timeLeft ?? 0) / story.timeLimit });
+  }
+  const list = $('paused-list');
+  const key = JSON.stringify(rows);
+  if (list.dataset.key === key) return;
+  list.dataset.key = key;
+  list.replaceChildren(...rows.map((row) => {
+    const li = document.createElement('li');
+    li.innerHTML = '<i aria-hidden="true"></i><span class="what"></span><span class="count"><small></small></span><span class="track"><span></span></span>';
+    li.querySelector('i').className = `ph-fill ${row.icon}`;
+    li.querySelector('i').style.color = row.color;
+    li.querySelector('.what').textContent = row.what;
+    li.querySelector('.count').prepend(String(row.done));
+    li.querySelector('.count small').textContent = `/${row.of}`;
+    const bar = li.querySelector('.track span');
+    bar.style.width = `${Math.min(100, Math.max(0, row.part * 100))}%`;
+    bar.style.background = row.color;
+    return li;
+  }));
 }
 
 // ---------------------------------------------------------------- a match
