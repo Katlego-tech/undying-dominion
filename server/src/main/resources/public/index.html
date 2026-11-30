@@ -143,15 +143,11 @@
       <span class="touch-only">Free look · tap to follow</span>
     </div>
 
-    <div class="chips touch-only" role="group" aria-label="Select">
-      <button type="button" class="chip" id="select-legion">Legion</button>
-      <button type="button" class="chip" id="select-necromancer">Necromancer</button>
-      <button type="button" class="chip" id="select-clear">Clear</button>
-    </div>
-
-    <div class="stick touch-only" id="stick" role="img" aria-label="Thumb stick: walk your necromancer">
-      <div class="stick-knob" id="stick-knob"></div>
-    </div>
+    <!-- Touch: the floating stick, drawn where a thumb lands on the left half (controls.md §9.2), and
+         the four hold-and-drag buttons and the Legion selector (§9.3), which hud.js builds. -->
+    <div class="t-stick touch-hud" id="stick" aria-hidden="true"><div class="knob" id="stick-knob"></div></div>
+    <div class="t-selector touch-hud" id="t-selector" role="group" aria-label="Who your orders go to"></div>
+    <div class="t-actions touch-hud" id="t-actions" role="group" aria-label="Orders"></div>
   </div>
 
   <div class="overlay story" id="story" hidden>

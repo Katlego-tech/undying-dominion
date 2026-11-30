@@ -123,7 +123,7 @@ export function dismiss() {
     return;
   }
   dismissArmed = { key, until: now + DISMISS_CONFIRM_MS };
-  const again = document.body.classList.contains('touch') ? 'Tap Dismiss again' : 'Press Delete again';
+  const again = document.body.classList.contains('touch') ? 'Choose Dismiss again' : 'Press Delete again';
   notice(`${again} to dismiss ${units.length === 1 ? 'it' : `these ${units.length}`}. They crumble for good.`);
 }
 
@@ -290,6 +290,12 @@ export function selectLegion() {
   for (const unit of game.units.values()) {
     if (isMine(unit) && unit.id !== game.you?.necromancerId) game.selection.add(unit.id);
   }
+}
+
+/** Clears the selection, and leaves any mode, as Esc does. */
+export function clearSelection() {
+  if (game.mode) setMode(null);
+  game.selection.clear();
 }
 
 export function selectNecromancer() {

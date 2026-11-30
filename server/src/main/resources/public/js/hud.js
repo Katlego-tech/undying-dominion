@@ -1,5 +1,6 @@
 import {
   game, selectedUnits, myNecromancer, playsNecromancer, label, aimedAbility, blastOf, explodeStage, colorOf,
+  toLayout, layoutRect, viewport,
 } from './state.js';
 import * as cmd from './commands.js';
 import {
@@ -27,7 +28,6 @@ const TOUCH_MODE_HINTS = {
 const touch = () => document.body.classList.contains('touch');
 /** Whether a mode belongs to a button: Corpse Explosion stays lit through its picker and target steps. */
 const inMode = (mode, id) => mode === id || !!mode?.startsWith(`${id}-`);
-const phone = () => document.body.classList.contains('phone');
 const NEEDS = { TILE: 'a tile', ENEMY: 'an enemy', ALLY: 'an ally', ENEMY_COMMANDER: 'an enemy commander' };
 
 /** The hint while aiming an ability, by what it needs. */
@@ -116,12 +116,12 @@ export function initHud() {
   }));
 
   buildKitBar();
+  buildTouchButtons();
 
   const necromancer = playsNecromancer();
   document.querySelector('#soul-panel .label').textContent = game.commander?.energy ?? 'Soul';
   $('t-energy').textContent = game.commander?.energy ?? 'Soul';
   document.querySelector('#scores h2').textContent = necromancer ? 'Necromancers' : 'Commanders';
-  $('select-necromancer').textContent = necromancer ? 'Necromancer' : 'Commander';
 
   $('hud').hidden = false;
 }
@@ -185,6 +185,7 @@ export function updateHud() {
   updateWho(selected);
 
   updateKitBar(alive);
+  updateTouchButtons();
   updateStatuses();
   updateOssuary();
 
@@ -201,7 +202,7 @@ export function updateHud() {
 
 // ---------------------------------------------------------------- a commander's kit
 
-/** The R / F / X tiles and the passive: in the command panel, or round the thumb's corner on a phone. */
+/** The R / F / X tiles and the passive, in the command panel (on touch the Skill button has them). */
 function buildKitBar() {
   const bar = $('kit-bar');
   const kit = game.commander;
@@ -230,10 +231,7 @@ function buildKitBar() {
     passive.querySelector('.cost').textContent = describePassive(kit.passive);
     bar.append(passive);
   }
-  // On a phone the abilities are thumb buttons in the bottom-right corner, outside the panel.
-  bar.classList.toggle('thumbs', phone());
-  if (phone()) $('hud').append(bar);
-  else $('command').insertBefore(bar, $('summon-buttons'));
+  $('command').insertBefore(bar, $('summon-buttons'));
 }
 
 /** Each tile: ready, cooling (a shutter the height of the time left), blocked with its reason, or aiming. */
@@ -259,8 +257,6 @@ function updateKitBar(alive) {
     el.style.setProperty('--left', cooling ? Math.min(1, left / a.cooldown) : 0);
     el.querySelector('.why').textContent = why;
     el.querySelector('.secs').textContent = cooling ? Math.ceil(left) : '';
-    // On a phone the reason takes the cost's place on the round button.
-    if (phone()) el.querySelector('.cost').textContent = why || `${a.cost} ${energy}`;
     el.setAttribute('aria-disabled', String(!!why || cooling));
   }
 }
@@ -384,6 +380,7 @@ export function showModeHint(mode) {
   for (const el of $('kit-bar').querySelectorAll('button.ability')) {
     el.classList.toggle('aiming', mode === `cast:${el.dataset.ability}`);
   }
+  updateTouchButtons();
 }
 
 // ---------------------------------------------------------------- Corpse Explosion and the ossuary
@@ -495,6 +492,9 @@ export function initPause() {
   $('corpse-x').addEventListener('click', cmd.explodeBack);
   $('rise-x').addEventListener('click', closeRiseAs);
   $('leave-x').addEventListener('click', () => closeLeaveConfirm(true));
+  // A thumb lost to another app or tab lets go of its button without firing it (§9.3).
+  window.addEventListener('blur', cancelPresses);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) cancelPresses(); });
   $('resume-button').addEventListener('click', cmd.togglePause);
   $('save-form').addEventListener('submit', (e) => {
     e.preventDefault();
@@ -812,6 +812,259 @@ function updatePausedGoals(story) {
     bar.style.background = row.color;
     return li;
   }));
+}
+
+// ---------------------------------------------------------------- touch: four buttons and the selector (§9.3)
+
+const HOLD_MS = 220;   // a press held this long opens the ring
+const DEADZONE = 22;   // the finger moves this far from where it pressed before a side is picked
+const DIRS = ['up', 'down', 'left', 'right'];
+/**
+ * Summon's slots, by the commander's summon order (cheapest first): the tap, then right, left and up.
+ * For the necromancer that is §9.3's Skeleton Warrior, Grave Warden, Skeleton Archer and Lich; another
+ * commander's retinue fills the same slots in the same order.
+ */
+const SUMMON_SLOTS = ['tap', 'right', 'left', 'up', 'down'];
+const SUMMON_ICONS = { right: 'ph-shield', left: 'ph-arrow-up-right', up: 'ph-magic-wand', down: 'ph-ghost' };
+const RING_MARGIN = 6;
+
+/** The presses in progress, by button, so a lost window can let go of all of them. */
+const presses = new Set();
+
+/**
+ * The four buttons' five slots each, from what this player has now (§9.3). A slot is {label, icon,
+ * cost, act, mode | ability}; null is an empty petal that does nothing. Every act is the old tray's.
+ */
+function touchButtons() {
+  const necromancer = playsNecromancer();
+  const locked = new Set(lockedNow());
+  const knows = (id) => necromancer && !locked.has(id);
+  const energy = (game.commander?.energy ?? 'Soul').toLowerCase();
+  const kitAbility = (slot, icon) => {
+    const a = game.commander?.abilities?.find((x) => x.slot === slot);
+    return a ? { label: a.label, icon, cost: `${a.cost} ${energy}`, ability: a, act: () => cmd.useAbility(slot) } : null;
+  };
+  const summon = { tap: null, up: null, down: null, left: null, right: null };
+  summonOrder.forEach((type, i) => {
+    const at = SUMMON_SLOTS[i];
+    if (at) {
+      summon[at] = { label: label(type), icon: SUMMON_ICONS[at], cost: `${game.unitTypes[type].summonCost} ${energy}`,
+        act: () => cmd.summon(type) };
+    }
+  });
+  return [
+    { id: 'raise', name: 'Raise', icon: 'ph-skull', pos: 'top',
+      tap: knows('raise') ? { label: 'Raise dead', mode: 'raise', act: cmd.beginRaise } : null,
+      up: knows('explode') ? { label: 'Corpse Explosion', icon: 'ph-fire', cost: `${game.rules.explodeSoulCost} soul`,
+        mode: 'explode', act: cmd.beginExplode } : null,
+      // Collect only serves Corpse Explosion, so it goes with it.
+      left: knows('explode') ? { label: 'Collect', icon: 'ph-hand-grabbing', mode: 'collect', act: cmd.beginCollect } : null,
+      right: knows('fuse') ? { label: 'Fuse king', icon: 'ph-crown-simple', cost: `${game.rules.fuseSoulCost} soul`,
+        act: cmd.fuse } : null,
+      down: null },
+    { id: 'summon', name: 'Summon', icon: 'ph-ghost', pos: 'left', ...summon },
+    { id: 'order', name: 'Order', icon: 'ph-sword', pos: 'right',
+      tap: { label: 'Attack-move', mode: 'attack-move', act: cmd.beginAttackMove },
+      up: { label: 'Gather', icon: 'ph-arrows-in', act: () => cmd.gather(true) },
+      left: { label: 'Dismiss', icon: 'ph-trash', act: cmd.dismiss },
+      right: null,
+      down: { label: 'Stop', icon: 'ph-hand-palm', act: cmd.stop } },
+    // A campaign's necromancer mends; a match's commander uses its kit (§9.3).
+    { id: 'skill', name: 'Skill', icon: 'ph-sparkle', pos: 'bottom',
+      tap: necromancer ? { label: 'Mend', act: cmd.mend } : kitAbility('BASIC', 'ph-sparkle'),
+      up: necromancer ? null : kitAbility('SIGNATURE', 'ph-lightning'),
+      left: necromancer ? null : kitAbility('UTILITY', 'ph-wind'),
+      right: { label: 'Lay trap', icon: 'ph-warning-diamond', act: cmd.layTrap },
+      down: null },
+  ];
+}
+
+/** The Legion selector's slots (§9.3, §9.5). */
+function selectorSlots() {
+  return {
+    id: 'select', name: 'Legion', icon: 'ph-users-three', pos: null,
+    tap: { label: 'Legion', act: cmd.selectLegion },
+    up: { label: playsNecromancer() ? 'Necromancer' : 'Commander', icon: 'ph-user', act: cmd.selectNecromancer },
+    left: null,
+    right: null,
+    down: { label: 'Clear', icon: 'ph-x-circle', act: cmd.clearSelection },
+  };
+}
+
+const slotsOf = (b) => [b.tap, ...DIRS.map((dir) => b[dir])];
+
+/** Builds the diamond and the selector; a button with nothing to do at all is left out. */
+function buildTouchButtons() {
+  cancelPresses();
+  $('t-actions').replaceChildren(...touchButtons().filter((b) => slotsOf(b).some(Boolean)).map((b) => {
+    const wrap = document.createElement('div');
+    wrap.className = 't-act';
+    wrap.dataset.pos = b.pos;
+    wrap.append(touchButton(b));
+    return wrap;
+  }));
+  $('t-selector').replaceChildren(touchButton(selectorSlots()));
+}
+
+function touchButton(b) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 't-btn';
+  btn.dataset.id = b.id;
+  const icon = document.createElement('i');
+  icon.className = `${b.id === 'select' ? 'ph-fill' : 'ph'} ${b.icon}`;
+  icon.setAttribute('aria-hidden', 'true');
+  const name = document.createElement('span');
+  name.className = 'name';
+  // Summon's tap shows its cost under the icon (§9.3).
+  name.textContent = b.id === 'summon' && b.tap ? b.tap.cost : b.name;
+  btn.append(icon, name);
+  btn.setAttribute('aria-label', `${b.name}: tap for ${b.tap?.label ?? 'nothing'}, hold and drag for more`);
+  btn.slots = b;
+  holdAndDrag(btn, b);
+  return btn;
+}
+
+/** Which side a drag of (dx, dy) from the press picks: the dominant axis, past the dead zone. */
+function sideOf(dx, dy) {
+  if (Math.hypot(dx, dy) < DEADZONE) return null;
+  if (Math.abs(dx) > Math.abs(dy)) return dx > 0 ? 'right' : 'left';
+  return dy > 0 ? 'down' : 'up';
+}
+
+/**
+ * Tap or hold and drag (§9.3): released before 220 ms fires the middle; held, the ring opens, and a
+ * release with a side lit fires that side (an empty side, or none lit, does nothing). A cancel does nothing.
+ */
+function holdAndDrag(btn, b) {
+  let press = null;
+  const close = () => {
+    if (!press) return;
+    clearTimeout(press.timer);
+    press.ring?.remove();
+    btn.classList.remove('pressed');
+    presses.delete(close);
+    press = null;
+  };
+  btn.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    if (press) return;
+    btn.setPointerCapture(e.pointerId);
+    const p = toLayout(e.clientX, e.clientY);
+    press = { id: e.pointerId, x: p.x, y: p.y, picked: null, ring: null };
+    presses.add(close);
+    btn.classList.add('pressed');
+    press.timer = setTimeout(() => {
+      press.ring = openRing(btn, b);
+      navigator.vibrate?.(12);
+    }, HOLD_MS);
+  });
+  btn.addEventListener('pointermove', (e) => {
+    if (!press?.ring || e.pointerId !== press.id) return;
+    const p = toLayout(e.clientX, e.clientY);
+    const side = sideOf(p.x - press.x, p.y - press.y);
+    if (side === press.picked) return;
+    press.picked = side;
+    for (const petal of press.ring.querySelectorAll('.t-petal')) petal.classList.toggle('on', petal.dataset.dir === side);
+  });
+  btn.addEventListener('pointerup', (e) => {
+    if (e.pointerId !== press?.id) return;
+    const { ring, picked } = press;
+    close();
+    const slot = ring ? (picked ? b[picked] : null) : b.tap;
+    slot?.act();
+  });
+  btn.addEventListener('pointercancel', (e) => { if (e.pointerId === press?.id) close(); });
+  btn.addEventListener('contextmenu', (e) => e.preventDefault());
+  // A keyboard's Enter or Space is a tap.
+  btn.addEventListener('click', (e) => { if (e.detail === 0) b.tap?.act(); });
+}
+
+function cancelPresses() {
+  for (const close of [...presses]) close();
+}
+
+/** The ring of four labelled petals round the button, moved inwards as a whole to stay on screen. */
+function openRing(btn, b) {
+  const ring = document.createElement('div');
+  ring.className = 't-ring';
+  const hub = document.createElement('div');
+  hub.className = 'hub';
+  const name = document.createElement('div');
+  name.className = 'label';
+  name.textContent = b.id === 'select' ? btn.querySelector('.name').textContent : b.name;
+  ring.append(hub, name);
+  for (const dir of DIRS) {
+    const slot = b[dir];
+    const petal = document.createElement('div');
+    petal.className = `t-petal${slot ? '' : ' empty'}`;
+    petal.dataset.dir = dir;
+    if (slot) {
+      if (slot.icon) {
+        const i = document.createElement('i');
+        i.className = `ph ${slot.icon}`;
+        i.setAttribute('aria-hidden', 'true');
+        petal.append(i);
+      }
+      const text = document.createElement('span');
+      text.textContent = slot.label;
+      petal.append(text);
+      if (slot.cost) {
+        const cost = document.createElement('small');
+        cost.textContent = slot.cost;
+        petal.append(cost);
+      }
+      if (slot.ability) petal.dataset.ability = slot.ability.id;
+    } else {
+      petal.textContent = 'empty';
+    }
+    ring.append(petal);
+  }
+  const r = layoutRect(btn);
+  let x = r.left + r.width / 2;
+  let y = r.top + r.height / 2;
+  ring.style.left = `${x}px`;
+  ring.style.top = `${y}px`;
+  $('hud').append(ring);
+  // Measure the petals and the label where they fell, and shift the whole ring back inside the screen.
+  const page = viewport();
+  const boxes = [...ring.children].map((el) => layoutRect(el));
+  const left = Math.min(...boxes.map((box) => box.left));
+  const top = Math.min(...boxes.map((box) => box.top));
+  const right = Math.max(...boxes.map((box) => box.left + box.width));
+  const bottom = Math.max(...boxes.map((box) => box.top + box.height));
+  x += Math.max(0, RING_MARGIN - left) - Math.max(0, right - (page.width - RING_MARGIN));
+  y += Math.max(0, RING_MARGIN - top) - Math.max(0, bottom - (page.height - RING_MARGIN));
+  ring.style.left = `${x}px`;
+  ring.style.top = `${y}px`;
+  updateCooling(ring.querySelectorAll('.t-petal[data-ability]'));
+  return ring;
+}
+
+/** How much of an ability's cooldown is left, as a fraction, or 0 when it is ready. */
+function cooldownLeft(id) {
+  const a = game.commander?.abilities?.find((x) => x.id === id);
+  const left = game.you?.cooldowns?.[id] ?? 0;
+  return a && left > 0 ? Math.min(1, left / a.cooldown) : 0;
+}
+
+function updateCooling(elements) {
+  for (const el of elements) {
+    const part = cooldownLeft(el.dataset.ability);
+    el.classList.toggle('cooling', part > 0);
+    el.style.setProperty('--cd', `${part * 100}%`);
+  }
+}
+
+/** Each frame's state on the buttons: lit while one of its modes is on, and a kit ability's cooldown shade. */
+function updateTouchButtons() {
+  for (const btn of document.querySelectorAll('#t-actions .t-btn')) {
+    const b = btn.slots;
+    btn.classList.toggle('lit', slotsOf(b).some((slot) => slot
+      && ((slot.mode && inMode(game.mode, slot.mode)) || (slot.ability && game.mode === `cast:${slot.ability.id}`))));
+    if (b.tap?.ability) btn.dataset.ability = b.tap.ability.id;
+  }
+  updateCooling(document.querySelectorAll('#t-actions .t-btn[data-ability], .t-ring .t-petal[data-ability]'));
 }
 
 // ---------------------------------------------------------------- a match
