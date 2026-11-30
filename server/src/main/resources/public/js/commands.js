@@ -309,12 +309,11 @@ export function beginSameKind() {
 
 const SQUAD_SIZE = 4;  // the summon tapped and this many nearest
 
-/** A summon tapped in Squad: it and its 4 nearest unmarked summons; a marked one alone (§9.5). */
+/**
+ * A summon tapped in Squad: it and its 4 nearest unmarked summons (§9.5). A marked one tapped here
+ * leads its squad too; the other two marked summons are never pulled in.
+ */
 export function selectSquad(unit) {
-  if (isElite(unit)) {
-    selectGroup('squad', [unit]);
-    return;
-  }
   const near = mySummons()
     .filter((u) => u.id !== unit.id && !isElite(u))
     .sort((a, b) => Math.hypot(a.x - unit.x, a.y - unit.y) - Math.hypot(b.x - unit.x, b.y - unit.y) || a.id - b.id)
