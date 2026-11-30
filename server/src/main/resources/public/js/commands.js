@@ -293,9 +293,16 @@ function selectGroup(kind, units) {
   game.selectedAs = { kind, ids: new Set(game.selection) };
 }
 
-/** The legion, leaving its three marked summons out (controls.md §9.5). */
+/**
+ * The legion, leaving its three marked summons out (controls.md §9.5). Chosen again while the
+ * legion is still the selection, it takes every summon, the marked three included.
+ */
 export function selectLegion() {
-  selectGroup('legion', mySummons().filter((u) => !isElite(u)));
+  const as = game.selectedAs;
+  const legionHeld = as?.kind === 'legion' && as.ids.size === game.selection.size
+    && [...game.selection].every((id) => as.ids.has(id));
+  if (legionHeld) selectGroup('all', mySummons());
+  else selectGroup('legion', mySummons().filter((u) => !isElite(u)));
 }
 
 /** Squad and Same kind wait for a tap on a summon; choosing one again leaves it. */

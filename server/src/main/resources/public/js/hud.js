@@ -749,6 +749,7 @@ function foldIntro() {
 
 const GROUP_WHO = {
   legion: ['ph-users-three', 'Legion'],
+  all: ['ph-users-three', 'All'],
   squad: ['ph-users-four', 'Squad'],
   'same-kind': ['ph-copy', 'Same kind'],
 };
@@ -1114,6 +1115,7 @@ function updateTouchButtons() {
 /** The selector's label: the current choice (§9.5). */
 const SELECTOR_NAMES = {
   legion: 'Legion',
+  all: 'All',
   squad: 'Squad',
   'same-kind': 'Same kind',
   get necromancer() { return playsNecromancer() ? 'Necro' : 'Commander'; },
