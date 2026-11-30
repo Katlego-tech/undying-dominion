@@ -8,9 +8,10 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
-  <!-- Phosphor icons for the phone HUD (docs/design/controls.md §9). -->
-  <link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css">
-  <link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/fill/style.css">
+  <!-- Phosphor icons for the phone HUD (docs/design/controls.md §9): @phosphor-icons/web 2.1.1, served
+       from here (vendor/phosphor, MIT) so a phone on a local network needs no internet for them. -->
+  <link rel="stylesheet" href="vendor/phosphor/regular.css">
+  <link rel="stylesheet" href="vendor/phosphor/fill.css">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -122,6 +123,7 @@
         <div class="t-meter t-ossuary" id="t-ossuary" hidden><i class="ph ph-archive" aria-hidden="true"></i><span class="tag">Ossuary</span><span class="pips" id="t-pips"></span><span class="num" id="t-ossuary-num">0/0</span></div>
       </div>
     </div>
+    <div class="t-statuses touch-hud" id="t-statuses" aria-label="Your statuses" hidden></div>
     <button type="button" class="t-tracker touch-hud" id="t-tracker" hidden>
       <span class="ring" id="t-ring" aria-hidden="true"></span><i class="ph ph-check" id="t-done" aria-hidden="true" hidden></i><span class="frac" id="t-frac"></span><span class="clock" id="t-clock" hidden></span>
     </button>

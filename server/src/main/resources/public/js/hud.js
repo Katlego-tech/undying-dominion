@@ -263,23 +263,29 @@ function updateKitBar(alive) {
   }
 }
 
-/** A chip per status on your own commander: family colour, name and whole seconds. */
+/** Your commander's statuses: in the command panel, and on touch under the three bars. */
 function updateStatuses() {
   const statuses = myNecromancer()?.statuses ?? [];
   const box = $('my-statuses');
   const key = statuses.map((s) => `${s.id}${Math.ceil(s.for)}`).join();
   if (box.dataset.key === key) return;
   box.dataset.key = key;
-  box.replaceChildren(...statuses.map((s) => {
-    const id = s.id.toUpperCase();
-    const chip = document.createElement('span');
-    chip.className = `status-chip ${familyOf(id)}`;
-    chip.append(`${statusName(id)} `);
-    const secs = document.createElement('span');
-    secs.textContent = `${Math.ceil(s.for)}s`;
-    chip.append(secs);
-    return chip;
-  }));
+  // On touch the same chips sit in one row under the three bars, only while there is one (§9.1).
+  $('t-statuses').hidden = statuses.length === 0;
+  $('t-statuses').replaceChildren(...statuses.map(statusChip));
+  box.replaceChildren(...statuses.map(statusChip));
+}
+
+/** A chip for one status on your own commander: its family colour, name and whole seconds. */
+function statusChip(s) {
+  const id = s.id.toUpperCase();
+  const chip = document.createElement('span');
+  chip.className = `status-chip ${familyOf(id)}`;
+  chip.append(`${statusName(id)} `);
+  const secs = document.createElement('span');
+  secs.textContent = `${Math.ceil(s.for)}s`;
+  chip.append(secs);
+  return chip;
 }
 
 /** While fallen in the free-for-all: who you'll rise as, and the button to pick another. */
@@ -837,12 +843,18 @@ const HOLD_MS = 220;   // a press held this long opens the ring
 const DEADZONE = 22;   // the finger moves this far from where it pressed before a side is picked
 const DIRS = ['up', 'down', 'left', 'right'];
 /**
- * Summon's slots, by the commander's summon order (cheapest first): the tap, then right, left and up.
- * For the necromancer that is §9.3's Skeleton Warrior, Grave Warden, Skeleton Archer and Lich; another
- * commander's retinue fills the same slots in the same order.
+ * Summon's slots (§9.3): each of the necromancer's four types has its own, kept even while the chapter
+ * hasn't taught it (an empty petal), and its icon goes with it. Any other type a commander can summon
+ * fills the slots left free, cheapest first, the tap first.
  */
-const SUMMON_SLOTS = ['tap', 'right', 'left', 'up', 'down'];
-const SUMMON_ICONS = { right: 'ph-shield', left: 'ph-arrow-up-right', up: 'ph-magic-wand', down: 'ph-ghost' };
+const SUMMON_HOME = {
+  SKELETON_WARRIOR: { at: 'tap', icon: 'ph-ghost' },
+  LICH: { at: 'up', icon: 'ph-magic-wand' },
+  SKELETON_ARCHER: { at: 'left', icon: 'ph-arrow-up-right' },
+  GRAVE_WARDEN: { at: 'right', icon: 'ph-shield' },
+};
+const SUMMON_FREE = ['tap', 'right', 'left', 'up', 'down'];
+const SUMMON_ICON = 'ph-ghost';
 const RING_MARGIN = 6;
 
 /** The presses in progress, by button, so a lost window can let go of all of them. */
@@ -862,13 +874,25 @@ function touchButtons() {
     return a ? { label: a.label, icon, cost: `${a.cost} ${energy}`, ability: a, act: () => cmd.useAbility(slot) } : null;
   };
   const summon = { tap: null, up: null, down: null, left: null, right: null };
-  summonOrder.forEach((type, i) => {
-    const at = SUMMON_SLOTS[i];
-    if (at) {
-      summon[at] = { label: label(type), icon: SUMMON_ICONS[at], cost: `${game.unitTypes[type].summonCost} ${energy}`,
-        act: () => cmd.summon(type) };
+  const slotFor = (type, icon) => ({ label: label(type), icon, cost: `${game.unitTypes[type].summonCost} ${energy}`,
+    act: () => cmd.summon(type) });
+  // The four home types this commander answers to hold their slots, taught yet or not.
+  const answers = retinue();
+  const taken = new Set();
+  for (const [type, home] of Object.entries(SUMMON_HOME)) {
+    if (game.unitTypes[type]?.summonCost >= 0 && (!answers || answers.has(type))) taken.add(home.at);
+  }
+  for (const type of summonOrder) {
+    const home = SUMMON_HOME[type];
+    if (home) {
+      summon[home.at] = slotFor(type, home.icon);
+    } else {
+      const at = SUMMON_FREE.find((slot) => !taken.has(slot));
+      if (!at) continue;
+      taken.add(at);
+      summon[at] = slotFor(type, SUMMON_ICON);
     }
-  });
+  }
   return [
     { id: 'raise', name: 'Raise', icon: 'ph-skull', pos: 'top',
       tap: knows('raise') ? { label: 'Raise dead', mode: 'raise', act: cmd.beginRaise } : null,
@@ -1083,7 +1107,8 @@ function updateTouchButtons() {
   }
   updateCooling(document.querySelectorAll('#t-actions .t-btn[data-ability], .t-ring .t-petal[data-ability]'));
   const selector = document.querySelector('#t-selector .t-btn .name');
-  if (selector) selector.textContent = SELECTOR_NAMES[game.mode] ?? SELECTOR_NAMES[groupKind()] ?? 'Legion';
+  // The last group chosen, until a selection by hand or Clear replaces it.
+  if (selector) selector.textContent = SELECTOR_NAMES[game.mode] ?? SELECTOR_NAMES[game.selectedAs?.kind] ?? 'Legion';
 }
 
 /** The selector's label: the current choice (§9.5). */

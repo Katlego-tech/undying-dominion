@@ -343,7 +343,12 @@ export function clearSelection() {
 
 export function selectNecromancer() {
   const necromancer = myNecromancer();
-  selectGroup('necromancer', necromancer ? [necromancer] : []);
+  if (necromancer) {
+    selectGroup('necromancer', [necromancer]);
+    return;
+  }
+  // Fallen: nothing to pick, and the selector keeps the group it last showed.
+  game.selection.clear();
 }
 
 // ---------------------------------------------------------------- a commander's abilities

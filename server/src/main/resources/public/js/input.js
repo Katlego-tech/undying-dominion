@@ -275,6 +275,8 @@ export function createInput(canvas, minimap, renderer) {
   function finishDrag(now) {
     const { sx0, sy0, sx1, sy1, additive } = game.drag;
     game.drag = null;
+    // A click, shift-click or box is chosen by hand, not as a named group.
+    game.selectedAs = null;
     if (!additive) game.selection.clear();
 
     if (Math.abs(sx1 - sx0) < 5 && Math.abs(sy1 - sy0) < 5) {
@@ -335,32 +337,65 @@ export function createInput(canvas, minimap, renderer) {
     document.body.classList.add('touch');
     canvas.setPointerCapture(e.pointerId);
     const p = at(e);
+    // A press on the left half may become the floating stick (controls.md §9.2), but only while no
+    // stick is walking or waiting. Until it moves it is kept apart from the world's fingers, so it is
+    // never half of a pinch, and a finger on the right half meanwhile pans or taps on its own.
+    if (stickFinger === null && stickPress === null && canWalk()
+        && p.x < renderer.viewport().width / 2 && p.y > WALK_ZONE_TOP) {
+      stickPress = { id: e.pointerId, x: p.x, y: p.y };
+      stickPress.timer = setTimeout(holdStickPress, HOLD_MS);
+      return;
+    }
     fingers.set(e.pointerId, p);
     if (fingers.size === 2) {
       clearTimeout(gesture?.timer);
       game.drag = null;
-      hideStick();
       beginPinch();
       return;
     }
     if (fingers.size > 2) return;
-    // A press on the left half may become the floating stick (controls.md §9.2); it shows at once.
-    const left = !game.paused && !!game.map && p.x < renderer.viewport().width / 2 && p.y > WALK_ZONE_TOP;
-    gesture = { kind: 'press', x0: p.x, y0: p.y, camX: game.camera.x, camY: game.camera.y, left };
-    if (left) showStick(p.x, p.y);
+    gesture = { kind: 'press', x0: p.x, y0: p.y, camX: game.camera.x, camY: game.camera.y };
     gesture.timer = setTimeout(() => {
       if (gesture?.kind !== 'press') return;
-      hideStick();
-      gesture.kind = 'hold';
-      game.drag = { sx0: gesture.x0, sy0: gesture.y0, sx1: gesture.x0, sy1: gesture.y0, additive: false };
-      navigator.vibrate?.(12);
+      beginHold();
     }, HOLD_MS);
   });
+
+  /** A press held still: box-select from where it landed (§7). */
+  function beginHold() {
+    gesture.kind = 'hold';
+    game.drag = { sx0: gesture.x0, sy0: gesture.y0, sx1: gesture.x0, sy1: gesture.y0, additive: false };
+    navigator.vibrate?.(12);
+  }
+
+  /**
+   * A stick press held still: it was never a walk, so it becomes the world's press and hold, as
+   * anywhere else; if other fingers are already busy on the world, it is let go.
+   */
+  function holdStickPress() {
+    const press = stickPress;
+    stickPress = null;
+    if (fingers.size > 0) return;
+    fingers.set(press.id, { x: press.x, y: press.y });
+    gesture = { kind: 'press', x0: press.x, y0: press.y, camX: game.camera.x, camY: game.camera.y };
+    beginHold();
+  }
 
   canvas.addEventListener('pointermove', (e) => {
     if (e.pointerType !== 'touch') return;
     if (e.pointerId === stickFinger) {
       steer(at(e));
+      return;
+    }
+    if (e.pointerId === stickPress?.id) {
+      // Past the tap's slop it walks: only now does the ring show, where the thumb landed.
+      const p = at(e);
+      if (Math.hypot(p.x - stickPress.x, p.y - stickPress.y) <= TAP_SLOP) return;
+      clearTimeout(stickPress.timer);
+      stickFinger = stickPress.id;
+      showStick(stickPress.x, stickPress.y);
+      stickPress = null;
+      steer(p);
       return;
     }
     if (!fingers.has(e.pointerId)) return;
@@ -380,15 +415,6 @@ export function createInput(canvas, minimap, renderer) {
       return;
     }
     const moved = Math.hypot(p.x - gesture.x0, p.y - gesture.y0) > TAP_SLOP;
-    if (gesture.kind === 'press' && moved && gesture.left) {
-      // The left half's drag walks: the finger leaves the world's gestures, so the other thumb can pan or tap.
-      clearTimeout(gesture.timer);
-      fingers.delete(e.pointerId);
-      gesture = null;
-      stickFinger = e.pointerId;
-      steer(p);
-      return;
-    }
     if (gesture.kind === 'press' && moved) {
       clearTimeout(gesture.timer);
       gesture.kind = 'pan';
@@ -411,9 +437,16 @@ export function createInput(canvas, minimap, renderer) {
       release();
       return;
     }
+    if (e.pointerId === stickPress?.id) {
+      // Lifted without walking: a tap, unless the world's fingers are busy with something else.
+      const press = stickPress;
+      clearTimeout(press.timer);
+      stickPress = null;
+      if (e.type !== 'pointercancel' && fingers.size === 0) tap(press.x, press.y);
+      return;
+    }
     if (!fingers.has(e.pointerId)) return;
     const was = gesture;
-    if (was?.left) hideStick();
     fingers.delete(e.pointerId);
     if (fingers.size > 0) {
       // Lifting one finger of a pinch ends it without the other finger turning into a tap.
@@ -439,6 +472,7 @@ export function createInput(canvas, minimap, renderer) {
         const { tx, ty } = tileAt(was.x0, was.y0);
         const unit = unitAtTile(tx, ty);
         if (unit && isMine(unit)) {
+          game.selectedAs = null;
           if (game.selection.has(unit.id)) game.selection.delete(unit.id);
           else game.selection.add(unit.id);
         }
@@ -495,6 +529,7 @@ export function createInput(canvas, minimap, renderer) {
       if (double) {
         selectSameTypeOnScreen(unit);
       } else {
+        game.selectedAs = null;
         game.selection.clear();
         game.selection.add(unit.id);
       }
@@ -509,8 +544,22 @@ export function createInput(canvas, minimap, renderer) {
   // lands on the left half, its knob follows up to 32 px, and it goes on release.
   const stickEl = document.getElementById('stick');
   const knob = document.getElementById('stick-knob');
-  let stickFinger = null;
+  let stickFinger = null;  // the finger walking the necromancer
+  let stickPress = null;   // {id, x, y, timer}: a left-half press that walks once it moves past TAP_SLOP
   let stickAt = null;
+
+  /** The stick walks only while actually playing: not paused, in a lobby, out, or on the results. */
+  function canWalk() {
+    const body = document.body.classList;
+    return !!game.map && !game.paused && !['lobby', 'out', 'over', 'results'].some((c) => body.contains(c));
+  }
+
+  /** Lets go of the stick and any press that might have become it. */
+  function stopWalking() {
+    if (stickPress) clearTimeout(stickPress.timer);
+    stickPress = null;
+    if (stickFinger !== null) release();
+  }
 
   function showStick(x, y) {
     stickAt = { x, y };
@@ -551,8 +600,8 @@ export function createInput(canvas, minimap, renderer) {
   }
 
   // A thumb lost to another app or tab must not leave the necromancer walking.
-  window.addEventListener('blur', () => { if (stickFinger !== null) release(); });
-  document.addEventListener('visibilitychange', () => { if (document.hidden && stickFinger !== null) release(); });
+  window.addEventListener('blur', stopWalking);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) stopWalking(); });
 
   // On touch the hint is the way back: from Corpse Explosion's target to its picker, or out of a mode.
   document.getElementById('mode-hint').addEventListener('click', (e) => {
@@ -641,7 +690,7 @@ export function createInput(canvas, minimap, renderer) {
       case 'escape':
         if (game.mode?.startsWith('explode')) cmd.explodeBack();
         else if (game.mode) cmd.setMode(null);
-        else game.selection.clear();
+        else cmd.clearSelection();
         break;
       default: break;
     }
@@ -667,11 +716,12 @@ export function createInput(canvas, minimap, renderer) {
     if (game.paused) {
       // Orders held through a pause would all land at once on resume, so drop them.
       held.clear();
-      if (stickFinger !== null) release();
+      stopWalking();
       walkTarget = null;
       gatheredTo = null;
       return;
     }
+    if (!canWalk()) stopWalking();
     if (game.map) {
       walk();
       gather();

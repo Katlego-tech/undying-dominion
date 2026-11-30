@@ -1512,3 +1512,25 @@ body.touch #paused .paused-hint { display: none; }
   position: absolute; left: -60px; width: 120px; top: -112px; text-align: center;
   font: 500 10px/1 var(--ui); color: var(--t-bone-dim); letter-spacing: 0.06em; text-transform: uppercase;
 }
+
+/* Touch: your own statuses in one row of small chips under the three bars, only while there is one
+   (§9.1); a buff in teal, not gold. */
+.t-statuses {
+  position: absolute; left: 12px; top: 46px; max-width: 320px;
+  display: flex; flex-wrap: nowrap; gap: 4px; overflow: hidden;
+  filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.8)); pointer-events: none !important;
+}
+.t-statuses .status-chip {
+  flex: none; height: 16px; padding: 0 6px 0 5px; gap: 4px;
+  font: 500 9.5px/14px var(--ui); background: rgb(14 13 19 / 0.45);
+}
+.t-statuses .status-chip::before { width: 5px; height: 5px; }
+.t-statuses .status-chip.buff { color: var(--soul); }
+
+/* Touch: Corpse Explosion's hint and the corpse picker in violet, no orange or gold. */
+body.touch #mode-hint.ember { background: rgba(76, 29, 149, 0.82); border-color: var(--violet); }
+body.touch #mode-hint .go { background: var(--violet); color: #1e1038; }
+body.touch .corpse-picker h3, body.touch .corpse-card .blast { color: var(--violet); }
+body.touch .corpse-picker header .stage { border-color: rgba(167, 139, 250, 0.5); color: var(--violet); }
+body.touch .corpse-card.strongest { border-color: rgba(167, 139, 250, 0.7); box-shadow: 0 0 16px rgba(167, 139, 250, 0.18); }
+body.touch .corpse-card:hover, body.touch .corpse-card:focus-visible { border-color: var(--violet); background: rgba(167, 139, 250, 0.14); }

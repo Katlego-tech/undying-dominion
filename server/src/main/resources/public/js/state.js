@@ -161,6 +161,7 @@ export function corpseNear(tx, ty) {
 export const ELITE_FROM = 6;
 export const ELITE_COUNT = 3;
 let elitesAt = -1;
+let elitesOf = null;  // the units map they were worked out from: a new chapter brings a new one
 let eliteIds = new Set();
 
 /** Your summons: every unit of yours but the necromancer (or commander). */
@@ -174,8 +175,9 @@ export function mySummons() {
  * to the lower id (the one raised first). Worked out again for every snapshot; empty below six.
  */
 export function elites() {
-  if (elitesAt === game.tick && game.units.size) return eliteIds;
+  if (elitesAt === game.tick && elitesOf === game.units) return eliteIds;
   elitesAt = game.tick;
+  elitesOf = game.units;
   const summons = mySummons();
   const hp = (u) => game.unitTypes[u.type]?.maxHp ?? 0;
   eliteIds = new Set(summons.length < ELITE_FROM ? [] : summons
@@ -216,7 +218,6 @@ export function resetWorld() {
   game.selectedAs = null;
   game.mode = null;
   game.explodeHand = null;
-  elitesAt = -1;
 }
 
 // ---------------------------------------------------------------- landscape only
