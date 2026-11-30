@@ -244,6 +244,111 @@ class ChapterRunTest {
         assertEquals(ChapterRun.Outcome.WON, run.outcome(), "only the enemy's boss counts");
     }
 
+    // ------------------------------------------------------------------ the goal as numbers (controls.md §9.4)
+
+    @Test
+    void aClearingGoalCountsTheSlainAndGrowsWhenAWaveLands() throws IOException {
+        Trigger wave = new Trigger(Trigger.When.AT_SECOND, 1, null, 0,
+                List.of(new Spawn("TEST_RAT", 2, new int[] {11, 1, 18, 10}, List.of())), List.of());
+        Chapter clearing = clearing(List.of(wave));
+        GameEngine engine = engineFor(clearing);
+        ChapterRun run = new ChapterRun(clearing, engine, new Random(2));
+        assertEquals(new ChapterRun.Goal(Objective.Kind.CLEAR_ALL, 0, 8), run.goal());
+
+        engine.getUnits().stream().filter(u -> u.getOwnerId() == Unit.NEUTRAL).limit(3).forEach(u -> u.takeDamage(1000, 9));
+        engine.tick();
+        run.update();
+        assertEquals(new ChapterRun.Goal(Objective.Kind.CLEAR_ALL, 3, 8), run.goal(), "three slain of eight");
+
+        for (int i = 0; i < 10; i++) {
+            engine.tick();
+            run.update();
+        }
+        assertEquals(new ChapterRun.Goal(Objective.Kind.CLEAR_ALL, 3, 10), run.goal(), "the wave's two rats join the count");
+    }
+
+    @Test
+    void aKillCountGoalStopsAtItsCount() throws IOException {
+        Chapter yard = campaign.chapters().get(0);
+        Chapter cull = new Chapter("cull", "The Cull", "A test", yard.mapFile(), yard.startArea(), 90, List.of(),
+                new Objective(Objective.Kind.KILL_COUNT, "Slay two rats", null, 2, 0),
+                List.of(new Spawn("TEST_RAT", 5, new int[] {11, 1, 18, 10}, List.of())), List.of(), List.of(), 0);
+        GameEngine engine = engineFor(cull);
+        ChapterRun run = new ChapterRun(cull, engine, new Random(2));
+        assertEquals(new ChapterRun.Goal(Objective.Kind.KILL_COUNT, 0, 2), run.goal());
+
+        engine.getUnits().stream().filter(u -> u.getOwnerId() == Unit.NEUTRAL).limit(3).forEach(u -> u.takeDamage(1000, 9));
+        engine.tick();
+        run.update();
+        assertEquals(new ChapterRun.Goal(Objective.Kind.KILL_COUNT, 2, 2), run.goal(), "three slain, but the goal is two");
+    }
+
+    @Test
+    void aBossGoalIsNoneOfOneUntilTheBossIsSlain() throws IOException {
+        Chapter yard = campaign.chapters().get(0);
+        GameEngine engine = engineFor(yard);
+        ChapterRun run = new ChapterRun(yard, engine, new Random(2));
+        engine.tick();
+        run.update();
+        assertEquals(new ChapterRun.Goal(Objective.Kind.KILL_BOSS, 0, 1), run.goal());
+
+        engine.getUnits().stream().filter(u -> u.getType().name().equals("TEST_WARDEN")).forEach(u -> u.takeDamage(10_000, 9));
+        engine.tick();
+        run.update();
+        assertEquals(new ChapterRun.Goal(Objective.Kind.KILL_BOSS, 1, 1), run.goal());
+    }
+
+    @Test
+    void aSurvivalGoalCountsTheSecondsHeld() throws IOException {
+        Chapter hall = campaign.chapters().get(1);
+        GameEngine engine = engineFor(hall);
+        ChapterRun run = new ChapterRun(hall, engine, new Random(2));
+        assertEquals(new ChapterRun.Goal(Objective.Kind.SURVIVE, 0, 3), run.goal());
+        for (int i = 0; i < 10; i++) {
+            engine.tick();
+            run.update();
+        }
+        assertEquals(new ChapterRun.Goal(Objective.Kind.SURVIVE, 1, 3), run.goal(), "one second held of three");
+        for (int i = 0; i < 40; i++) engine.tick();
+        assertEquals(new ChapterRun.Goal(Objective.Kind.SURVIVE, 3, 3), run.goal(), "never more than the goal");
+    }
+
+    @Test
+    void theClockIsCountedOnlyWhenTheChapterHasATimeLimit() throws IOException {
+        Chapter hall = campaign.chapters().get(1);
+        GameEngine engine = engineFor(hall);
+        ChapterRun untimed = new ChapterRun(hall, engine, new Random(2));
+        assertEquals(java.util.OptionalInt.empty(), untimed.timeLeft());
+
+        Chapter timed = new Chapter("timed", "Timed", "", hall.mapFile(), hall.startArea(), 80, List.of(),
+                new Objective(Objective.Kind.SURVIVE, "Hold", null, 0, 600), List.of(), List.of(), List.of(), 90);
+        GameEngine second = engineFor(hall);
+        ChapterRun run = new ChapterRun(timed, second, new Random(2));
+        assertEquals(java.util.OptionalInt.of(90), run.timeLeft());
+        for (int i = 0; i < 25; i++) second.tick();
+        assertEquals(java.util.OptionalInt.of(88), run.timeLeft(), "two whole seconds gone");
+    }
+
+    @Test
+    void theStoryStatusCarriesTheGoalAndTheClockOnlyWithATimeLimit() throws IOException {
+        Chapter hall = campaign.chapters().get(1);
+        Chapter timed = new Chapter("timed", "Timed", "", hall.mapFile(), hall.startArea(), 80, List.of(),
+                new Objective(Objective.Kind.SURVIVE, "Hold", null, 0, 600), List.of(), List.of(), List.of(), 90);
+        org.json.JSONObject story = StoryDirector.putGoal(new org.json.JSONObject(),
+                new ChapterRun(timed, engineFor(hall), new Random(2)));
+        org.json.JSONObject goal = story.getJSONObject("goal");
+        assertEquals("SURVIVE", goal.getString("kind"));
+        assertEquals(0, goal.getInt("done"));
+        assertEquals(600, goal.getInt("of"));
+        assertEquals(90, story.getInt("timeLeft"));
+        assertEquals(90, story.getInt("timeLimit"));
+
+        org.json.JSONObject untimed = StoryDirector.putGoal(new org.json.JSONObject(),
+                new ChapterRun(hall, engineFor(hall), new Random(2)));
+        assertTrue(untimed.has("goal"));
+        assertTrue(!untimed.has("timeLeft") && !untimed.has("timeLimit"), "no limit, no clock");
+    }
+
     private static final java.util.Comparator<Position> BY_TILE =
             java.util.Comparator.comparingInt(Position::y).thenComparingInt(Position::x);
 

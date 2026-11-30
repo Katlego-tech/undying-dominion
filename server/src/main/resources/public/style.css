@@ -411,90 +411,9 @@ body.touch .desk-only { display: none; }
 /* Always, so even the first touch on a touch laptop isn't taken as a page pan. */
 #world { touch-action: none; }
 
-/* Q, E and Esc for thumbs: a column above the stick. */
-.chips {
-  position: absolute;
-  left: 12px;
-  bottom: 160px;
-  width: 128px;
-  flex-direction: column;
-  gap: 6px;
-}
-.chip {
-  padding: 0 12px;
-  height: 36px;
-  border-radius: 99px;
-  border: 1px solid rgba(232, 226, 208, 0.16);
-  background: rgba(255, 255, 255, 0.04);
-  color: var(--bone-dim);
-  font: 500 12px var(--ui);
-}
-.chip:active { border-color: var(--soul); color: var(--bone); }
-
-/* The thumb stick: a bone ring the knob rides inside, lit soul-teal while a thumb is on it. */
-.stick {
-  position: absolute;
-  left: 16px;
-  bottom: 20px;
-  width: 128px;
-  height: 128px;
-  border-radius: 50%;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid rgba(232, 226, 208, 0.18);
-  background: radial-gradient(circle, rgba(14, 12, 18, 0.35) 0%, rgba(14, 12, 18, 0.7) 70%);
-  touch-action: none;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
-}
-.stick::before {
-  content: "";
-  position: absolute;
-  inset: 22px;
-  border-radius: 50%;
-  border: 1px dashed rgba(232, 226, 208, 0.12);
-}
-.stick-knob {
-  width: 52px;
-  height: 52px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 35% 30%, #f4efe1, var(--bone) 45%, #8f887a);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55);
-  pointer-events: none;
-}
-.stick.engaged { border-color: var(--soul); box-shadow: 0 0 24px rgba(94, 234, 212, 0.25); }
-.stick.engaged .stick-knob { box-shadow: 0 0 0 3px rgba(94, 234, 212, 0.35), 0 4px 14px rgba(0, 0, 0, 0.55); }
-
 body.touch .mode-hint, body.touch .camera-hint { pointer-events: auto; cursor: pointer; }
-body.touch .cmd .key { display: none; }
-/* The stick and chips hold the bottom-left corner, so notices rise above them. */
-body.touch .notices { bottom: 300px; }
 
 @media (max-width: 900px) {
-  body.touch .card { top: 10px; left: 10px; width: calc(50vw - 15px); padding: 8px 10px; }
-  body.touch .card .bar { margin-top: 6px; }
-  body.touch .soul { top: 10px; right: 10px; left: auto; width: calc(50vw - 15px); padding: 8px 10px; }
-  body.touch .soul-row, body.touch .legion-row { gap: 8px; }
-  body.touch .soul .label { font-size: 10px; letter-spacing: 0.08em; }
-  body.touch #minimap { top: 86px; bottom: auto; right: 10px; width: 120px; height: 80px; }
-  body.touch .objective { top: 86px; left: 10px; width: calc(100vw - 150px); padding: 6px 10px; }
-  body.touch .notices { top: 86px; bottom: auto; left: 10px; width: calc(100vw - 150px); }
-  /* In a campaign the objective takes the top-left slot, and notices go under it. */
-  body.touch #objective:not([hidden]) ~ .notices { top: 160px; }
-  body.touch .command {
-    left: 156px;
-    right: 10px;
-    bottom: 10px;
-    padding: 8px;
-    gap: 6px;
-  }
-  body.touch .command .buttons { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
-  body.touch .command .buttons::-webkit-scrollbar { display: none; }
-  body.touch .cmd { flex: none; min-width: 0; min-height: 44px; padding: 6px 10px; align-content: center; }
-  body.touch .selection { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  body.touch .mode-hint { bottom: auto; top: 176px; width: calc(100vw - 20px); text-align: center; }
-  /* Under the mode pill, so both can show at once. */
-  body.touch .camera-hint { right: auto; left: 50%; transform: translateX(-50%); bottom: auto; top: 222px; white-space: nowrap; }
-  body.touch .stick { bottom: 16px; left: 12px; }
 }
 
 /* ---------------------------------------------------------------- campaign */
@@ -788,54 +707,9 @@ body.phone .kit-blurb { margin-bottom: 8px; font-size: 12px; }
 body.phone .kit-stats { margin-bottom: 10px; padding: 5px 0; }
 body.phone .kit-card .rise { position: sticky; bottom: 0; margin-top: 12px; box-shadow: 0 0 0 12px rgb(14, 12, 18); }
 
-/* Play: a slim strip across the top, stick bottom-left, abilities round the bottom-right corner,
-   and the command panel between them. */
 /* The phone layout stands on its own: many phones are wider than 900 px in landscape (a Pixel 7 is
    914), so nothing here may lean on the narrow-screen rules above. */
 body.phone.touch .scores { display: none; }
-body.phone.touch .soul { transform: none; min-width: 0; }
-body.phone.touch .command { transform: none; max-width: none; min-width: 0; }
-body.phone.touch .command .buttons { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
-body.phone.touch .command .buttons::-webkit-scrollbar { display: none; }
-body.phone.touch .cmd { flex: none; min-width: 0; align-content: center; }
-body.phone.touch .camera-hint { right: auto; bottom: auto; left: 50%; transform: translateX(-50%); white-space: nowrap; }
-body.phone.touch .card { top: 8px; left: 8px; width: 190px; padding: 6px 10px; }
-body.phone.touch .card .bar { margin-top: 4px; }
-body.phone.touch .card .caption { display: none; }
-body.phone.touch .soul { top: 8px; left: 206px; right: auto; width: 250px; padding: 6px 10px; }
-body.phone.touch .soul .legion-row { margin-top: 2px; }
-body.phone.touch #minimap { top: 8px; right: 8px; bottom: auto; width: 108px; height: 72px; }
-body.phone.touch .objective { top: 60px; left: 8px; width: 260px; }
-body.phone.touch .notices { top: 88px; bottom: auto; left: auto; right: 8px; width: 250px; }
-body.phone.touch .notice { padding: 5px 10px; font-size: 12px; }
-body.phone.touch .mode-hint { top: 60px; bottom: auto; left: 50%; transform: translateX(-50%); width: max-content; max-width: 400px; font-size: 12px; }
-body.phone.touch .camera-hint { top: 92px; }
-body.phone.touch .stick { left: 12px; bottom: 12px; width: 112px; height: 112px; }
-body.phone.touch .stick-knob { width: 46px; height: 46px; }
-body.phone.touch .chips { left: 134px; bottom: 12px; width: 104px; }
-body.phone.touch .chip { height: 32px; }
-body.phone.touch .command { left: 248px; right: 178px; bottom: 8px; padding: 6px; gap: 5px; }
-body.phone.touch .command .selection { display: none; }
-body.phone.touch .cmd { min-height: 38px; padding: 4px 9px; }
-body.phone.touch .status-chip { font-size: 10px; line-height: 14px; }
-
-body.phone.touch .kit-bar.thumbs { display: block; position: absolute; right: 10px; bottom: 10px; width: 156px; height: 150px; }
-body.phone.touch .thumbs .ability { position: absolute; display: grid; place-content: center; width: 60px; height: 60px;
-  padding: 0; border-radius: 50%; text-align: center; background: rgba(14, 12, 18, 0.82); border-width: 1.5px; }
-/* The basic, used most, sits under the thumb in the corner; the others reach left and up. */
-body.phone.touch .thumbs .basic { right: 0; bottom: 0; width: 70px; height: 70px; }
-body.phone.touch .thumbs .utility { right: 82px; bottom: 2px; }
-body.phone.touch .thumbs .signature { right: 4px; bottom: 82px; }
-body.phone.touch .thumbs .ability > span:nth-child(3) { font-size: 10px; line-height: 1.15; padding: 0 5px; }
-body.touch .thumbs .ability .slot, body.touch .thumbs .ability .range,
-body.phone.touch .thumbs .ability .key, body.phone.touch .thumbs .ability .why { display: none; }
-body.phone.touch .thumbs .ability .cost { font-size: 10px; }
-/* A long name takes two smaller lines, so it stays inside its round button. */
-body.phone.touch .thumbs .ability.long > span:nth-child(3) { font-size: 8.5px; max-width: 56px; justify-self: center; }
-body.phone.touch .thumbs .ability.blocked .cost { display: block; color: var(--blood); }
-body.phone.touch .thumbs .ability.cooling > :not(.secs) { opacity: 0; }
-body.phone.touch .thumbs .ability.passive { display: none; }
-
 /* The real form: one element that is the plain name box in a campaign and the picker in the free-for-all. */
 .pick-stage .howto, .pick-stage #join-button { display: none; }
 .pick-stage .tagline b { color: var(--bone); }
@@ -872,7 +746,7 @@ body.phone.touch .thumbs .ability.passive { display: none; }
 #hud .bar { background: rgba(255, 255, 255, 0.14); }
 #hud .pause-button { border-color: var(--hud-edge); color: var(--hud-dim); }
 
-#hud .cmd, #hud .ability, #hud .chip {
+#hud .cmd, #hud .ability {
   background: var(--hud-fill);
   border-color: var(--hud-edge);
   color: var(--hud-text);
@@ -887,25 +761,12 @@ body.phone.touch .thumbs .ability.passive { display: none; }
   background: rgba(94, 234, 212, 0.24);
   border-color: var(--soul);
 }
-#hud .chip:active { border-color: var(--soul); }
 #hud .cmd .key, #hud .ability .key, #hud .ability .slot { color: var(--hud-faint); }
 #hud .ability.signature .slot { color: rgba(251, 191, 36, 0.75); }
 #hud .ability.blocked { background: rgba(206, 211, 220, 0.08); }
 #hud .ability.passive { background: transparent; border-color: rgba(255, 255, 255, 0.24); }
 
-#hud .stick {
-  border-color: rgba(255, 255, 255, 0.32);
-  background: radial-gradient(circle, rgba(206, 211, 220, 0.08) 0%, rgba(206, 211, 220, 0.2) 70%);
-}
-#hud .stick.engaged { border-color: var(--soul); }
-#hud .stick::before { border-color: rgba(255, 255, 255, 0.18); }
-#hud .stick-knob { background: radial-gradient(circle at 35% 30%, #ffffff, #e3e7ee 50%, #aab1bd); }
-
 #hud .notice { background: rgba(206, 211, 220, 0.18); color: var(--hud-text); backdrop-filter: blur(6px); }
-/* The thumb buttons stand alone over the field, so their gray is deeper, to keep small type readable. */
-#hud .thumbs .ability { background: rgba(120, 126, 138, 0.46); }
-#hud .thumbs .ability.blocked { background: rgba(120, 126, 138, 0.26); }
-#hud .thumbs .ability.aiming { background: rgba(94, 234, 212, 0.3); }
 #hud .camera-hint { background: var(--hud-fill); border-color: var(--hud-edge); color: var(--hud-dim); }
 
 /* ---------------------------------------------------------------- Corpse Explosion: the picker and the target step */
@@ -1177,12 +1038,13 @@ body.phone .mode .sub { font-size: 12px; }
 }
 .out-banner::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--blood); box-shadow: 0 0 8px var(--blood); }
 /* Out for good: no fallen card (there's no rise coming), and nothing left to command. */
-body.out #fallen, body.over #fallen, body.out #command, body.out .stick, body.out .chips, body.out #kit-bar { display: none !important; }
+body.out #fallen, body.over #fallen, body.out #command, body.out .t-stick, body.out .t-actions, body.out .t-selector, body.out #kit-bar { display: none !important; }
 /* The results take the screen: the HUD steps aside until the lobby. */
 body.results #hud { display: none; }
 .results-box:focus { outline: none; }
 /* In the lobby the world is paused: nothing to walk or command until the match begins. */
-body.lobby #soul-panel, body.lobby #scores, body.lobby #command, body.lobby .stick, body.lobby .chips, body.lobby #kit-bar { display: none !important; }
+body.lobby #soul-panel, body.lobby #scores, body.lobby #command, body.lobby .t-status, body.lobby .t-stick, body.lobby .t-actions,
+body.lobby .t-selector, body.lobby .t-who, body.lobby #kit-bar { display: none !important; }
 
 /* ---------------------------------------------------------------- final-blow highlight */
 
@@ -1269,8 +1131,6 @@ body.phone.touch .lobby-wait { margin-top: 8px; font-size: 12px; }
 body.phone.touch .lobby-actions { margin-top: 6px; }
 body.phone.touch .lobby .ready-button { padding: 9px; }
 body.phone.touch.lobby #minimap { display: none; }
-/* The lobby panel holds the top right, so its notices drop to the empty bottom left. */
-body.phone.touch.lobby .notices { top: auto; bottom: 8px; left: 8px; right: auto; }
 body.phone.touch .out-banner { bottom: 12px; padding: 7px 14px; font-size: 13px; }
 body.phone .highlight { padding-top: 7vh; }
 body.phone .highlight h2 { font-size: 30px; }
@@ -1359,7 +1219,7 @@ body.phone .results-foot { margin-top: 8px; font-size: 12px; }
 /* ---------------------------------------------------------------- phone (landscape) */
 
 /* Leave takes the bar's height as its own column: a 44 px target at the top middle of the screen,
-   the one place neither thumb rests (the stick is bottom left, the abilities bottom right). */
+   the one place neither thumb rests (the stick is on the left half, the buttons bottom right). */
 body.phone.touch .match-bar { column-gap: 10px; }
 body.phone.touch .match-bar .mb-row { grid-column: 1; }
 body.phone.touch .mb-leave { grid-column: 2; grid-row: 1 / span 2; align-self: stretch; height: auto; min-height: 44px; min-width: 56px; font-size: 13px; }
@@ -1379,3 +1239,298 @@ body.match .pause-button { display: none; }
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
   overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
 }
+
+/* ---------------------------------------------------------------- the phone HUD, round 2 */
+
+/* docs/design/controls.md §9, built from the agreed mockup (docs/design/mockups/hud-src/hud.css) at the
+   A50's 891 x 411 and kept at the same pixel sizes on larger screens. Touch mode only: the world owns
+   the middle, and everything sits on an edge, small and see-through. No gold or amber here. */
+body:not(.touch) .touch-hud, .touch-hud[hidden] { display: none !important; }
+#hud {
+  --t-glass: rgb(14 13 19 / 0.38);
+  --t-glass-strong: rgb(14 13 19 / 0.72);
+  --t-edge: rgb(255 255 255 / 0.09);
+  --t-legion: #d6cfbd;
+  --t-bone-dim: #a8a294;
+}
+
+/* What the phone HUD replaces (§9.1): the player card, the soul panel, the objective panel, the
+   notices list and the story banner. */
+body.touch .card, body.touch #soul-panel, body.touch #objective, body.touch .notices,
+body.touch #say, body.touch .scores, body.touch #command, body.touch #kit-bar { display: none; }
+
+/* Top left: who you are, as three thin bars, no box. */
+.t-status {
+  position: absolute; left: 12px; top: 8px;
+  display: flex; align-items: center; gap: 7px;
+  filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.8));
+  pointer-events: none;
+}
+.t-lvl {
+  position: relative; width: 22px; height: 22px; border-radius: 50%;
+  display: grid; place-items: center;
+  font: 700 11px var(--ui); color: var(--bone);
+  background: conic-gradient(var(--violet) var(--xp-pct, 0%), rgb(255 255 255 / 0.1) 0);
+}
+.t-lvl::before { content: ""; position: absolute; inset: 2px; border-radius: 50%; background: #141219; }
+.t-lvl b { position: relative; }
+.t-bars { display: grid; gap: 3px; width: 140px; }
+.t-meter { display: grid; grid-template-columns: 10px 44px 1fr 24px; align-items: center; gap: 4px; }
+.t-meter .tag { font: 500 9px/1 var(--ui); color: var(--t-bone-dim); letter-spacing: 0.02em; white-space: nowrap; overflow: hidden; }
+.t-meter i { font-size: 9px; opacity: 0.85; }
+.t-meter .track { height: 3px; border-radius: 2px; background: rgb(255 255 255 / 0.1); overflow: hidden; }
+.t-meter .fill { display: block; height: 100%; width: 0; border-radius: 2px; }
+.t-meter .num { font: 500 9px/1 var(--ui); color: var(--t-bone-dim); text-align: right; font-variant-numeric: tabular-nums; }
+.t-meter.t-soul i, .t-meter.t-soul .num b { color: var(--soul); }
+.t-meter.t-soul .fill { background: var(--soul); }
+.t-meter.t-legion .fill { background: var(--t-legion); }
+.t-meter.t-ossuary .pips { display: flex; gap: 3px; }
+.t-meter.t-ossuary .pips span { flex: 1; height: 3px; border-radius: 2px; background: rgb(255 255 255 / 0.1); }
+.t-meter.t-ossuary .pips span.on { background: #c4b5fd; }
+
+/* Top right: the minimap, smaller and fainter, and the pause button to its left. */
+body.touch #minimap {
+  top: 8px; right: 12px; bottom: auto; width: 84px; height: 48px;
+  border-radius: 8px; opacity: 0.8; border: 1px solid var(--t-edge);
+  background: rgb(10 9 14 / 0.45); box-shadow: none; backdrop-filter: none;
+}
+.t-pause {
+  position: absolute; right: 104px; top: 8px;
+  width: 26px; height: 26px; padding: 0; border-radius: 8px; border: 1px solid var(--t-edge);
+  background: rgb(14 13 19 / 0.3); color: var(--bone); display: grid; place-items: center; font-size: 12px;
+  cursor: pointer;
+}
+/* A match refuses pause, so there is no button there (§9.1). */
+body.match .t-pause { display: none !important; }
+
+/* Top centre: the objective as a fraction (§9.4). */
+.t-tracker {
+  position: absolute; left: 50%; top: 10px; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 7px;
+  padding: 3px 8px; border-radius: 999px; border: 0;
+  background: rgb(14 13 19 / 0.25); color: var(--bone);
+  filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.8));
+  font: 600 12px/1 var(--ui); cursor: pointer; white-space: nowrap;
+}
+.t-tracker .frac { font-variant-numeric: tabular-nums; }
+.t-tracker .frac small { font-size: inherit; font-weight: 500; color: var(--t-bone-dim); }
+.t-tracker .ring {
+  width: 13px; height: 13px; border-radius: 50%;
+  background: conic-gradient(var(--blood) var(--pct, 0%), rgb(255 255 255 / 0.12) 0);
+  -webkit-mask: radial-gradient(circle, transparent 3.5px, #000 4px);
+          mask: radial-gradient(circle, transparent 3.5px, #000 4px);
+}
+.t-tracker #t-done { font-size: 13px; color: var(--soul); }
+.t-tracker .clock { font: 500 10px/1 var(--ui); color: var(--t-bone-dim); font-variant-numeric: tabular-nums; }
+.t-tracker .frac:not(:empty) + .clock { padding-left: 7px; border-left: 1px solid var(--t-edge); }
+
+/* Announcements (§9.6): one line under the tracker, at most two, each fading after 3 s. */
+.t-toasts {
+  position: absolute; left: 50%; top: 34px; transform: translateX(-50%);
+  display: grid; gap: 6px; justify-items: center; pointer-events: none !important;
+}
+.t-toast {
+  position: relative; overflow: hidden; max-width: min(560px, calc(100vw - 280px));
+  padding: 6px 14px 8px; border-radius: 10px;
+  background: var(--t-glass-strong); border: 1px solid var(--t-edge);
+  font: 500 12.5px/1.25 var(--ui); color: var(--bone); text-align: center;
+  animation: t-toast-in 0.18s ease-out, t-toast-out 0.4s ease-in 2.8s forwards;
+}
+.t-toast b { color: var(--soul); font-weight: 600; }
+.t-toast.bad, .t-toast.bad b { color: var(--blood); }
+.t-toast::after {
+  content: ""; position: absolute; left: 0; bottom: 0; height: 2px; width: 100%;
+  background: var(--soul); opacity: 0.55; transform-origin: left;
+  animation: t-drain 3s linear forwards;
+}
+.t-toast.bad::after { background: var(--blood); }
+@keyframes t-toast-in { from { opacity: 0; transform: translateY(-4px); } }
+@keyframes t-toast-out { to { opacity: 0; transform: translateY(-4px); } }
+@keyframes t-drain { to { transform: scaleX(0); } }
+/* The lobby panel holds the top right, so a lobby's announcements drop to the empty bottom left. */
+body.touch.lobby .t-toasts { top: auto; bottom: 12px; left: 12px; transform: none; justify-items: start; }
+
+/* The objective in words, once, when the chapter's story card closes (§9.4). */
+.t-intro {
+  position: absolute; left: 50%; top: 58px; transform: translateX(-50%);
+  width: 430px; max-width: calc(100vw - 24px); text-align: center; cursor: pointer;
+  padding: 16px 22px 14px; border-radius: 16px;
+  background: rgb(10 9 14 / 0.78); border: 1px solid var(--t-edge);
+  animation: t-toast-in 0.2s ease-out;
+}
+.t-intro.folding { animation: t-fold 0.35s ease-in forwards; }
+@keyframes t-fold { to { opacity: 0; transform: translate(-50%, -48px) scale(0.4); } }
+.t-intro .ch { font: 500 10.5px/1 var(--ui); letter-spacing: 0.14em; text-transform: uppercase; color: var(--violet); }
+.t-intro h3 { margin: 6px 0 4px; font: 700 20px/1.15 var(--display); color: var(--bone); }
+.t-intro p { margin: 0; font-size: 13.5px; color: var(--bone); }
+.t-intro .goal { display: inline-flex; gap: 6px; align-items: center; margin-top: 10px; font-size: 12px; color: var(--t-bone-dim); }
+.t-intro .goal i { color: var(--blood); }
+.t-intro .later { margin-top: 10px; height: 2px; border-radius: 1px; background: rgb(255 255 255 / 0.1); overflow: hidden; }
+.t-intro .later span { display: block; height: 100%; background: var(--soul); opacity: 0.6; transform-origin: left; animation: t-drain 4s linear forwards; }
+.t-intro .hint { margin-top: 6px; font-size: 10.5px; color: #77726a; }
+
+/* Bottom centre: who is selected (§9.1), with the mode and free-look pills just above it. */
+.t-who {
+  position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 7px; white-space: nowrap;
+  padding: 4px 10px; border-radius: 999px;
+  background: var(--t-glass); border: 1px solid var(--t-edge);
+  font: 500 11px/1.2 var(--ui); color: var(--t-bone-dim); pointer-events: none !important;
+}
+.t-who b { color: var(--bone); font-weight: 600; }
+.t-who i { color: var(--violet); font-size: 13px; }
+body.touch .mode-hint, body.touch .camera-hint {
+  left: 50%; right: auto; top: auto; bottom: 44px; transform: translateX(-50%);
+  width: max-content; max-width: min(400px, calc(100vw - 440px)); text-align: center; font-size: 12px;
+}
+body.touch .camera-hint { white-space: nowrap; }
+body.touch .mode-hint:not([hidden]) + .camera-hint { bottom: 80px; }
+
+/* Popups that wait for the player get a 36 px X in the top-right corner (§9.6). */
+/* Doubled, to win over the overlays' own button rules. */
+.t-x.t-x {
+  position: absolute; right: 8px; top: 8px; z-index: 1;
+  width: 36px; height: 36px; padding: 0; margin: 0; border-radius: 10px;
+  display: grid; place-items: center; font-size: 18px; line-height: 1;
+  background: rgb(255 255 255 / 0.07); border: 1px solid rgb(255 255 255 / 0.14); color: var(--bone);
+  cursor: pointer; box-shadow: none;
+}
+.t-x.t-x:hover { background: rgb(255 255 255 / 0.14); }
+.story-box .t-x.t-x { position: sticky; float: right; top: 0; margin: 0 0 0 8px; padding: 0; background: rgb(255 255 255 / 0.07); color: var(--bone); font: 18px/1 var(--ui); letter-spacing: 0; }
+body.touch .fallen-box, body.touch .corpse-picker { position: relative; }
+body.touch .corpse-picker { padding-right: 52px; }
+body.touch .corpse-picker .t-x.t-x { top: 50%; transform: translateY(-50%); }
+.join .rise-x { position: fixed; z-index: 2; }
+.join:not(.rise-mode) .rise-x { display: none !important; }
+
+/* No gold in the touch HUD: the story card's chapter label and objective, and Replace, go violet. */
+body.touch .story-kicker { color: var(--violet); }
+body.touch .story-objective { border-left-color: var(--violet); background: rgba(167, 139, 250, 0.08); }
+body.touch #paused .save-form .save-replace { border-color: rgba(167, 139, 250, 0.45); color: var(--violet); }
+
+/* Pause: the chapter's objectives in full, then Resume, the save form and Leave to title (§9.4). */
+body.touch #paused { background: rgb(6 5 9 / 0.62); backdrop-filter: blur(2px) grayscale(0.6); }
+body.touch #paused .fallen-box {
+  display: flex; flex-direction: column; align-items: stretch;
+  width: min(470px, calc(100vw - 24px)); max-height: calc(var(--page-h, 100vh) - 16px); overflow: auto;
+  padding: 18px 20px 16px; border-radius: 16px; text-align: left;
+  background: rgb(14 13 19 / 0.94); border: 1px solid rgb(255 255 255 / 0.12); backdrop-filter: none;
+}
+body.touch #paused .fallen-box > * { order: 2; }
+body.touch #paused .fallen-box h2 { order: 0; margin: 0 44px 6px 0; font-size: 22px; }
+body.touch #paused .t-goals { order: 0; }
+body.touch #paused.has-goals .fallen-box h2 { display: none; }
+body.touch #paused #paused-by { order: 1; margin: 0 0 12px; font-size: 12px; }
+body.touch #paused #paused-by:empty { display: none; }
+body.touch #paused #resume-button {
+  order: 1; align-self: flex-start; width: auto; height: 36px; margin: 0; padding: 0 18px; border-radius: 10px;
+  background: var(--soul); color: #04211d; font: 600 12.5px/1 var(--ui); letter-spacing: 0;
+}
+body.touch #paused .save-form { order: 2; margin-top: 12px; }
+body.touch #paused .leave-title {
+  order: 3; align-self: flex-start; width: auto; height: 36px; margin-top: 10px; padding: 0 14px; border-radius: 10px;
+  background: rgb(255 255 255 / 0.05); border: 1px solid rgb(255 255 255 / 0.12); color: var(--bone); font: 600 12.5px/1 var(--ui);
+}
+body.touch #paused .paused-hint { display: none; }
+.t-goals .ch { font: 500 10.5px/1 var(--ui); letter-spacing: 0.14em; text-transform: uppercase; color: var(--violet); }
+.t-goals h3 { margin: 6px 44px 4px 0; font: 700 19px/1.15 var(--display); color: var(--bone); }
+.t-goals .why { margin: 0 44px 12px 0; font-size: 13px; color: var(--t-bone-dim); }
+.t-goals .goals { list-style: none; margin: 0 0 14px; padding: 0; display: grid; gap: 9px; }
+.t-goals .goals li {
+  display: grid; grid-template-columns: 16px 1fr auto; grid-template-rows: auto 4px;
+  column-gap: 8px; row-gap: 4px; align-items: center;
+}
+.t-goals .goals i { font-size: 14px; grid-row: 1 / 3; }
+.t-goals .goals .what { font-size: 12.5px; color: var(--bone); }
+.t-goals .goals .count { font: 600 12.5px/1 var(--ui); font-variant-numeric: tabular-nums; color: var(--bone); }
+.t-goals .goals .count small { font-size: inherit; color: var(--t-bone-dim); font-weight: 500; }
+.t-goals .goals .track { grid-column: 2 / 4; height: 4px; border-radius: 2px; background: rgb(255 255 255 / 0.09); overflow: hidden; }
+.t-goals .goals .track span { display: block; height: 100%; border-radius: 2px; }
+
+/* The floating stick (§9.2): drawn under the thumb that lands on the left half, gone on release. */
+.t-stick {
+  position: absolute; left: 0; top: 0; width: 96px; height: 96px; margin: -48px; border-radius: 50%;
+  background: rgb(255 255 255 / 0.05); border: 1px solid rgb(255 255 255 / 0.14);
+  pointer-events: none !important; opacity: 0; transition: opacity 0.12s;
+}
+.t-stick.on { opacity: 1; }
+.t-stick .knob {
+  position: absolute; left: 50%; top: 50%; width: 40px; height: 40px; margin: -20px;
+  border-radius: 50%; background: rgb(255 255 255 / 0.3);
+}
+
+/* Bottom right: four buttons in a diamond, and the Legion selector to their left (§9.3). */
+.t-actions { position: absolute; right: 18px; bottom: 12px; width: 168px; height: 150px; pointer-events: none !important; }
+.t-act { position: absolute; pointer-events: auto; }
+.t-act[data-pos="top"]    { left: 56px; top: 0; }
+.t-act[data-pos="left"]   { left: 0; top: 46px; }
+.t-act[data-pos="right"]  { left: 112px; top: 46px; }
+.t-act[data-pos="bottom"] { left: 56px; top: 92px; }
+.t-selector { position: absolute; right: 194px; bottom: 16px; }
+.t-btn {
+  position: relative; width: 54px; height: 54px; padding: 0; border-radius: 50%;
+  display: grid; place-items: center; align-content: center; gap: 0;
+  background: rgb(14 13 19 / 0.32); border: 1px solid rgb(255 255 255 / 0.16);
+  color: var(--bone); cursor: pointer; touch-action: none;
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+  transition: transform 0.08s, background 0.12s;
+}
+.t-btn i { position: relative; font-size: 21px; line-height: 1; }
+.t-btn .name { position: relative; margin-top: 2px; font: 600 8.5px/1 var(--ui); letter-spacing: 0.02em; opacity: 0.85; white-space: nowrap; }
+.t-btn.pressed { transform: scale(0.94); background: rgb(94 234 212 / 0.18); border-color: rgb(94 234 212 / 0.5); }
+.t-btn.lit { border-color: var(--soul); background: rgb(94 234 212 / 0.14); }
+.t-btn.cooling::before, .t-petal.cooling::before {
+  content: ""; position: absolute; inset: -1px; border-radius: inherit;
+  background: conic-gradient(rgb(10 9 14 / 0.7) var(--cd, 0%), transparent 0);
+}
+.t-selector .t-btn { width: 50px; height: 50px; border-color: rgb(167 139 250 / 0.45); }
+.t-selector .t-btn i { color: var(--violet); font-size: 19px; }
+
+/* The ring that opens on a hold: four labelled petals around the button's centre. */
+.t-ring { position: absolute; width: 0; height: 0; pointer-events: none !important; z-index: 3; }
+.t-ring .hub {
+  position: absolute; left: -30px; top: -30px; width: 60px; height: 60px; border-radius: 50%;
+  border: 1px dashed rgb(255 255 255 / 0.25);
+}
+.t-petal {
+  position: absolute; width: 78px; margin-left: -39px; margin-top: -20px;
+  padding: 6px 4px; border-radius: 11px; text-align: center; overflow: hidden;
+  background: rgb(14 13 19 / 0.82); border: 1px solid rgb(255 255 255 / 0.14);
+  font: 600 10.5px/1.15 var(--ui); color: var(--bone);
+}
+.t-petal > * { position: relative; }
+.t-petal i { display: block; font-size: 16px; margin-bottom: 2px; color: var(--t-bone-dim); }
+.t-petal small { display: block; font-weight: 500; font-size: 9px; color: var(--t-bone-dim); margin-top: 1px; }
+.t-petal.empty { color: #5f5a52; font-style: italic; font-weight: 500; border-style: dashed; background: rgb(14 13 19 / 0.55); }
+.t-petal.on { background: #134b44; border-color: var(--soul); color: #eafffb; transform: scale(1.06); }
+.t-petal.on i, .t-petal.on small { color: #bff7ee; }
+.t-petal[data-dir="up"]    { left: 0; top: -62px; }
+.t-petal[data-dir="down"]  { left: 0; top: 62px; }
+.t-petal[data-dir="left"]  { left: -78px; top: 0; }
+.t-petal[data-dir="right"] { left: 78px; top: 0; }
+.t-ring .label {
+  position: absolute; left: -60px; width: 120px; top: -112px; text-align: center;
+  font: 500 10px/1 var(--ui); color: var(--t-bone-dim); letter-spacing: 0.06em; text-transform: uppercase;
+}
+
+/* Touch: your own statuses in one row of small chips under the three bars, only while there is one
+   (§9.1); a buff in teal, not gold. */
+.t-statuses {
+  position: absolute; left: 12px; top: 46px; max-width: 320px;
+  display: flex; flex-wrap: nowrap; gap: 4px; overflow: hidden;
+  filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.8)); pointer-events: none !important;
+}
+.t-statuses .status-chip {
+  flex: none; height: 16px; padding: 0 6px 0 5px; gap: 4px;
+  font: 500 9.5px/14px var(--ui); background: rgb(14 13 19 / 0.45);
+}
+.t-statuses .status-chip::before { width: 5px; height: 5px; }
+.t-statuses .status-chip.buff { color: var(--soul); }
+
+/* Touch: Corpse Explosion's hint and the corpse picker in violet, no orange or gold. */
+body.touch #mode-hint.ember { background: rgba(76, 29, 149, 0.82); border-color: var(--violet); }
+body.touch #mode-hint .go { background: var(--violet); color: #1e1038; }
+body.touch .corpse-picker h3, body.touch .corpse-card .blast { color: var(--violet); }
+body.touch .corpse-picker header .stage { border-color: rgba(167, 139, 250, 0.5); color: var(--violet); }
+body.touch .corpse-card.strongest { border-color: rgba(167, 139, 250, 0.7); box-shadow: 0 0 16px rgba(167, 139, 250, 0.18); }
+body.touch .corpse-card:hover, body.touch .corpse-card:focus-visible { border-color: var(--violet); background: rgba(167, 139, 250, 0.14); }

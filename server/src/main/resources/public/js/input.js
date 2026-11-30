@@ -1,9 +1,10 @@
 import {
   game, unitAtTile, isMine, myNecromancer, playsNecromancer, renderPos, isWalkable, toLayout, layoutRect,
+  mySummons, isElite,
 } from './state.js';
 import { TILE } from './render.js';
 import * as cmd from './commands.js';
-import { summonHotkey, showCameraHint } from './hud.js';
+import { summonHotkey, showCameraHint, notice } from './hud.js';
 
 const PAN_SPEED = 900;     // screen pixels per second
 const MIN_ZOOM = 0.55;
@@ -17,6 +18,8 @@ const TAP_SLOP = 10;       // screen pixels a finger may wander and still count 
 const HOLD_MS = 350;       // press this long without moving to box-select instead of pan
 const DOUBLE_TAP_MS = 300;
 const STICK_DEAD_ZONE = 14;
+const STICK_REACH = 32;    // the knob stops this far from where the thumb landed
+const WALK_ZONE_TOP = 52;  // the floating stick's half starts under the top strip (mockup hud-src walk-zone)
 
 export function createInput(canvas, minimap, renderer) {
   const held = new Set();
@@ -175,6 +178,10 @@ export function createInput(canvas, minimap, renderer) {
         if (cmd.castAt(tx, ty) && !e.shiftKey) cmd.setMode(null);
         return;
       }
+      if (game.mode === 'squad' || game.mode === 'same-kind') {
+        pickGroup(unitAtTile(tx, ty));
+        return;
+      }
       game.drag = { sx0: sx, sy0: sy, sx1: sx, sy1: sy, additive: e.shiftKey };
     } else if (e.button === 1) {
       e.preventDefault();
@@ -226,16 +233,33 @@ export function createInput(canvas, minimap, renderer) {
     selectSameTypeOnScreen(unitAtTile(game.pointer.tx, game.pointer.ty));
   });
 
-  function selectSameTypeOnScreen(unit) {
-    if (!unit || !isMine(unit)) return;
+  /** Your summons whose tile is on screen. */
+  function summonsOnScreen() {
     const { width, height } = renderer.viewport();
     const { x, y, zoom } = game.camera;
-    for (const other of game.units.values()) {
-      if (!isMine(other) || other.type !== unit.type) continue;
-      const sx = ((other.x + 0.5) * TILE - x) * zoom;
-      const sy = ((other.y + 0.5) * TILE - y) * zoom;
-      if (sx >= 0 && sy >= 0 && sx <= width && sy <= height) game.selection.add(other.id);
+    return mySummons().filter((u) => {
+      const sx = ((u.x + 0.5) * TILE - x) * zoom;
+      const sy = ((u.y + 0.5) * TILE - y) * zoom;
+      return sx >= 0 && sy >= 0 && sx <= width && sy <= height;
+    });
+  }
+
+  /** Squad or Same kind, waiting for a summon (controls.md §9.5): picks the group round the one chosen. */
+  function pickGroup(unit) {
+    if (!unit || !isMine(unit) || unit.id === game.you?.necromancerId) {
+      notice('Tap one of your summons.', true);
+      return;
     }
+    if (game.mode === 'squad') cmd.selectSquad(unit);
+    else cmd.selectSameKind(unit, summonsOnScreen());
+    cmd.setMode(null);
+  }
+
+  /** A double-click or double-tap: every unmarked summon of that type on screen (controls.md §9.5). */
+  function selectSameTypeOnScreen(unit) {
+    if (!unit || !isMine(unit)) return;
+    if (unit.id === game.you?.necromancerId) return;
+    cmd.selectSameKind(unit, summonsOnScreen());
   }
 
   canvas.addEventListener('wheel', (e) => {
@@ -251,6 +275,8 @@ export function createInput(canvas, minimap, renderer) {
   function finishDrag(now) {
     const { sx0, sy0, sx1, sy1, additive } = game.drag;
     game.drag = null;
+    // A click, shift-click or box is chosen by hand, not as a named group.
+    game.selectedAs = null;
     if (!additive) game.selection.clear();
 
     if (Math.abs(sx1 - sx0) < 5 && Math.abs(sy1 - sy0) < 5) {
@@ -266,8 +292,9 @@ export function createInput(canvas, minimap, renderer) {
     const right = Math.max(sx0, sx1) / zoom + x;
     const top = Math.min(sy0, sy1) / zoom + y;
     const bottom = Math.max(sy0, sy1) / zoom + y;
+    // A box is a group selection: the three marked summons stay out of it (controls.md §9.5).
     for (const unit of game.units.values()) {
-      if (!isMine(unit)) continue;
+      if (!isMine(unit) || isElite(unit)) continue;
       const p = renderPos(unit, now);
       const cx = (p.x + 0.5) * TILE;
       const cy = (p.y + 0.5) * TILE;
@@ -310,6 +337,15 @@ export function createInput(canvas, minimap, renderer) {
     document.body.classList.add('touch');
     canvas.setPointerCapture(e.pointerId);
     const p = at(e);
+    // A press on the left half may become the floating stick (controls.md §9.2), but only while no
+    // stick is walking or waiting. Until it moves it is kept apart from the world's fingers, so it is
+    // never half of a pinch, and a finger on the right half meanwhile pans or taps on its own.
+    if (stickFinger === null && stickPress === null && canWalk()
+        && p.x < renderer.viewport().width / 2 && p.y > WALK_ZONE_TOP) {
+      stickPress = { id: e.pointerId, x: p.x, y: p.y };
+      stickPress.timer = setTimeout(holdStickPress, HOLD_MS);
+      return;
+    }
     fingers.set(e.pointerId, p);
     if (fingers.size === 2) {
       clearTimeout(gesture?.timer);
@@ -321,14 +357,48 @@ export function createInput(canvas, minimap, renderer) {
     gesture = { kind: 'press', x0: p.x, y0: p.y, camX: game.camera.x, camY: game.camera.y };
     gesture.timer = setTimeout(() => {
       if (gesture?.kind !== 'press') return;
-      gesture.kind = 'hold';
-      game.drag = { sx0: gesture.x0, sy0: gesture.y0, sx1: gesture.x0, sy1: gesture.y0, additive: false };
-      navigator.vibrate?.(12);
+      beginHold();
     }, HOLD_MS);
   });
 
+  /** A press held still: box-select from where it landed (§7). */
+  function beginHold() {
+    gesture.kind = 'hold';
+    game.drag = { sx0: gesture.x0, sy0: gesture.y0, sx1: gesture.x0, sy1: gesture.y0, additive: false };
+    navigator.vibrate?.(12);
+  }
+
+  /**
+   * A stick press held still: it was never a walk, so it becomes the world's press and hold, as
+   * anywhere else; if other fingers are already busy on the world, it is let go.
+   */
+  function holdStickPress() {
+    const press = stickPress;
+    stickPress = null;
+    if (fingers.size > 0) return;
+    fingers.set(press.id, { x: press.x, y: press.y });
+    gesture = { kind: 'press', x0: press.x, y0: press.y, camX: game.camera.x, camY: game.camera.y };
+    beginHold();
+  }
+
   canvas.addEventListener('pointermove', (e) => {
-    if (e.pointerType !== 'touch' || !fingers.has(e.pointerId)) return;
+    if (e.pointerType !== 'touch') return;
+    if (e.pointerId === stickFinger) {
+      steer(at(e));
+      return;
+    }
+    if (e.pointerId === stickPress?.id) {
+      // Past the tap's slop it walks: only now does the ring show, where the thumb landed.
+      const p = at(e);
+      if (Math.hypot(p.x - stickPress.x, p.y - stickPress.y) <= TAP_SLOP) return;
+      clearTimeout(stickPress.timer);
+      stickFinger = stickPress.id;
+      showStick(stickPress.x, stickPress.y);
+      stickPress = null;
+      steer(p);
+      return;
+    }
+    if (!fingers.has(e.pointerId)) return;
     const p = at(e);
     fingers.set(e.pointerId, p);
     if (!gesture) return;
@@ -362,7 +432,20 @@ export function createInput(canvas, minimap, renderer) {
   });
 
   function endFinger(e) {
-    if (e.pointerType !== 'touch' || !fingers.has(e.pointerId)) return;
+    if (e.pointerType !== 'touch') return;
+    if (e.pointerId === stickFinger) {
+      release();
+      return;
+    }
+    if (e.pointerId === stickPress?.id) {
+      // Lifted without walking: a tap, unless the world's fingers are busy with something else.
+      const press = stickPress;
+      clearTimeout(press.timer);
+      stickPress = null;
+      if (e.type !== 'pointercancel' && fingers.size === 0) tap(press.x, press.y);
+      return;
+    }
+    if (!fingers.has(e.pointerId)) return;
     const was = gesture;
     fingers.delete(e.pointerId);
     if (fingers.size > 0) {
@@ -389,6 +472,7 @@ export function createInput(canvas, minimap, renderer) {
         const { tx, ty } = tileAt(was.x0, was.y0);
         const unit = unitAtTile(tx, ty);
         if (unit && isMine(unit)) {
+          game.selectedAs = null;
           if (game.selection.has(unit.id)) game.selection.delete(unit.id);
           else game.selection.add(unit.id);
         }
@@ -437,10 +521,15 @@ export function createInput(canvas, minimap, renderer) {
       if (cmd.castAt(tx, ty)) cmd.setMode(null);
       return;
     }
+    if (game.mode === 'squad' || game.mode === 'same-kind') {
+      pickGroup(unit);
+      return;
+    }
     if (unit && isMine(unit)) {
       if (double) {
         selectSameTypeOnScreen(unit);
       } else {
+        game.selectedAs = null;
         game.selection.clear();
         game.selection.add(unit.id);
       }
@@ -451,21 +540,47 @@ export function createInput(canvas, minimap, renderer) {
     else cmd.moveTo(tx, ty, false);
   }
 
-  // The thumb stick walks the necromancer the way WASD does.
+  // The floating stick walks the necromancer the way WASD does (§9.2): it appears under a thumb that
+  // lands on the left half, its knob follows up to 32 px, and it goes on release.
   const stickEl = document.getElementById('stick');
   const knob = document.getElementById('stick-knob');
-  let stickFinger = null;
+  let stickFinger = null;  // the finger walking the necromancer
+  let stickPress = null;   // {id, x, y, timer}: a left-half press that walks once it moves past TAP_SLOP
+  let stickAt = null;
 
-  function steer(e) {
-    const rect = layoutRect(stickEl);
-    const radius = rect.width / 2;
-    const p = at(e);
-    let dx = p.x - (rect.left + radius);
-    let dy = p.y - (rect.top + radius);
+  /** The stick walks only while actually playing: not paused, in a lobby, out, or on the results. */
+  function canWalk() {
+    const body = document.body.classList;
+    return !!game.map && !game.paused && !['lobby', 'out', 'over', 'results'].some((c) => body.contains(c));
+  }
+
+  /** Lets go of the stick and any press that might have become it. */
+  function stopWalking() {
+    if (stickPress) clearTimeout(stickPress.timer);
+    stickPress = null;
+    if (stickFinger !== null) release();
+  }
+
+  function showStick(x, y) {
+    stickAt = { x, y };
+    stickEl.style.left = `${x}px`;
+    stickEl.style.top = `${y}px`;
+    knob.style.transform = '';
+    stickEl.classList.add('on');
+  }
+
+  function hideStick() {
+    stickEl.classList.remove('on');
+    knob.style.transform = '';
+  }
+
+  function steer(p) {
+    let dx = p.x - stickAt.x;
+    let dy = p.y - stickAt.y;
     const length = Math.hypot(dx, dy);
-    if (length > radius) {
-      dx *= radius / length;
-      dy *= radius / length;
+    if (length > STICK_REACH) {
+      dx *= STICK_REACH / length;
+      dy *= STICK_REACH / length;
     }
     knob.style.transform = `translate(${dx}px, ${dy}px)`;
     if (length < STICK_DEAD_ZONE) {
@@ -481,24 +596,12 @@ export function createInput(canvas, minimap, renderer) {
   function release() {
     stickFinger = null;
     stick = [0, 0];
-    knob.style.transform = '';
-    stickEl.classList.remove('engaged');
+    hideStick();
   }
 
-  stickEl.addEventListener('pointerdown', (e) => {
-    e.preventDefault();
-    if (stickFinger !== null || game.paused) return;
-    stickFinger = e.pointerId;
-    stickEl.setPointerCapture(e.pointerId);
-    stickEl.classList.add('engaged');
-    steer(e);
-  });
-  stickEl.addEventListener('pointermove', (e) => { if (e.pointerId === stickFinger) steer(e); });
-  stickEl.addEventListener('pointerup', (e) => { if (e.pointerId === stickFinger) release(); });
-  stickEl.addEventListener('pointercancel', (e) => { if (e.pointerId === stickFinger) release(); });
   // A thumb lost to another app or tab must not leave the necromancer walking.
-  window.addEventListener('blur', () => { if (stickFinger !== null) release(); });
-  document.addEventListener('visibilitychange', () => { if (document.hidden && stickFinger !== null) release(); });
+  window.addEventListener('blur', stopWalking);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) stopWalking(); });
 
   // On touch the hint is the way back: from Corpse Explosion's target to its picker, or out of a mode.
   document.getElementById('mode-hint').addEventListener('click', (e) => {
@@ -507,12 +610,6 @@ export function createInput(canvas, minimap, renderer) {
     else cmd.setMode(null);
   });
   document.getElementById('camera-hint').addEventListener('click', centerOnNecromancer);
-  document.getElementById('select-legion').addEventListener('click', cmd.selectLegion);
-  document.getElementById('select-necromancer').addEventListener('click', cmd.selectNecromancer);
-  document.getElementById('select-clear').addEventListener('click', () => {
-    if (game.mode) cmd.setMode(null);
-    game.selection.clear();
-  });
 
   // ---------------------------------------------------------------- minimap
 
@@ -593,7 +690,7 @@ export function createInput(canvas, minimap, renderer) {
       case 'escape':
         if (game.mode?.startsWith('explode')) cmd.explodeBack();
         else if (game.mode) cmd.setMode(null);
-        else game.selection.clear();
+        else cmd.clearSelection();
         break;
       default: break;
     }
@@ -619,11 +716,12 @@ export function createInput(canvas, minimap, renderer) {
     if (game.paused) {
       // Orders held through a pause would all land at once on resume, so drop them.
       held.clear();
-      if (stickFinger !== null) release();
+      stopWalking();
       walkTarget = null;
       gatheredTo = null;
       return;
     }
+    if (!canWalk()) stopWalking();
     if (game.map) {
       walk();
       gather();

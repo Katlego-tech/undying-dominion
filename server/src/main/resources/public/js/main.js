@@ -257,7 +257,7 @@ function handle(message) {
     case 'error':
       record('refused', { text: message.message });
       if (joined) {
-        if (!lobbyError(message.message)) notice(message.message);
+        if (!lobbyError(message.message)) notice(message.message, true);
       } else if (rejoining) {
         forgetSession();
         stopRejoining(message.message);

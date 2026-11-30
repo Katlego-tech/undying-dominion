@@ -1,5 +1,6 @@
 import {
   game, selectedUnits, myNecromancer, playsNecromancer, label, aimedAbility, blastOf, explodeStage, colorOf,
+  toLayout, layoutRect, viewport, elites,
 } from './state.js';
 import * as cmd from './commands.js';
 import {
@@ -23,11 +24,12 @@ const TOUCH_MODE_HINTS = {
   raise: 'Raise the dead: tap a corpse inside the dashed square. Tap here to cancel.',
   explode: 'Corpse Explosion: tap a corpse inside the dashed square. Tap here to cancel.',
   collect: 'Collect: tap a corpse inside the dashed square to carry it. Tap here to cancel.',
+  squad: 'Squad: tap a summon. Tap here to cancel.',
+  'same-kind': 'Same kind: tap a summon. Tap here to cancel.',
 };
 const touch = () => document.body.classList.contains('touch');
 /** Whether a mode belongs to a button: Corpse Explosion stays lit through its picker and target steps. */
 const inMode = (mode, id) => mode === id || !!mode?.startsWith(`${id}-`);
-const phone = () => document.body.classList.contains('phone');
 const NEEDS = { TILE: 'a tile', ENEMY: 'an enemy', ALLY: 'an ally', ENEMY_COMMANDER: 'an enemy commander' };
 
 /** The hint while aiming an ability, by what it needs. */
@@ -116,11 +118,12 @@ export function initHud() {
   }));
 
   buildKitBar();
+  buildTouchButtons();
 
   const necromancer = playsNecromancer();
   document.querySelector('#soul-panel .label').textContent = game.commander?.energy ?? 'Soul';
+  $('t-energy').textContent = game.commander?.energy ?? 'Soul';
   document.querySelector('#scores h2').textContent = necromancer ? 'Necromancers' : 'Commanders';
-  $('select-necromancer').textContent = necromancer ? 'Necromancer' : 'Commander';
 
   $('hud').hidden = false;
 }
@@ -138,7 +141,8 @@ export function updateHud() {
   $('my-level').textContent = you.level;
   const previousLevelXp = 50 * (you.level - 1) * you.level;
   const span = Math.max(1, you.xpNext - previousLevelXp);
-  $('xp-fill').style.width = `${Math.min(100, ((you.xp - previousLevelXp) / span) * 100)}%`;
+  const xpPercent = Math.min(100, ((you.xp - previousLevelXp) / span) * 100);
+  $('xp-fill').style.width = `${xpPercent}%`;
   $('xp-text').textContent = you.level >= 10 ? `${you.xp} xp · max level` : `${you.xp} / ${you.xpNext} xp`;
 
   $('soul-value').textContent = you.soul;
@@ -178,8 +182,12 @@ export function updateHud() {
   updateMatch();
   updateScoreboard();
   updateObjective();
+  updateTouchStatus(you, you.level >= 10 ? 100 : xpPercent);
+  updateTracker();
+  updateWho(selected);
 
   updateKitBar(alive);
+  updateTouchButtons();
   updateStatuses();
   updateOssuary();
 
@@ -196,7 +204,7 @@ export function updateHud() {
 
 // ---------------------------------------------------------------- a commander's kit
 
-/** The R / F / X tiles and the passive: in the command panel, or round the thumb's corner on a phone. */
+/** The R / F / X tiles and the passive, in the command panel (on touch the Skill button has them). */
 function buildKitBar() {
   const bar = $('kit-bar');
   const kit = game.commander;
@@ -225,10 +233,7 @@ function buildKitBar() {
     passive.querySelector('.cost').textContent = describePassive(kit.passive);
     bar.append(passive);
   }
-  // On a phone the abilities are thumb buttons in the bottom-right corner, outside the panel.
-  bar.classList.toggle('thumbs', phone());
-  if (phone()) $('hud').append(bar);
-  else $('command').insertBefore(bar, $('summon-buttons'));
+  $('command').insertBefore(bar, $('summon-buttons'));
 }
 
 /** Each tile: ready, cooling (a shutter the height of the time left), blocked with its reason, or aiming. */
@@ -254,29 +259,33 @@ function updateKitBar(alive) {
     el.style.setProperty('--left', cooling ? Math.min(1, left / a.cooldown) : 0);
     el.querySelector('.why').textContent = why;
     el.querySelector('.secs').textContent = cooling ? Math.ceil(left) : '';
-    // On a phone the reason takes the cost's place on the round button.
-    if (phone()) el.querySelector('.cost').textContent = why || `${a.cost} ${energy}`;
     el.setAttribute('aria-disabled', String(!!why || cooling));
   }
 }
 
-/** A chip per status on your own commander: family colour, name and whole seconds. */
+/** Your commander's statuses: in the command panel, and on touch under the three bars. */
 function updateStatuses() {
   const statuses = myNecromancer()?.statuses ?? [];
   const box = $('my-statuses');
   const key = statuses.map((s) => `${s.id}${Math.ceil(s.for)}`).join();
   if (box.dataset.key === key) return;
   box.dataset.key = key;
-  box.replaceChildren(...statuses.map((s) => {
-    const id = s.id.toUpperCase();
-    const chip = document.createElement('span');
-    chip.className = `status-chip ${familyOf(id)}`;
-    chip.append(`${statusName(id)} `);
-    const secs = document.createElement('span');
-    secs.textContent = `${Math.ceil(s.for)}s`;
-    chip.append(secs);
-    return chip;
-  }));
+  // On touch the same chips sit in one row under the three bars, only while there is one (§9.1).
+  $('t-statuses').hidden = statuses.length === 0;
+  $('t-statuses').replaceChildren(...statuses.map(statusChip));
+  box.replaceChildren(...statuses.map(statusChip));
+}
+
+/** A chip for one status on your own commander: its family colour, name and whole seconds. */
+function statusChip(s) {
+  const id = s.id.toUpperCase();
+  const chip = document.createElement('span');
+  chip.className = `status-chip ${familyOf(id)}`;
+  chip.append(`${statusName(id)} `);
+  const secs = document.createElement('span');
+  secs.textContent = `${Math.ceil(s.for)}s`;
+  chip.append(secs);
+  return chip;
 }
 
 /** While fallen in the free-for-all: who you'll rise as, and the button to pick another. */
@@ -346,7 +355,12 @@ function updateScoreboard() {
   }));
 }
 
-export function notice(text) {
+/** A notice, or a refusal when {@code refused}: in the notices list, or on touch as an announcement. */
+export function notice(text, refused = false) {
+  if (touch()) {
+    announce(text, { refused });
+    return;
+  }
   const box = $('notices');
   const el = document.createElement('div');
   el.className = 'notice';
@@ -374,6 +388,7 @@ export function showModeHint(mode) {
   for (const el of $('kit-bar').querySelectorAll('button.ability')) {
     el.classList.toggle('aiming', mode === `cast:${el.dataset.ability}`);
   }
+  updateTouchButtons();
 }
 
 // ---------------------------------------------------------------- Corpse Explosion and the ossuary
@@ -463,15 +478,31 @@ function showPause() {
   // Only the host stops a match, and only the host's console sets it going again (matches.md §12 #6).
   $('resume-button').hidden = !!game.match;
   document.querySelector('#paused .paused-hint').hidden = !!game.match;
+  const goals = shown && touch() && !!game.story?.goal;
+  $('paused').classList.toggle('has-goals', goals);
+  $('paused-goals').hidden = !goals;
+  $('paused-x').hidden = !!game.match;
   if (!shown) return;
-  $('paused-by').textContent = paused.reason === 'host'
+  const alone = game.players.length === 1 && paused.reason !== 'host';
+  // On touch the objectives say where you are; the line is kept for who stopped a shared world.
+  $('paused-by').textContent = goals && alone ? '' : paused.reason === 'host'
     ? 'The keeper of the Dominion has stopped the world.'
     : game.players.length === 1 ? 'The world waits for you.'
       : `${paused.by === game.name ? 'You' : paused.by} stopped the world for everyone.`;
+  if (goals) updatePausedGoals(game.story);
 }
 
 export function initPause() {
   $('pause-button').addEventListener('click', cmd.togglePause);
+  $('t-pause').addEventListener('click', cmd.togglePause);
+  $('paused-x').addEventListener('click', cmd.togglePause);
+  // The other popups' X does what their own close or cancel does (controls.md §9.6).
+  $('corpse-x').addEventListener('click', cmd.explodeBack);
+  $('rise-x').addEventListener('click', closeRiseAs);
+  $('leave-x').addEventListener('click', () => closeLeaveConfirm(true));
+  // A thumb lost to another app or tab lets go of its button without firing it (§9.3).
+  window.addEventListener('blur', cancelPresses);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) cancelPresses(); });
   $('resume-button').addEventListener('click', cmd.togglePause);
   $('save-form').addEventListener('submit', (e) => {
     e.preventDefault();
@@ -508,10 +539,16 @@ const STORY_KICKERS = {
 };
 
 let sayTimer = null;
+/** The kind of the story card last opened: closing a briefing shows the objective in words on touch. */
+let storyKind = null;
 
 /** Shows a story message from the server: a full card, or for "say" a banner over the battlefield. */
 export function showStory(message) {
   if (message.kind !== 'say') record('story', { kind: message.kind, chapter: message.chapter });
+  if (message.kind === 'say' && touch()) {
+    announce(message.lines.join(' '));
+    return;
+  }
   if (message.kind === 'say') {
     const box = $('say');
     box.textContent = message.lines.join(' ');
@@ -531,6 +568,7 @@ export function showStory(message) {
   $('story-objective').textContent = message.kind === 'briefing' ? `Objective: ${message.objective}` : '';
   $('story-close').textContent = message.kind === 'briefing' ? 'Begin' : 'Continue';
   $('story').hidden = false;
+  storyKind = message.kind;
   const box = document.querySelector('.story-box');
   box.classList.toggle('scrolls', box.scrollHeight > box.clientHeight);
   document.body.classList.add('reading');
@@ -539,11 +577,20 @@ export function showStory(message) {
 
 export function initStory() {
   const close = () => {
+    if ($('story').hidden) return;
     $('story').hidden = true;
     document.body.classList.remove('reading');
     game.send({ command: 'reading', open: false });
+    // On touch the objective is shown once in words as the chapter begins (controls.md §9.4).
+    if (storyKind === 'briefing') showIntro();
   };
   $('story-close').addEventListener('click', close);
+  $('story-x').addEventListener('click', close);
+  $('t-intro').addEventListener('click', foldIntro);
+  $('t-tracker').addEventListener('click', () => {
+    const story = game.story;
+    if (story) announce(goalProgress(story), { lead: story.outcome === 'WON' ? 'Chapter complete' : story.objective });
+  });
   window.addEventListener('keydown', (e) => {
     if (!$('story').hidden && (e.key === 'Enter' || e.key === 'Escape' || e.key === ' ')) {
       e.preventDefault();
@@ -560,6 +607,524 @@ function updateObjective() {
   $('objective-text').textContent = story.outcome === 'WON' ? 'Chapter complete' : story.objective;
   const marked = story.stragglers?.length ? ' · marked on the minimap' : '';
   $('objective-progress').textContent = story.progress + marked;
+}
+
+// ---------------------------------------------------------------- the phone HUD (controls.md §9)
+
+const ANNOUNCE_MS = 3300;
+const MAX_ANNOUNCEMENTS = 2;
+const INTRO_MS = 4000;
+
+/**
+ * One announcement under the tracker (§9.6): at most two at once, each fading after 3 s. A refusal
+ * is red. {@code lead}, when given, is the bold part before the text.
+ */
+function announce(text, { refused = false, lead = null } = {}) {
+  const box = $('t-toasts');
+  const el = document.createElement('div');
+  el.className = `t-toast${refused ? ' bad' : ''}`;
+  if (lead) {
+    const b = document.createElement('b');
+    b.textContent = lead;
+    el.append(b);
+    if (text) el.append(` · ${text}`);
+  } else {
+    el.textContent = text;
+  }
+  box.append(el);
+  while (box.children.length > MAX_ANNOUNCEMENTS) box.firstElementChild.remove();
+  setTimeout(() => el.remove(), ANNOUNCE_MS);
+}
+
+/** Top left: the level ring, and the soul, legion and ossuary bars (§9.1). */
+function updateTouchStatus(you, xpPercent) {
+  $('t-lvl').style.setProperty('--xp-pct', `${Math.max(0, xpPercent)}%`);
+  $('t-lvl').setAttribute('aria-label', `Level ${you.level}`);
+  $('t-level').textContent = you.level;
+  $('t-soul').textContent = you.soul;
+  $('t-soul-fill').style.width = `${Math.min(100, (you.soul / Math.max(1, you.soulMax)) * 100)}%`;
+  $('t-legion').textContent = `${you.legion}/${you.legionCap}`;
+  $('t-legion-fill').style.width = `${Math.min(100, (you.legion / Math.max(1, you.legionCap)) * 100)}%`;
+  $('t-ossuary').hidden = !you.ossuary;
+  if (!you.ossuary) return;
+  const pips = $('t-pips');
+  if (pips.children.length !== you.ossuaryCap) {
+    pips.replaceChildren(...Array.from({ length: you.ossuaryCap }, () => document.createElement('span')));
+  }
+  [...pips.children].forEach((pip, i) => pip.classList.toggle('on', i < you.ossuary.length));
+  $('t-ossuary-num').textContent = `${you.ossuary.length}/${you.ossuaryCap}`;
+}
+
+/** A length of time in words, as the objective gives it: "24 minutes", "45 seconds" or "1:30". */
+function duration(seconds) {
+  if (seconds < 60) return `${seconds} seconds`;
+  if (seconds % 60 === 0) return `${seconds / 60} minute${seconds === 60 ? '' : 's'}`;
+  return clock(seconds);
+}
+
+/** The goal's count and time in words, for the chapter-start card: "77 monsters · 24 minutes". */
+function goalWords(story) {
+  const { goal } = story;
+  const words = {
+    CLEAR_ALL: `${goal.of} monster${goal.of === 1 ? '' : 's'}`,
+    KILL_COUNT: `${goal.of} to slay`,
+    KILL_BOSS: '1 boss',
+    SURVIVE: `hold ${duration(goal.of)}`,
+  }[goal.kind] ?? '';
+  return story.timeLimit ? `${words} · ${duration(story.timeLimit)}` : words;
+}
+
+/** How far along the goal is in words, for the tracker's announcement: "12 of 77 down". */
+function goalProgress(story) {
+  const { goal } = story;
+  if (!goal || story.outcome === 'WON') return '';
+  const words = {
+    CLEAR_ALL: `${goal.done} of ${goal.of} down`,
+    KILL_COUNT: `${goal.done} of ${goal.of} slain`,
+    KILL_BOSS: goal.done ? 'slain' : 'not yet slain',
+    SURVIVE: `${clock(goal.of - goal.done)} to hold`,
+  }[goal.kind] ?? '';
+  return story.timeLeft != null ? `${words} · ${clock(story.timeLeft)} left` : words;
+}
+
+/**
+ * Top centre: a ring and done/of, and the clock when the chapter has one. Surviving shows only the
+ * clock; a won chapter a tick and "Chapter complete" (§9.4).
+ */
+function updateTracker() {
+  const story = game.story;
+  const tracker = $('t-tracker');
+  tracker.hidden = !story?.goal;
+  if (tracker.hidden) return;
+  const { goal } = story;
+  const won = story.outcome === 'WON';
+  const survive = goal.kind === 'SURVIVE';
+  $('t-done').hidden = !won;
+  $('t-ring').hidden = won;
+  $('t-ring').style.setProperty('--pct', `${goal.of ? Math.min(100, (goal.done / goal.of) * 100) : 0}%`);
+  const frac = $('t-frac');
+  if (won) {
+    frac.textContent = 'Chapter complete';
+  } else if (survive) {
+    frac.textContent = '';
+  } else {
+    const of = document.createElement('small');
+    of.textContent = `/${goal.of}`;
+    frac.replaceChildren(String(goal.done), of);
+  }
+  const time = won ? null : survive ? goal.of - goal.done : story.timeLeft;
+  $('t-clock').hidden = time == null;
+  $('t-clock').textContent = time == null ? '' : clock(Math.max(0, time));
+  tracker.setAttribute('aria-label', won ? 'Chapter complete'
+    : `Objective: ${goalProgress(story)}. Tap to read it again.`);
+}
+
+let introTimer = 0;
+
+/** The objective once in words as a chapter begins, for 4 s or until tapped, then into the tracker (§9.4). */
+function showIntro() {
+  const story = game.story;
+  if (!touch() || !story?.goal) return;
+  $('t-intro-ch').textContent = `Chapter ${story.chapter} of ${story.chapters}`;
+  $('t-intro-title').textContent = story.title;
+  $('t-intro-text').textContent = story.objective;
+  $('t-intro-goal').textContent = goalWords(story);
+  const intro = $('t-intro');
+  intro.classList.remove('folding');
+  intro.hidden = false;
+  clearTimeout(introTimer);
+  introTimer = setTimeout(foldIntro, INTRO_MS);
+}
+
+function foldIntro() {
+  const intro = $('t-intro');
+  if (intro.hidden || intro.classList.contains('folding')) return;
+  clearTimeout(introTimer);
+  intro.classList.add('folding');
+  introTimer = setTimeout(() => {
+    intro.hidden = true;
+    intro.classList.remove('folding');
+  }, 350);
+}
+
+const GROUP_WHO = {
+  legion: ['ph-users-three', 'Legion'],
+  squad: ['ph-users-four', 'Squad'],
+  'same-kind': ['ph-copy', 'Same kind'],
+};
+
+/**
+ * Bottom centre: one line saying who is selected (§9.1): "Legion 8 summons, 3 marked kept apart",
+ * "Squad 5 summons", "Necromancer", "Nothing selected".
+ */
+function updateWho(selected) {
+  const box = $('t-who');
+  const necromancer = myNecromancer();
+  const summons = selected.filter((u) => u.id !== necromancer?.id);
+  const count = `${summons.length} summon${summons.length === 1 ? '' : 's'}`;
+  const group = GROUP_WHO[groupKind()];
+  let icon = 'ph-users-three';
+  let lead = '';
+  let rest = '';
+  if (selected.length === 0) {
+    rest = 'Nothing selected';
+  } else if (group && summons.length) {
+    [icon, lead] = group;
+    const marked = elites().size;
+    rest = groupKind() === 'legion' && marked ? `${count}, ${marked} marked kept apart` : count;
+  } else if (summons.length === 0) {
+    icon = 'ph-user';
+    lead = playsNecromancer() ? 'Necromancer' : 'Commander';
+  } else if (selected.length === 1) {
+    const u = selected[0];
+    lead = `${u.raised ? 'Raised ' : ''}${label(u.type)}`;
+    rest = `${u.hp}/${game.unitTypes[u.type].maxHp} hp`;
+  } else {
+    lead = 'Selected';
+    rest = count;
+  }
+  const key = `${icon}|${lead}|${rest}`;
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  const i = document.createElement('i');
+  i.className = `ph-fill ${icon}`;
+  i.setAttribute('aria-hidden', 'true');
+  const parts = [i];
+  if (lead) {
+    const b = document.createElement('b');
+    b.textContent = lead;
+    parts.push(b);
+  }
+  if (rest) parts.push(rest);
+  box.replaceChildren(...parts);
+}
+
+/** The pause screen's objectives in full: one row per measure, with its icon, name, done/of and bar (§9.4). */
+function updatePausedGoals(story) {
+  const { goal } = story;
+  $('paused-chapter').textContent = `Paused · Chapter ${story.chapter} of ${story.chapters}`;
+  $('paused-title').textContent = story.title;
+  $('paused-why').textContent = story.outcome === 'WON' ? 'Chapter complete' : story.objective;
+  const BLOOD = '#f87171';
+  const SOUL = '#5eead4';
+  const rows = [{
+    CLEAR_ALL: { icon: 'ph-skull', color: BLOOD, what: 'Monsters cleared', done: goal.done, of: goal.of },
+    KILL_COUNT: { icon: 'ph-skull', color: BLOOD, what: 'Slain', done: goal.done, of: goal.of },
+    KILL_BOSS: { icon: 'ph-crown-simple', color: BLOOD, what: 'Boss slain', done: goal.done, of: goal.of },
+    SURVIVE: { icon: 'ph-hourglass', color: SOUL, what: 'Held', done: clock(goal.done), of: clock(goal.of) },
+  }[goal.kind]];
+  rows[0].part = goal.of ? goal.done / goal.of : 0;
+  if (story.timeLimit) {
+    rows.push({ icon: 'ph-timer', color: SOUL, what: 'Time left', done: clock(story.timeLeft ?? 0),
+      of: clock(story.timeLimit), part: (story.timeLeft ?? 0) / story.timeLimit });
+  }
+  const list = $('paused-list');
+  const key = JSON.stringify(rows);
+  if (list.dataset.key === key) return;
+  list.dataset.key = key;
+  list.replaceChildren(...rows.map((row) => {
+    const li = document.createElement('li');
+    li.innerHTML = '<i aria-hidden="true"></i><span class="what"></span><span class="count"><small></small></span><span class="track"><span></span></span>';
+    li.querySelector('i').className = `ph-fill ${row.icon}`;
+    li.querySelector('i').style.color = row.color;
+    li.querySelector('.what').textContent = row.what;
+    li.querySelector('.count').prepend(String(row.done));
+    li.querySelector('.count small').textContent = `/${row.of}`;
+    const bar = li.querySelector('.track span');
+    bar.style.width = `${Math.min(100, Math.max(0, row.part * 100))}%`;
+    bar.style.background = row.color;
+    return li;
+  }));
+}
+
+// ---------------------------------------------------------------- touch: four buttons and the selector (§9.3)
+
+const HOLD_MS = 220;   // a press held this long opens the ring
+const DEADZONE = 22;   // the finger moves this far from where it pressed before a side is picked
+const DIRS = ['up', 'down', 'left', 'right'];
+/**
+ * Summon's slots (§9.3): each of the necromancer's four types has its own, kept even while the chapter
+ * hasn't taught it (an empty petal), and its icon goes with it. Any other type a commander can summon
+ * fills the slots left free, cheapest first, the tap first.
+ */
+const SUMMON_HOME = {
+  SKELETON_WARRIOR: { at: 'tap', icon: 'ph-ghost' },
+  LICH: { at: 'up', icon: 'ph-magic-wand' },
+  SKELETON_ARCHER: { at: 'left', icon: 'ph-arrow-up-right' },
+  GRAVE_WARDEN: { at: 'right', icon: 'ph-shield' },
+};
+const SUMMON_FREE = ['tap', 'right', 'left', 'up', 'down'];
+const SUMMON_ICON = 'ph-ghost';
+const RING_MARGIN = 6;
+
+/** The presses in progress, by button, so a lost window can let go of all of them. */
+const presses = new Set();
+
+/**
+ * The four buttons' five slots each, from what this player has now (§9.3). A slot is {label, icon,
+ * cost, act, mode | ability}; null is an empty petal that does nothing. Every act is the old tray's.
+ */
+function touchButtons() {
+  const necromancer = playsNecromancer();
+  const locked = new Set(lockedNow());
+  const knows = (id) => necromancer && !locked.has(id);
+  const energy = (game.commander?.energy ?? 'Soul').toLowerCase();
+  const kitAbility = (slot, icon) => {
+    const a = game.commander?.abilities?.find((x) => x.slot === slot);
+    return a ? { label: a.label, icon, cost: `${a.cost} ${energy}`, ability: a, act: () => cmd.useAbility(slot) } : null;
+  };
+  const summon = { tap: null, up: null, down: null, left: null, right: null };
+  const slotFor = (type, icon) => ({ label: label(type), icon, cost: `${game.unitTypes[type].summonCost} ${energy}`,
+    act: () => cmd.summon(type) });
+  // The four home types this commander answers to hold their slots, taught yet or not.
+  const answers = retinue();
+  const taken = new Set();
+  for (const [type, home] of Object.entries(SUMMON_HOME)) {
+    if (game.unitTypes[type]?.summonCost >= 0 && (!answers || answers.has(type))) taken.add(home.at);
+  }
+  for (const type of summonOrder) {
+    const home = SUMMON_HOME[type];
+    if (home) {
+      summon[home.at] = slotFor(type, home.icon);
+    } else {
+      const at = SUMMON_FREE.find((slot) => !taken.has(slot));
+      if (!at) continue;
+      taken.add(at);
+      summon[at] = slotFor(type, SUMMON_ICON);
+    }
+  }
+  return [
+    { id: 'raise', name: 'Raise', icon: 'ph-skull', pos: 'top',
+      tap: knows('raise') ? { label: 'Raise dead', mode: 'raise', act: cmd.beginRaise } : null,
+      up: knows('explode') ? { label: 'Corpse Explosion', icon: 'ph-fire', cost: `${game.rules.explodeSoulCost} soul`,
+        mode: 'explode', act: cmd.beginExplode } : null,
+      // Collect only serves Corpse Explosion, so it goes with it.
+      left: knows('explode') ? { label: 'Collect', icon: 'ph-hand-grabbing', mode: 'collect', act: cmd.beginCollect } : null,
+      right: knows('fuse') ? { label: 'Fuse king', icon: 'ph-crown-simple', cost: `${game.rules.fuseSoulCost} soul`,
+        act: cmd.fuse } : null,
+      down: null },
+    { id: 'summon', name: 'Summon', icon: 'ph-ghost', pos: 'left', ...summon },
+    { id: 'order', name: 'Order', icon: 'ph-sword', pos: 'right',
+      tap: { label: 'Attack-move', mode: 'attack-move', act: cmd.beginAttackMove },
+      up: { label: 'Gather', icon: 'ph-arrows-in', act: () => cmd.gather(true) },
+      left: { label: 'Dismiss', icon: 'ph-trash', act: cmd.dismiss },
+      right: null,
+      down: { label: 'Stop', icon: 'ph-hand-palm', act: cmd.stop } },
+    // A campaign's necromancer mends; a match's commander uses its kit (§9.3).
+    { id: 'skill', name: 'Skill', icon: 'ph-sparkle', pos: 'bottom',
+      tap: necromancer ? { label: 'Mend', act: cmd.mend } : kitAbility('BASIC', 'ph-sparkle'),
+      up: necromancer ? null : kitAbility('SIGNATURE', 'ph-lightning'),
+      left: necromancer ? null : kitAbility('UTILITY', 'ph-wind'),
+      right: { label: 'Lay trap', icon: 'ph-warning-diamond', act: cmd.layTrap },
+      down: null },
+  ];
+}
+
+/** The Legion selector's slots (§9.3, §9.5). */
+function selectorSlots() {
+  return {
+    id: 'select', name: 'Legion', icon: 'ph-users-three', pos: null,
+    tap: { label: 'Legion', act: cmd.selectLegion },
+    up: { label: playsNecromancer() ? 'Necromancer' : 'Commander', icon: 'ph-user', act: cmd.selectNecromancer },
+    left: { label: 'Squad', icon: 'ph-users-four', mode: 'squad', act: cmd.beginSquad },
+    right: { label: 'Same kind', icon: 'ph-copy', mode: 'same-kind', act: cmd.beginSameKind },
+    down: { label: 'Clear', icon: 'ph-x-circle', act: cmd.clearSelection },
+  };
+}
+
+const slotsOf = (b) => [b.tap, ...DIRS.map((dir) => b[dir])];
+
+/** Builds the diamond and the selector; a button with nothing to do at all is left out. */
+function buildTouchButtons() {
+  cancelPresses();
+  $('t-actions').replaceChildren(...touchButtons().filter((b) => slotsOf(b).some(Boolean)).map((b) => {
+    const wrap = document.createElement('div');
+    wrap.className = 't-act';
+    wrap.dataset.pos = b.pos;
+    wrap.append(touchButton(b));
+    return wrap;
+  }));
+  $('t-selector').replaceChildren(touchButton(selectorSlots()));
+}
+
+function touchButton(b) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 't-btn';
+  btn.dataset.id = b.id;
+  const icon = document.createElement('i');
+  icon.className = `${b.id === 'select' ? 'ph-fill' : 'ph'} ${b.icon}`;
+  icon.setAttribute('aria-hidden', 'true');
+  const name = document.createElement('span');
+  name.className = 'name';
+  // Summon's tap shows its cost under the icon (§9.3).
+  name.textContent = b.id === 'summon' && b.tap ? b.tap.cost : b.name;
+  btn.append(icon, name);
+  btn.setAttribute('aria-label', `${b.name}: tap for ${b.tap?.label ?? 'nothing'}, hold and drag for more`);
+  btn.slots = b;
+  holdAndDrag(btn, b);
+  return btn;
+}
+
+/** Which side a drag of (dx, dy) from the press picks: the dominant axis, past the dead zone. */
+function sideOf(dx, dy) {
+  if (Math.hypot(dx, dy) < DEADZONE) return null;
+  if (Math.abs(dx) > Math.abs(dy)) return dx > 0 ? 'right' : 'left';
+  return dy > 0 ? 'down' : 'up';
+}
+
+/**
+ * Tap or hold and drag (§9.3): released before 220 ms fires the middle; held, the ring opens, and a
+ * release with a side lit fires that side (an empty side, or none lit, does nothing). A cancel does nothing.
+ */
+function holdAndDrag(btn, b) {
+  let press = null;
+  const close = () => {
+    if (!press) return;
+    clearTimeout(press.timer);
+    press.ring?.remove();
+    btn.classList.remove('pressed');
+    presses.delete(close);
+    press = null;
+  };
+  btn.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    if (press) return;
+    btn.setPointerCapture(e.pointerId);
+    const p = toLayout(e.clientX, e.clientY);
+    press = { id: e.pointerId, x: p.x, y: p.y, picked: null, ring: null };
+    presses.add(close);
+    btn.classList.add('pressed');
+    press.timer = setTimeout(() => {
+      press.ring = openRing(btn, b);
+      navigator.vibrate?.(12);
+    }, HOLD_MS);
+  });
+  btn.addEventListener('pointermove', (e) => {
+    if (!press?.ring || e.pointerId !== press.id) return;
+    const p = toLayout(e.clientX, e.clientY);
+    const side = sideOf(p.x - press.x, p.y - press.y);
+    if (side === press.picked) return;
+    press.picked = side;
+    for (const petal of press.ring.querySelectorAll('.t-petal')) petal.classList.toggle('on', petal.dataset.dir === side);
+  });
+  btn.addEventListener('pointerup', (e) => {
+    if (e.pointerId !== press?.id) return;
+    const { ring, picked } = press;
+    close();
+    const slot = ring ? (picked ? b[picked] : null) : b.tap;
+    slot?.act();
+  });
+  btn.addEventListener('pointercancel', (e) => { if (e.pointerId === press?.id) close(); });
+  btn.addEventListener('contextmenu', (e) => e.preventDefault());
+  // A keyboard's Enter or Space is a tap.
+  btn.addEventListener('click', (e) => { if (e.detail === 0) b.tap?.act(); });
+}
+
+function cancelPresses() {
+  for (const close of [...presses]) close();
+}
+
+/** The ring of four labelled petals round the button, moved inwards as a whole to stay on screen. */
+function openRing(btn, b) {
+  const ring = document.createElement('div');
+  ring.className = 't-ring';
+  const hub = document.createElement('div');
+  hub.className = 'hub';
+  const name = document.createElement('div');
+  name.className = 'label';
+  name.textContent = b.id === 'select' ? btn.querySelector('.name').textContent : b.name;
+  ring.append(hub, name);
+  for (const dir of DIRS) {
+    const slot = b[dir];
+    const petal = document.createElement('div');
+    petal.className = `t-petal${slot ? '' : ' empty'}`;
+    petal.dataset.dir = dir;
+    if (slot) {
+      if (slot.icon) {
+        const i = document.createElement('i');
+        i.className = `ph ${slot.icon}`;
+        i.setAttribute('aria-hidden', 'true');
+        petal.append(i);
+      }
+      const text = document.createElement('span');
+      text.textContent = slot.label;
+      petal.append(text);
+      if (slot.cost) {
+        const cost = document.createElement('small');
+        cost.textContent = slot.cost;
+        petal.append(cost);
+      }
+      if (slot.ability) petal.dataset.ability = slot.ability.id;
+    } else {
+      petal.textContent = 'empty';
+    }
+    ring.append(petal);
+  }
+  const r = layoutRect(btn);
+  let x = r.left + r.width / 2;
+  let y = r.top + r.height / 2;
+  ring.style.left = `${x}px`;
+  ring.style.top = `${y}px`;
+  $('hud').append(ring);
+  // Measure the petals and the label where they fell, and shift the whole ring back inside the screen.
+  const page = viewport();
+  const boxes = [...ring.children].map((el) => layoutRect(el));
+  const left = Math.min(...boxes.map((box) => box.left));
+  const top = Math.min(...boxes.map((box) => box.top));
+  const right = Math.max(...boxes.map((box) => box.left + box.width));
+  const bottom = Math.max(...boxes.map((box) => box.top + box.height));
+  x += Math.max(0, RING_MARGIN - left) - Math.max(0, right - (page.width - RING_MARGIN));
+  y += Math.max(0, RING_MARGIN - top) - Math.max(0, bottom - (page.height - RING_MARGIN));
+  ring.style.left = `${x}px`;
+  ring.style.top = `${y}px`;
+  updateCooling(ring.querySelectorAll('.t-petal[data-ability]'));
+  return ring;
+}
+
+/** How much of an ability's cooldown is left, as a fraction, or 0 when it is ready. */
+function cooldownLeft(id) {
+  const a = game.commander?.abilities?.find((x) => x.id === id);
+  const left = game.you?.cooldowns?.[id] ?? 0;
+  return a && left > 0 ? Math.min(1, left / a.cooldown) : 0;
+}
+
+function updateCooling(elements) {
+  for (const el of elements) {
+    const part = cooldownLeft(el.dataset.ability);
+    el.classList.toggle('cooling', part > 0);
+    el.style.setProperty('--cd', `${part * 100}%`);
+  }
+}
+
+/** Each frame's state on the buttons: lit while one of its modes is on, and a kit ability's cooldown shade. */
+function updateTouchButtons() {
+  for (const btn of document.querySelectorAll('#t-actions .t-btn')) {
+    const b = btn.slots;
+    btn.classList.toggle('lit', slotsOf(b).some((slot) => slot
+      && ((slot.mode && inMode(game.mode, slot.mode)) || (slot.ability && game.mode === `cast:${slot.ability.id}`))));
+    if (b.tap?.ability) btn.dataset.ability = b.tap.ability.id;
+  }
+  updateCooling(document.querySelectorAll('#t-actions .t-btn[data-ability], .t-ring .t-petal[data-ability]'));
+  const selector = document.querySelector('#t-selector .t-btn .name');
+  // The last group chosen, until a selection by hand or Clear replaces it.
+  if (selector) selector.textContent = SELECTOR_NAMES[game.mode] ?? SELECTOR_NAMES[game.selectedAs?.kind] ?? 'Legion';
+}
+
+/** The selector's label: the current choice (§9.5). */
+const SELECTOR_NAMES = {
+  legion: 'Legion',
+  squad: 'Squad',
+  'same-kind': 'Same kind',
+  get necromancer() { return playsNecromancer() ? 'Necro' : 'Commander'; },
+};
+
+/** How the current selection was chosen as a group, while it is still exactly that group; else null. */
+function groupKind() {
+  const as = game.selectedAs;
+  if (!as || as.ids.size !== game.selection.size) return null;
+  for (const id of game.selection) if (!as.ids.has(id)) return null;
+  return as.kind;
 }
 
 // ---------------------------------------------------------------- a match

@@ -1,6 +1,6 @@
 import {
   game, TERRAIN, colorOf, renderPos, isMine, myNecromancer, levelledLabel, label, terrainAt, viewport as pageSize,
-  kitOf, aimedAbility, canTarget, blastOf,
+  kitOf, aimedAbility, canTarget, blastOf, isElite,
 } from './state.js';
 import {
   roleOf, familyOf, FAMILY_COLORS, statusName,
@@ -592,7 +592,23 @@ export function createRenderer(canvas, minimap) {
     if (unit.shield > 0) drawShield(cx, r, y0, unit.shield / maxHp);
     const kit = kitOf(unit);
     if (kit) drawRoleMark(kit, cx, y0 - (unit.shield > 0 ? 16 : 13), color);
+    if (isMine(unit) && isElite(unit)) drawEliteMark(cx, y0 - (unit.shield > 0 ? 10 : 7));
     drawPips(unit, cx, cy - r - 1);
+  }
+
+  /** One of the legion's three strongest (controls.md §9.5): a small violet diamond above it. */
+  function drawEliteMark(cx, y) {
+    ctx.fillStyle = '#c4b5fd';
+    ctx.strokeStyle = 'rgba(14, 12, 18, 0.8)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(cx, y - 4);
+    ctx.lineTo(cx + 4, y);
+    ctx.lineTo(cx, y + 4);
+    ctx.lineTo(cx - 4, y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
   }
 
   /** A pale line, lightly glowing, over the health bar's top edge: its length the shield's share of max hp. */
@@ -1199,7 +1215,7 @@ export function createRenderer(canvas, minimap) {
     drawStragglers(minimap.width / width, minimap.height / height);
   }
 
-  /** The last few creatures of a clearing chapter: gold rings on the minimap, breathing unless motion is reduced. */
+  /** The last few creatures of a clearing chapter: gold rings on the minimap (red on touch), breathing unless motion is reduced. */
   function drawStragglers(tileW, tileH) {
     const stragglers = game.story?.stragglers;
     if (!stragglers?.length) return;
@@ -1207,14 +1223,16 @@ export function createRenderer(canvas, minimap) {
     const pulse = still ? 0 : (Math.sin(performance.now() / 260) + 1) / 2;
     const radius = 5 + pulse * 3;  // pixels, so the rings read the same on any map size
     mctx.lineWidth = 1.5;
+    // The phone HUD has no gold (controls.md §9): its marks are the enemy's red.
+    const rgb = document.body.classList.contains('touch') ? '248, 113, 113' : '251, 191, 36';
     for (const [tx, ty] of stragglers) {
       const cx = (tx + 0.5) * tileW;
       const cy = (ty + 0.5) * tileH;
-      mctx.strokeStyle = `rgba(251, 191, 36, ${0.95 - pulse * 0.4})`;
+      mctx.strokeStyle = `rgba(${rgb}, ${0.95 - pulse * 0.4})`;
       mctx.beginPath();
       mctx.arc(cx, cy, radius, 0, Math.PI * 2);
       mctx.stroke();
-      mctx.fillStyle = '#fbbf24';
+      mctx.fillStyle = `rgb(${rgb})`;
       mctx.fillRect(cx - 1.5, cy - 1.5, 3, 3);
     }
   }

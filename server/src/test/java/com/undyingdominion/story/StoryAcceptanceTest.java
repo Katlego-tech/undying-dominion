@@ -46,6 +46,12 @@ class StoryAcceptanceTest {
 
         JSONObject state = socket.awaitType("state", m -> m.has("story"));
         assertEquals("Defeat the warden", state.getJSONObject("story").getString("objective"));
+        JSONObject goal = state.getJSONObject("story").getJSONObject("goal");
+        assertEquals("KILL_BOSS", goal.getString("kind"));
+        assertEquals(0, goal.getInt("done"));
+        assertEquals(1, goal.getInt("of"));
+        assertFalse(state.getJSONObject("story").has("timeLeft"), "the yard has no time limit, so no clock");
+        assertFalse(state.getJSONObject("story").has("timeLimit"));
         socket.send("{\"command\":\"summon\",\"unit\":\"SKELETON_WARRIOR\"}");
         socket.awaitType("state", m -> m.getJSONObject("you").getInt("legion") == 1);
 

@@ -1572,6 +1572,35 @@
                     }
                   },
                   "description": "In a chapter won by clearing every creature, the tiles [x, y] of the last few (5 or fewer) once no timed wave is still to come, regardless of fog. Empty otherwise."
+                },
+                "goal": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "CLEAR_ALL",
+                        "KILL_BOSS",
+                        "KILL_COUNT",
+                        "SURVIVE"
+                      ]
+                    },
+                    "done": {
+                      "type": "integer"
+                    },
+                    "of": {
+                      "type": "integer"
+                    }
+                  },
+                  "description": "The objective as numbers, for the phone's tracker (`progress` stays the words). CLEAR_ALL: creatures slain this chapter, of slain plus still alive, so `of` grows when a timed wave lands. KILL_COUNT: kills up to the count, of the count. KILL_BOSS: 1 once the boss is slain, else 0, of 1. SURVIVE: seconds held, of the seconds to hold."
+                },
+                "timeLeft": {
+                  "type": "integer",
+                  "description": "Whole seconds left on the chapter's clock. Only when the chapter has a time limit."
+                },
+                "timeLimit": {
+                  "type": "integer",
+                  "description": "The chapter's time limit in seconds. Only when it has one."
                 }
               },
               "description": "Present in a campaign."
