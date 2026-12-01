@@ -13,6 +13,46 @@ const BONE = '#e8e2d0';
 const SOUL = '#5eead4';
 const VOID = '#0b0a0e';
 
+/**
+ * The element colours, from style.css's tokens (elements.md §7): read once, with the token values as the
+ * fallback where the stylesheet isn't there (a test page). Holy is drawn white, never gold.
+ */
+const ELEMENT_COLORS = (() => {
+  const css = typeof document !== 'undefined' ? getComputedStyle(document.documentElement) : null;
+  const token = (name, fallback) => css?.getPropertyValue(name).trim() || fallback;
+  return {
+    FIRE: token('--el-fire', '#f87171'),
+    ICE: token('--el-ice', '#9cc8ff'),
+    LIGHTNING: token('--el-lightning', '#e6deff'),
+    WIND: token('--el-wind', '#b4f0c4'),
+    PHYSICAL: token('--el-physical', '#9d978a'),
+    HOLY: token('--el-holy', '#f4f1ea'),
+  };
+})();
+const INTANGIBLE = '#e8e2d0';
+
+/** A unit type's element, PHYSICAL when the server sends none. */
+function elementOf(type) {
+  return game.unitTypes?.[type]?.element ?? 'PHYSICAL';
+}
+
+/** #rrggbb as rgba() at this alpha. */
+function rgba(hex, alpha) {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
+}
+
+/** The types some summon places in its stead (the Skeleton Mage's four), drawn as mages; cached per welcome. */
+let variantsFor = null;
+let variantTypes = new Set();
+function isVariant(type) {
+  if (variantsFor !== game.unitTypes) {
+    variantsFor = game.unitTypes;
+    variantTypes = new Set(Object.values(game.unitTypes ?? {}).flatMap((t) => t.variants ?? []));
+  }
+  return variantTypes.has(type);
+}
+
 const MINIMAP_COLORS = {
   [TERRAIN.GROUND]: [30, 27, 36],
   [TERRAIN.RUINS]: [78, 72, 88],
@@ -537,7 +577,9 @@ export function createRenderer(canvas, minimap) {
     ctx.fill();
     ctx.stroke();
 
-    glyphFor(unit.type)(cx, cy, r * 0.82, color);
+    const mage = isVariant(unit.type) && elementOf(unit.type) !== 'PHYSICAL' ? elementOf(unit.type) : null;
+    if (mage) drawMage(cx, cy, r, mage);
+    else glyphFor(unit.type)(cx, cy, r * 0.82, color);
 
     if (game.unitTypes[unit.type]?.boss) {
       ctx.strokeStyle = '#fbbf24';
@@ -596,6 +638,85 @@ export function createRenderer(canvas, minimap) {
     drawPips(unit, cx, cy - r - 1);
   }
 
+  /**
+   * A Skeleton Mage (mockups/elements-mages.png): a skull and a staff whose orb glows in its element's
+   * colour; round the owner's disc a thin ring of that colour; at its foot a badge with the element's
+   * mark, so the four tell apart by shape as well as colour.
+   */
+  function drawMage(x, y, r, element) {
+    const color = ELEMENT_COLORS[element];
+    line(x + r * 0.38, y + r * 0.72, x + r * 0.5, y - r * 0.42, '#cbd5e1', r * 0.11);
+    ctx.save();
+    ctx.fillStyle = color;
+    ctx.shadowColor = color;
+    ctx.shadowBlur = 7;
+    ctx.beginPath();
+    ctx.arc(x + r * 0.52, y - r * 0.58, r * 0.2, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+    skull(x - r * 0.14, y + r * 0.1, r * 0.42);
+    ctx.strokeStyle = rgba(color, 0.95);
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(x, y, r + 2.4, 0, TAU);
+    ctx.stroke();
+    const bx = x + r * 0.8;
+    const by = y + r * 0.78;
+    ctx.fillStyle = 'rgba(9, 8, 12, 0.92)';
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(bx, by, 4.8, 0, TAU);
+    ctx.fill();
+    ctx.stroke();
+    elementMark(element, bx, by, 2.7, color);
+  }
+
+  /** An element's small mark centred on (x, y), about 2s across: flame, snowflake, bolt or gust. */
+  function elementMark(element, x, y, s, color) {
+    ctx.save();
+    ctx.fillStyle = color;
+    ctx.strokeStyle = color;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    if (element === 'FIRE') {
+      ctx.moveTo(x, y - s);
+      ctx.bezierCurveTo(x + s * 0.9, y - s * 0.1, x + s * 0.8, y + s * 0.9, x, y + s * 0.9);
+      ctx.bezierCurveTo(x - s * 0.8, y + s * 0.9, x - s * 0.9, y + s * 0.1, x - s * 0.25, y - s * 0.3);
+      ctx.quadraticCurveTo(x - s * 0.1, y + s * 0.1, x + s * 0.05, y + s * 0.05);
+      ctx.quadraticCurveTo(x + s * 0.15, y - s * 0.5, x, y - s);
+      ctx.fill();
+    } else if (element === 'ICE') {
+      ctx.lineWidth = s * 0.32;
+      for (let i = 0; i < 3; i++) {
+        const a = (i / 3) * Math.PI + Math.PI / 2;
+        ctx.moveTo(x + Math.cos(a) * s, y + Math.sin(a) * s);
+        ctx.lineTo(x - Math.cos(a) * s, y - Math.sin(a) * s);
+      }
+      ctx.stroke();
+    } else if (element === 'LIGHTNING') {
+      ctx.moveTo(x + s * 0.3, y - s);
+      ctx.lineTo(x - s * 0.55, y + s * 0.12);
+      ctx.lineTo(x - s * 0.02, y + s * 0.12);
+      ctx.lineTo(x - s * 0.3, y + s);
+      ctx.lineTo(x + s * 0.55, y - s * 0.15);
+      ctx.lineTo(x + s * 0.02, y - s * 0.15);
+      ctx.closePath();
+      ctx.fill();
+    } else if (element === 'WIND') {
+      ctx.lineWidth = s * 0.3;
+      ctx.moveTo(x - s, y - s * 0.35);
+      ctx.lineTo(x + s * 0.35, y - s * 0.35);
+      ctx.arc(x + s * 0.35, y - s * 0.7, s * 0.35, Math.PI / 2, -Math.PI / 2 - 0.6, true);
+      ctx.moveTo(x - s, y + s * 0.3);
+      ctx.lineTo(x + s * 0.55, y + s * 0.3);
+      ctx.arc(x + s * 0.55, y + s * 0.62, s * 0.32, -Math.PI / 2, Math.PI / 2 + 0.6);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   /** One of the legion's three strongest (controls.md §9.5): a small violet diamond above it. */
   function drawEliteMark(cx, y) {
     ctx.fillStyle = '#c4b5fd';
@@ -637,16 +758,30 @@ export function createRenderer(canvas, minimap) {
     ctx.restore();
   }
 
-  /** One pip per status under the health bar, at most five, coloured by family. Stealth is the dashed ring instead. */
+  /**
+   * One pip per status under the health bar, at most five, coloured by family. Stealth is the dashed ring
+   * instead; INTANGIBLE is a hollow bone ring, on every unit (elements.md §6).
+   */
   function drawPips(unit, cx, y) {
-    const pips = (unit.statuses ?? []).filter((s) => s.id !== 'stealthed').slice(0, 5);
+    // INTANGIBLE first, so the cut to five pips never hides it (elements.md: it shows on every unit).
+    const pips = (unit.statuses ?? []).filter((s) => s.id !== 'stealthed')
+      .sort((p, q) => (q.id === 'intangible') - (p.id === 'intangible')).slice(0, 5);
     pips.forEach((s, i) => {
       const px = cx - ((pips.length - 1) * 6) / 2 + i * 6;
       ctx.fillStyle = 'rgba(0, 0, 0, 0.8)';
       ctx.beginPath();
       ctx.arc(px, y, 3, 0, TAU);
       ctx.fill();
-      ctx.fillStyle = FAMILY_COLORS[familyOf(s.id.toUpperCase())];
+      const family = familyOf(s.id.toUpperCase());
+      if (family === 'intangible') {
+        ctx.strokeStyle = INTANGIBLE;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.arc(px, y, 2.1, 0, TAU);
+        ctx.stroke();
+        return;
+      }
+      ctx.fillStyle = FAMILY_COLORS[family];
       ctx.beginPath();
       ctx.arc(px, y, 2, 0, TAU);
       ctx.fill();
@@ -802,10 +937,13 @@ export function createRenderer(canvas, minimap) {
     game.effects = game.effects.filter((e) => now - e.t0 < e.duration);
     for (const e of game.effects) {
       const k = (now - e.t0) / e.duration;
+      if (k < 0) continue;   // one that lands when a strike arrives
       const x = (e.x + 0.5) * TILE;
       const y = (e.y + 0.5) * TILE;
       switch (e.kind) {
         case 'attack': drawAttack(e, k); break;
+        case 'splash': drawSplash(e, k); break;
+        case 'immune': drawImmuneTag(e, k); break;
         case 'death':
           for (let i = 0; i < 7; i++) {
             const a = (i / 7) * TAU + e.x;
@@ -938,8 +1076,10 @@ export function createRenderer(canvas, minimap) {
     const y2 = (e.y2 + 0.5) * TILE;
     const distance = Math.max(Math.abs(e.x2 - e.x), Math.abs(e.y2 - e.y));
 
+    const element = elementOf(e.attackerType);
+    const tint = element === 'PHYSICAL' ? null : ELEMENT_COLORS[element];
     if (distance <= 1) {
-      ctx.strokeStyle = `rgba(255, 255, 255, ${0.9 * (1 - k)})`;
+      ctx.strokeStyle = tint ? rgba(tint, 0.9 * (1 - k)) : `rgba(255, 255, 255, ${0.9 * (1 - k)})`;
       ctx.lineWidth = 2;
       const angle = Math.atan2(y2 - y1, x2 - x1);
       ctx.beginPath();
@@ -954,6 +1094,10 @@ export function createRenderer(canvas, minimap) {
       const dx = (x2 - x1) / Math.hypot(x2 - x1, y2 - y1);
       const dy = (y2 - y1) / Math.hypot(x2 - x1, y2 - y1);
       line(px - dx * len, py - dy * len, px, py, BONE, 1.5);
+      return;
+    }
+    if (tint) {
+      drawElementStrike(e, element, tint, k);
       return;
     }
     const color = e.attackerType === 'LICH' ? '#a78bfa' : SOUL;
@@ -971,6 +1115,167 @@ export function createRenderer(canvas, minimap) {
       ctx.arc(x2, y2, TILE * 1.5 * k, 0, TAU);
       ctx.stroke();
     }
+  }
+
+  /**
+   * A strike by a type with an element, in its colour (mockups/elements-mages.png): fire a bolt with a
+   * trail, lightning a jagged arc that joins the two at once, ice a shard and wind three streaks (their
+   * area is the splash effect). A mage's strike leaves from its staff's orb.
+   */
+  function drawElementStrike(e, element, color, k) {
+    const r = unitRadius(e.attackerType);
+    const staff = isVariant(e.attackerType);
+    const from = { x: (e.x + 0.5) * TILE + (staff ? r * 0.52 : 0), y: (e.y + 0.5) * TILE - (staff ? r * 0.58 : 0) };
+    const to = { x: (e.x2 + 0.5) * TILE, y: (e.y2 + 0.5) * TILE };
+    const len = Math.hypot(to.x - from.x, to.y - from.y) || 1;
+    const ux = (to.x - from.x) / len;
+    const uy = (to.y - from.y) / len;
+    const at = { x: from.x + (to.x - from.x) * k, y: from.y + (to.y - from.y) * k };
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    if (element === 'LIGHTNING') {
+      // The same jags for the whole strike, from where it started.
+      const steps = 7;
+      const pts = [from];
+      for (let i = 1; i < steps; i++) {
+        const j = (i % 2 ? 1 : -1) * (3 + ((i * 37 + e.x * 7 + e.y2 * 3) % 5));
+        pts.push({ x: from.x + (to.x - from.x) * (i / steps) - uy * j, y: from.y + (to.y - from.y) * (i / steps) + ux * j });
+      }
+      pts.push(to);
+      const path = () => {
+        ctx.beginPath();
+        pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+      };
+      const fade = 1 - k * k;
+      ctx.strokeStyle = rgba(color, 0.55 * fade);
+      ctx.shadowColor = color;
+      ctx.shadowBlur = 12;
+      ctx.lineWidth = 4;
+      path();
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = `rgba(255, 255, 255, ${fade})`;
+      ctx.lineWidth = 1.3;
+      path();
+      ctx.stroke();
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * TAU + 0.3;
+        line(to.x + Math.cos(a) * 5, to.y + Math.sin(a) * 5, to.x + Math.cos(a) * 10, to.y + Math.sin(a) * 10, rgba(color, 0.9 * fade), 1.4);
+      }
+    } else if (element === 'ICE') {
+      ctx.fillStyle = color;
+      ctx.shadowColor = color;
+      ctx.shadowBlur = 8;
+      ctx.beginPath();
+      ctx.moveTo(at.x + ux * 6, at.y + uy * 6);
+      ctx.lineTo(at.x - uy * 2.4, at.y + ux * 2.4);
+      ctx.lineTo(at.x - ux * 5, at.y - uy * 5);
+      ctx.lineTo(at.x + uy * 2.4, at.y - ux * 2.4);
+      ctx.closePath();
+      ctx.fill();
+    } else if (element === 'WIND') {
+      for (let i = 0; i < 3; i++) {
+        const off = (i - 1) * 5;
+        const sx = at.x - uy * off;
+        const sy = at.y + ux * off;
+        line(sx - ux * 14, sy - uy * 14, sx, sy, rgba(color, 0.7 - Math.abs(i - 1) * 0.25), 1.4);
+      }
+    } else {
+      // Fire, and any other element: a bolt with a tapering trail, as the Lich's orb.
+      for (let i = 8; i >= 1; i--) {
+        ctx.fillStyle = rgba(color, 0.08 * (9 - i));
+        ctx.beginPath();
+        ctx.arc(at.x - ux * i * 4, at.y - uy * i * 4, Math.max(0.5, 3.8 - i * 0.35), 0, TAU);
+        ctx.fill();
+      }
+      ctx.fillStyle = color;
+      ctx.shadowColor = color;
+      ctx.shadowBlur = 14;
+      ctx.beginPath();
+      ctx.arc(at.x, at.y, 4.2, 0, TAU);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = '#fff1f1';
+      ctx.beginPath();
+      ctx.arc(at.x + ux, at.y + uy, 1.6, 0, TAU);
+      ctx.fill();
+    }
+    // The staff's flash as it lets go.
+    if (k < 0.4) {
+      const g = ctx.createRadialGradient(from.x, from.y, 0, from.x, from.y, 9);
+      g.addColorStop(0, rgba(color, 0.7 * (1 - k / 0.4)));
+      g.addColorStop(1, rgba(color, 0));
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(from.x, from.y, 9, 0, TAU);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  /**
+   * Where an ice or wind strike lands: a mage's is its radius-1 splash, drawn round the target as the
+   * Lich's is (ice with frost spokes, wind with three curling gusts); anyone else's a small burst.
+   */
+  function drawSplash(e, k) {
+    const color = ELEMENT_COLORS[e.element];
+    const x = (e.x + 0.5) * TILE;
+    const y = (e.y + 0.5) * TILE;
+    const R = isVariant(e.attackerType) ? TILE * 1.45 : TILE * 0.55;
+    const fade = 1 - k;
+    const grow = Math.min(1, 0.6 + k * 1.6);
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.fillStyle = rgba(color, 0.13 * fade);
+    ctx.beginPath();
+    ctx.arc(x, y, R * grow, 0, TAU);
+    ctx.fill();
+    ctx.strokeStyle = rgba(color, 0.85 * fade);
+    ctx.lineWidth = 1.6;
+    ctx.shadowColor = color;
+    ctx.shadowBlur = 8;
+    if (e.element === 'ICE') {
+      ctx.beginPath();
+      ctx.arc(x, y, R * grow, 0, TAU);
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * TAU + 0.2;
+        const d0 = R * 0.45 * grow;
+        const d1 = R * (i % 2 ? 0.78 : 0.95) * grow;
+        line(x + Math.cos(a) * d0, y + Math.sin(a) * d0, x + Math.cos(a) * d1, y + Math.sin(a) * d1, rgba(color, 0.85 * fade), 1.6);
+      }
+    } else {
+      for (let i = 0; i < 3; i++) {
+        const a = (i / 3) * TAU + 0.4 + k * 1.2;
+        ctx.beginPath();
+        ctx.arc(x, y, R * (0.5 + i * 0.2) * grow, a, a + 2.1);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  /** The word an immune target shows under it for a moment, in the strike's colour (mockups/elements-tooltip.png). */
+  function drawImmuneTag(e, k) {
+    const color = ELEMENT_COLORS[e.element] ?? BONE;
+    const x = (e.x + 0.5) * TILE;
+    const y = (e.y + 0.5) * TILE + TILE * 0.36 + 4 - k * 4;
+    ctx.save();
+    ctx.globalAlpha = k > 0.7 ? (1 - k) / 0.3 : 1;
+    ctx.font = '600 8px Inter, system-ui, sans-serif';
+    const w = ctx.measureText('immune').width + 8;
+    ctx.fillStyle = 'rgba(9, 8, 12, 0.88)';
+    ctx.strokeStyle = rgba(color, 0.7);
+    ctx.lineWidth = 0.8;
+    ctx.beginPath();
+    ctx.roundRect(x - w / 2, y, w, 11, 3);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = color;
+    ctx.fillText('immune', x - w / 2 + 4, y + 8.2);
+    ctx.restore();
   }
 
   // ---------------------------------------------------------------- overlays
@@ -1042,6 +1347,7 @@ export function createRenderer(canvas, minimap) {
     const { tx, ty, sx, sy, inside } = game.pointer;
     if (!inside || game.drag) return;
     let text = null;
+    let rows = [];
     for (const unit of game.units.values()) {
       if (unit.x === tx && unit.y === ty) {
         const maxHp = game.unitTypes[unit.type]?.maxHp ?? unit.hp;
@@ -1053,6 +1359,10 @@ export function createRenderer(canvas, minimap) {
         for (const s of unit.statuses ?? []) parts.push(`${statusName(s.id.toUpperCase())} ${Math.ceil(s.for)}s`);
         if (owner && !isMine(unit)) parts.push(owner);
         text = parts.join(' · ');
+        // What it takes nothing or half from (elements.md §6); a row with nothing in it is left out.
+        const type = game.unitTypes[unit.type];
+        rows = [['Immune', type?.immune ?? [], 'takes none'], ['Resists', type?.resist ?? [], 'takes half']]
+          .filter(([, list]) => list.length > 0);
         break;
       }
     }
@@ -1066,19 +1376,58 @@ export function createRenderer(canvas, minimap) {
       }
     }
     if (!text) return;
-    ctx.font = '500 12px Inter, system-ui, sans-serif';
-    const w = ctx.measureText(text).width + 16;
+    const headFont = '500 12px Inter, system-ui, sans-serif';
+    const capsFont = '600 9px Inter, system-ui, sans-serif';
+    const chipFont = '500 11px Inter, system-ui, sans-serif';
+    ctx.font = headFont;
+    let w = ctx.measureText(text).width + 16;
+    ctx.font = chipFont;
+    for (const [, list, note] of rows) {
+      const chips = list.reduce((sum, el) => sum + ctx.measureText(el.toLowerCase()).width + 22, 0);
+      w = Math.max(w, 66 + chips + ctx.measureText(note).width + 8);
+    }
+    const h = 24 + rows.length * 22 + (rows.length ? 2 : 0);
     const x = Math.min(sx + 14, vw - w - 8);
-    const y = Math.max(sy - 30, 8);
+    const y = Math.max(sy - h - 6, 8);
     ctx.fillStyle = 'rgba(14, 12, 18, 0.92)';
     ctx.strokeStyle = 'rgba(232, 226, 208, 0.14)';
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.roundRect(x, y, w, 24, 6);
+    ctx.roundRect(x, y, w, h, 6);
     ctx.fill();
     ctx.stroke();
+    ctx.font = headFont;
     ctx.fillStyle = BONE;
     ctx.fillText(text, x + 8, y + 16);
+    rows.forEach(([name, list, note], i) => {
+      const ry = y + 26 + i * 22;
+      ctx.fillStyle = 'rgba(232, 226, 208, 0.08)';
+      ctx.fillRect(x + 8, ry - 2, w - 16, 1);
+      ctx.font = capsFont;
+      ctx.fillStyle = 'rgba(232, 226, 208, 0.55)';
+      ctx.fillText(name.toUpperCase(), x + 8, ry + 13);
+      ctx.font = chipFont;
+      let cx = x + 66;
+      for (const el of list) {
+        const word = el.toLowerCase();
+        const cw = ctx.measureText(word).width + 18;
+        const color = ELEMENT_COLORS[el] ?? BONE;
+        ctx.fillStyle = rgba(color, 0.12);
+        ctx.strokeStyle = rgba(color, 0.75);
+        ctx.beginPath();
+        ctx.roundRect(cx, ry + 2, cw, 16, 8);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(cx + 7, ry + 10, 2.6, 0, TAU);
+        ctx.fill();
+        ctx.fillText(word, cx + 13, ry + 14);
+        cx += cw + 4;
+      }
+      ctx.fillStyle = 'rgba(232, 226, 208, 0.5)';
+      ctx.fillText(note, cx + 4, ry + 14);
+    });
   }
 
   // ---------------------------------------------------------------- frame

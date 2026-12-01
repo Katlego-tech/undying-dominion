@@ -10,6 +10,14 @@
   --violet: #a78bfa;
   --blood: #f87171;
   --gold: #fbbf24;
+  /* Elements (docs/design/elements.md §7, mockups/elements-src/README.md): no gold, amber or orange. */
+  --el-fire: var(--blood);        /* #f87171 */
+  --el-ice: #9cc8ff;              /* pale ice blue, apart from --soul */
+  --el-lightning: #e6deff;        /* violet-white, paler than --violet */
+  --el-wind: #b4f0c4;             /* pale green, paler than the health bar */
+  --el-physical: var(--bone-dim); /* blades, arrows, traps, Corpse Explosion */
+  --el-holy: #f4f1ea;             /* a white, never gold */
+  --intangible: var(--bone);      /* the hollow pip */
   --radius: 10px;
   --display: "Cinzel", "Times New Roman", serif;
   --ui: "Inter", system-ui, sans-serif;
@@ -195,7 +203,7 @@ html, body {
   cursor: pointer;
   transition: background 0.15s ease, border-color 0.15s ease, transform 0.08s ease;
 }
-.cmd:hover:not(:disabled) { background: rgba(94, 234, 212, 0.08); border-color: rgba(94, 234, 212, 0.45); }
+.cmd:hover:not(:disabled):not(.cooling) { background: rgba(94, 234, 212, 0.08); border-color: rgba(94, 234, 212, 0.45); }
 .cmd:active:not(:disabled) { transform: translateY(1px); }
 .cmd:disabled { opacity: 0.38; cursor: not-allowed; }
 .cmd.active { border-color: var(--soul); background: rgba(94, 234, 212, 0.14); }
@@ -611,7 +619,7 @@ body.phone .story-box button { margin-top: 12px; padding: 10px 24px; }
 .ability.aiming { border-color: var(--soul); background: rgba(94, 234, 212, 0.14); box-shadow: 0 0 0 1px var(--soul), 0 0 18px rgba(94, 234, 212, 0.25); }
 
 /* Cooldown: a dark shutter that drains downward as the ability comes back, whole seconds over it. */
-.ability.cooling::after {
+.ability.cooling::after, .cmd.cooling::after {
   content: "";
   position: absolute;
   left: 0; right: 0; bottom: 0;
@@ -620,14 +628,17 @@ body.phone .story-box button { margin-top: 12px; padding: 10px 24px; }
   border-top: 1px solid rgba(94, 234, 212, 0.55);
   pointer-events: none;
 }
-.ability .secs {
+.ability .secs, .cmd .secs {
   position: absolute; inset: 0; z-index: 1;
   display: none; place-items: center;
   font: 700 24px var(--display); color: var(--bone);
   text-shadow: 0 1px 6px rgba(0, 0, 0, 0.9);
 }
-.ability.cooling .secs { display: grid; }
-.ability.cooling > :not(.secs):not(.key) { opacity: 0.3; }
+.ability.cooling .secs, .cmd.cooling .secs { display: grid; }
+.ability.cooling > :not(.secs):not(.key), .cmd.cooling > :not(.secs):not(.key) { opacity: 0.3; }
+/* A necromancer's row tile that cools (Bone Armor, V): the same shutter, its seconds a little smaller. */
+.cmd.cooling { overflow: hidden; cursor: not-allowed; }
+.cmd .secs { font-size: 20px; }
 
 /* Can't be cast for a reason other than time: the reason replaces the cost. */
 .ability.blocked { cursor: not-allowed; border-color: rgba(232, 226, 208, 0.08); background: rgba(255, 255, 255, 0.015); }
@@ -655,6 +666,8 @@ body.phone .story-box button { margin-top: 12px; padding: 10px 24px; }
 .status-chip.control { color: var(--violet); }
 .status-chip.dot { color: var(--blood); }
 .status-chip.stealth { color: var(--bone-dim); border-style: dashed; }
+.status-chip.intangible { color: var(--intangible); }
+.status-chip.intangible::before { background: transparent; box-shadow: inset 0 0 0 1.5px currentColor; }
 .status-chip span { color: var(--bone); }
 
 .fallen-box .rise-as { margin-top: 16px; width: auto; padding: 10px 22px; background: transparent; border: 1px solid var(--soul-deep); color: var(--soul); font: 600 14px var(--ui); letter-spacing: 0.02em; pointer-events: auto; }
@@ -752,7 +765,7 @@ body.phone.touch .scores { display: none; }
   color: var(--hud-text);
   backdrop-filter: blur(6px);
 }
-#hud .cmd:hover:not(:disabled), #hud .ability:hover:not(.cooling):not(.blocked) {
+#hud .cmd:hover:not(:disabled):not(.cooling), #hud .ability:hover:not(.cooling):not(.blocked) {
   background: var(--hud-fill-hover);
   border-color: rgba(255, 255, 255, 0.55);
 }

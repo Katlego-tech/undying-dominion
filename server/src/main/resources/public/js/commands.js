@@ -386,7 +386,15 @@ export function refusal(ability) {
 
 /** R, F or X: casts an ability that needs no target, or takes aim with one that does. */
 export function useAbility(slot) {
-  const ability = game.commander?.abilities?.find((a) => a.slot === slot);
+  castAbility(game.commander?.abilities?.find((a) => a.slot === slot));
+}
+
+/** One of the kit's abilities by id (the necromancer's Bone Armor, V), as useAbility does by slot. */
+export function useAbilityById(id) {
+  castAbility(game.commander?.abilities?.find((a) => a.id === id));
+}
+
+function castAbility(ability) {
   if (!ability) return;
   if (game.mode === `cast:${ability.id}`) {
     setMode(null);
