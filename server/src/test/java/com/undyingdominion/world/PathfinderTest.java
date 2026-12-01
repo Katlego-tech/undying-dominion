@@ -80,6 +80,52 @@ class PathfinderTest {
         assertEquals(blocker, toBlocker.get(toBlocker.size() - 1));
     }
 
+    @Test
+    void movementKindsAndExtraCost() {
+        // A ruin wall with no gap, an abyss beyond it, and a rampart walk along row 0.
+        GameMap map = new GameMap(9, 5, List.of(
+                new Obstacle(3, 1, 3, 4, Terrain.RUINS),
+                new Obstacle(5, 0, 5, 4, Terrain.ABYSS),
+                new Obstacle(0, 0, 8, 0, Terrain.RAMPART)));
+        Pathfinder pathfinder = new Pathfinder(map);
+        Position start = new Position(1, 2), goal = new Position(7, 2);
+
+        // On foot there is no way: as close as it can, as today, and the 3-arg form is GROUND with no extra cost.
+        List<Position> walk = pathfinder.findPath(start, goal, p -> false);
+        assertEquals(walk, pathfinder.findPath(start, goal, p -> false, Movement.GROUND, p -> 0));
+        assertTrue(walk.isEmpty() || walk.get(walk.size() - 1).x() < 3);
+
+        // A flyer goes straight over the ruins and the abyss, one tile per step.
+        List<Position> flight = pathfinder.findPath(start, goal, p -> false, Movement.FLIES, p -> 0);
+        assertEquals(6, flight.size());
+        assertEquals(goal, flight.get(flight.size() - 1));
+        assertTrue(flight.stream().allMatch(p -> p.y() == 2));
+
+        // A climber walks the wall top over both.
+        List<Position> climb = pathfinder.findPath(start, goal, p -> false, Movement.CLIMBS, p -> 0);
+        assertEquals(goal, climb.get(climb.size() - 1));
+        assertTrue(climb.contains(new Position(4, 0)), "crosses on the rampart");
+        assertTrue(climb.stream().allMatch(p -> Movement.CLIMBS.canStand(map.terrainAt(p))));
+        Position previous = start;
+        for (Position step : climb) {
+            assertEquals(1, previous.distanceTo(step));
+            previous = step;
+        }
+
+        // An extra cost on a tile moves a route round it when round is cheaper.
+        GameMap open = new GameMap(7, 3, List.of());
+        List<Position> round = new Pathfinder(open).findPath(new Position(0, 1), new Position(6, 1), p -> false,
+                Movement.GROUND, p -> p.x() == 3 && p.y() < 2 ? 5 : 0);
+        assertTrue(round.contains(new Position(3, 2)), "goes through the one cheap tile of column 3");
+        assertEquals(6, round.size());
+        assertEquals(new Position(6, 1), round.get(round.size() - 1));
+        // ...and keeps it when the way round costs more than the tile.
+        GameMap corridor = new GameMap(7, 1, List.of());
+        List<Position> through = new Pathfinder(corridor).findPath(new Position(0, 0), new Position(6, 0), p -> false,
+                Movement.GROUND, p -> p.x() == 3 ? 10 : 0);
+        assertEquals(6, through.size());
+    }
+
     private static void assertContinuousAndWalkable(GameMap map, Position start, List<Position> path) {
         Position previous = start;
         for (Position step : path) {

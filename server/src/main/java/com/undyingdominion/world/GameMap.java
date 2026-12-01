@@ -58,9 +58,19 @@ public class GameMap {
 
     /**
      * Whether a missile or a glance can travel from {@code a} to {@code b} without crossing ruins.
-     * Walks a Bresenham line; the end points themselves never block.
+     * Walks a Bresenham line; the end points themselves never block. Ground sight, no cover.
      */
     public boolean hasLineOfSight(Position a, Position b) {
+        return hasLineOfSight(a, b, Elevation.GROUND, Cover.NONE);
+    }
+
+    /**
+     * Line of sight at an elevation (the higher of the two end points'). A tile between the end
+     * points blocks: at {@code GROUND} when its terrain blocks sight or {@code cover} blocks it; at
+     * {@code WALL} when its terrain blocks sight and isn't a rampart; in the {@code AIR}, never.
+     */
+    public boolean hasLineOfSight(Position a, Position b, Elevation elevation, Cover cover) {
+        if (elevation == Elevation.AIR) return true;
         int x = a.x(), y = a.y();
         int dx = Math.abs(b.x() - x), dy = -Math.abs(b.y() - y);
         int sx = x < b.x() ? 1 : -1, sy = y < b.y() ? 1 : -1;
@@ -69,11 +79,17 @@ public class GameMap {
             int e2 = 2 * err;
             if (e2 >= dy) { err += dy; x += sx; }
             if (e2 <= dx) { err += dx; y += sy; }
-            if ((x != b.x() || y != b.y()) && terrainAt(x, y).blocksSight) {
+            if ((x != b.x() || y != b.y()) && blocksSight(x, y, elevation, cover)) {
                 return false;
             }
         }
         return true;
+    }
+
+    private boolean blocksSight(int x, int y, Elevation elevation, Cover cover) {
+        Terrain terrain = terrainAt(x, y);
+        if (elevation == Elevation.WALL) return terrain.blocksSight && terrain != Terrain.RAMPART;
+        return terrain.blocksSight || cover.blocks(x, y);
     }
 
     public int getWidth()  { return width; }

@@ -58,6 +58,7 @@ public class Dashboard {
     private static final TextColor SWAMP = rgb("#1f3d2c");
     private static final TextColor ABYSS = rgb("#2a1245");
     private static final TextColor FOREST = rgb("#14301c");
+    private static final TextColor RAMPART = rgb("#8a7f73");
     private static final TextColor CORPSE = rgb("#9a9488");
     private static final TextColor TRAP = rgb("#f59e0b");
 
@@ -310,6 +311,7 @@ public class Dashboard {
         lx = legend(g, lx, ly, "■", SWAMP, "swamp");
         lx = legend(g, lx, ly, "■", ABYSS, "abyss");
         lx = legend(g, lx, ly, "■", FOREST, "forest");
+        lx = legend(g, lx, ly, "■", RAMPART, "rampart");
         lx = legend(g, lx, ly, "■", CORPSE, "corpse");
         legend(g, lx, ly, "■", TRAP, "trap");
     }
@@ -333,6 +335,7 @@ public class Dashboard {
             case SWAMP -> SWAMP;
             case ABYSS -> ABYSS;
             case FOREST -> FOREST;
+            case RAMPART -> RAMPART;
         };
     }
 
