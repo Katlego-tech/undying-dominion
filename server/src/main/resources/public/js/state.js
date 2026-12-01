@@ -279,3 +279,12 @@ export function lockLandscape() {
   if (full) full.then(lock, () => {});
   else lock();
 }
+
+/**
+ * Whether this unit takes nothing from a strike of this element (elements.md §3, Unit.percentTaken): its
+ * type is immune to it, or it is INTANGIBLE and the strike is physical.
+ */
+export function takesNothingFrom(unit, element) {
+  if (element === 'PHYSICAL' && unit.statuses?.some((s) => s.id === 'intangible')) return true;
+  return game.unitTypes[unit.type]?.immune?.includes(element) ?? false;
+}

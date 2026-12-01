@@ -689,6 +689,8 @@ export function createInput(canvas, minimap, renderer) {
       case 'x': if (!playsNecromancer()) cmd.useAbility('SIGNATURE'); else if (!unlearned('explode')) cmd.beginExplode(); break;
       case 'f': if (!playsNecromancer()) cmd.useAbility('UTILITY'); else if (!unlearned('fuse')) cmd.fuse(); break;
       case 'b': if (playsNecromancer() && !unlearned('explode')) cmd.beginCollect(); break;
+      // Bone Armor (elements.md §6): a shield on the necromancer, no target. Hidden, and silent, until taught.
+      case 'v': if (playsNecromancer() && !unlearned('bone-armor')) cmd.useAbilityById('bone-armor'); break;
       case 'enter': if (game.mode === 'explode-target') cmd.detonate(); break;
       case 'm': cmd.mend(); break;
       case 't': cmd.layTrap(); break;

@@ -58,6 +58,12 @@ function lockedNow() {
 }
 let lockedBuiltFor = '';
 
+/** The necromancer's own kit abilities with a tile in the row after Fuse king, and their keys (elements.md §6). */
+const KIT_TILES = ['bone-armor'];
+const KIT_TILE_KEYS = { 'bone-armor': 'V' };
+/** One of the commander's kit abilities by id, or null if the kit has none. */
+const kitAbilityById = (id) => game.commander?.abilities?.find((a) => a.id === id) ?? null;
+
 /** The commander's summonable unit types, cheapest first. Their hotkeys are 1, 2, 3... in this order. */
 function summonable() {
   const answers = retinue();
@@ -99,6 +105,8 @@ export function initHud() {
     ['explode', 'Corpse Explosion', 'X', cmd.beginExplode, `<span class="cost">${game.rules.explodeSoulCost} soul</span>`],
     ['collect', 'Collect', 'B', cmd.beginCollect],
     ['fuse', 'Fuse king', 'F', cmd.fuse, `<span class="cost">${game.rules.fuseSoulCost} soul</span>`],
+    ...KIT_TILES.map((id) => kitAbilityById(id)).filter(Boolean).map((a) => [a.id, a.label, KIT_TILE_KEYS[a.id],
+      () => cmd.useAbilityById(a.id), `<span class="cost">${a.cost} soul</span><span class="secs"></span>`]),
   ] : [];
   const locked = new Set(lockedNow());
   const abilities = [
@@ -173,10 +181,16 @@ export function updateHud() {
     stop: selected.length > 0,
     dismiss: selected.some((u) => u.id !== you.necromancerId),
   };
+  for (const id of KIT_TILES) {
+    const a = kitAbilityById(id);
+    // Cooling stays pressable: a press says how long is left, as the kit tiles do.
+    if (a) enabled[id] = alive && ((you.cooldowns?.[id] ?? 0) > 0 || you.soul >= a.cost);
+  }
   for (const el of $('ability-buttons').children) {
     el.disabled = !enabled[el.dataset.ability];
     el.classList.toggle('active', inMode(game.mode, el.dataset.ability));
   }
+  updateKitTiles(alive);
 
   $('selection').innerHTML = describeSelection(selected);
   updateMatch();
@@ -260,6 +274,21 @@ function updateKitBar(alive) {
     el.querySelector('.why').textContent = why;
     el.querySelector('.secs').textContent = cooling ? Math.ceil(left) : '';
     el.setAttribute('aria-disabled', String(!!why || cooling));
+  }
+}
+
+/** The row's kit tiles (Bone Armor): the kit tiles' cooldown, a shutter the height of the time left and its whole seconds. */
+function updateKitTiles(alive) {
+  for (const id of KIT_TILES) {
+    const el = $('ability-buttons').querySelector(`[data-ability="${id}"]`);
+    if (!el) continue;
+    const a = kitAbilityById(id);
+    const left = game.you.cooldowns?.[id] ?? 0;
+    const cooling = alive && left > 0;
+    el.classList.toggle('cooling', cooling);
+    el.style.setProperty('--left', cooling ? Math.min(1, left / a.cooldown) : 0);
+    el.querySelector('.secs').textContent = cooling ? Math.ceil(left) : '';
+    el.setAttribute('aria-disabled', String(el.disabled || cooling));
   }
 }
 
@@ -940,6 +969,7 @@ const SUMMON_HOME = {
   LICH: { at: 'up', icon: 'ph-magic-wand' },
   SKELETON_ARCHER: { at: 'left', icon: 'ph-arrow-up-right' },
   GRAVE_WARDEN: { at: 'right', icon: 'ph-shield' },
+  SKELETON_MAGE: { at: 'down', icon: 'ph-star-four' },
 };
 const SUMMON_FREE = ['tap', 'right', 'left', 'up', 'down'];
 const SUMMON_ICON = 'ph-ghost';
@@ -960,6 +990,11 @@ function touchButtons() {
   const kitAbility = (slot, icon) => {
     const a = game.commander?.abilities?.find((x) => x.slot === slot);
     return a ? { label: a.label, icon, cost: `${a.cost} ${energy}`, ability: a, act: () => cmd.useAbility(slot) } : null;
+  };
+  const boneArmor = () => {
+    const a = kitAbilityById('bone-armor');
+    return a && knows(a.id) ? { label: a.label, icon: 'ph-shield-chevron', cost: `${a.cost} ${energy}`, ability: a,
+      act: () => cmd.useAbilityById(a.id) } : null;
   };
   const summon = { tap: null, up: null, down: null, left: null, right: null };
   const slotFor = (type, icon) => ({ label: label(type), icon, cost: `${game.unitTypes[type].summonCost} ${energy}`,
@@ -1001,7 +1036,8 @@ function touchButtons() {
     // A campaign's necromancer mends; a match's commander uses its kit (§9.3).
     { id: 'skill', name: 'Skill', icon: 'ph-sparkle', pos: 'bottom',
       tap: necromancer ? { label: 'Mend', act: cmd.mend } : kitAbility('BASIC', 'ph-sparkle'),
-      up: necromancer ? null : kitAbility('SIGNATURE', 'ph-lightning'),
+      // The necromancer's Bone Armor, once taught, is the up petal (controls.md §9, elements.md §6).
+      up: necromancer ? boneArmor() : kitAbility('SIGNATURE', 'ph-lightning'),
       left: necromancer ? null : kitAbility('UTILITY', 'ph-wind'),
       right: { label: 'Lay trap', icon: 'ph-warning-diamond', act: cmd.layTrap },
       down: null },
