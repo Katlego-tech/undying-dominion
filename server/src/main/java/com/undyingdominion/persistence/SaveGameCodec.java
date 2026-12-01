@@ -3,6 +3,8 @@ package com.undyingdominion.persistence;
 import com.undyingdominion.game.Corpse;
 import com.undyingdominion.game.EngineState;
 import com.undyingdominion.game.PlayerState;
+import com.undyingdominion.game.Status;
+import com.undyingdominion.game.StatusEffect;
 import com.undyingdominion.game.Trap;
 import com.undyingdominion.game.Unit;
 import com.undyingdominion.game.UnitState;
@@ -19,6 +21,8 @@ import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.function.Function;
 
 /** A {@link SaveGame} as the JSON document of docs/design/persistence.md §6, and back. */
@@ -101,7 +105,8 @@ public final class SaveGameCodec {
                     .put("level", p.level())
                     .put("kills", p.kills())
                     .put("deaths", p.deaths())
-                    .put("ossuary", new JSONArray(p.ossuary().stream().map(UnitType::name).toList())));
+                    .put("ossuary", new JSONArray(p.ossuary().stream().map(UnitType::name).toList()))
+                    .put("cooldowns", new JSONObject(new TreeMap<>(p.cooldowns()))));
         }
         JSONArray units = new JSONArray();
         for (UnitState u : engine.units()) {
@@ -131,7 +136,10 @@ public final class SaveGameCodec {
                     .put("nextWanderTick", u.nextWanderTick())
                     .put("lastHitByOwner", u.lastHitByOwner())
                     .put("expiresAtTick", u.expiresAtTick())
-                    .put("hasBeenHit", u.hasBeenHit()));
+                    .put("hasBeenHit", u.hasBeenHit())
+                    .put("statuses", statuses(u.statuses()))
+                    .put("shield", u.shield())
+                    .put("shieldUntilTick", u.shieldUntilTick()));
         }
         JSONArray corpses = new JSONArray();
         for (Corpse c : engine.corpses()) {
@@ -171,11 +179,36 @@ public final class SaveGameCodec {
         return List.copyOf(corpses);
     }
 
+    private static JSONArray statuses(List<StatusEffect> statuses) {
+        JSONArray out = new JSONArray();
+        for (StatusEffect s : statuses) {
+            out.put(new JSONObject()
+                    .put("status", s.status().name())
+                    .put("magnitude", s.magnitude())
+                    .put("untilTick", s.untilTick())
+                    .put("sourceUnitId", s.sourceUnitId()));
+        }
+        return out;
+    }
+
+    private static List<StatusEffect> statuses(JSONArray list) {
+        if (list == null) return List.of();
+        return list(list, s -> new StatusEffect(Status.valueOf(s.getString("status")), s.getInt("magnitude"),
+                s.getLong("untilTick"), s.getInt("sourceUnitId")));
+    }
+
+    private static Map<String, Long> cooldowns(JSONObject json) {
+        Map<String, Long> cooldowns = new TreeMap<>();
+        if (json == null) return cooldowns;
+        for (String id : json.keySet()) cooldowns.put(id, json.getLong(id));
+        return cooldowns;
+    }
+
     private static EngineState engine(JSONObject json) {
         List<PlayerState> players = list(json.getJSONArray("players"), p -> new PlayerState(p.getInt("id"),
                 p.getString("name"), p.getString("color"), optInt(p, "necromancerId"), p.getLong("respawnAtTick"),
                 p.getInt("soul"), p.getInt("xp"), p.getInt("level"), p.getInt("kills"), p.getInt("deaths"),
-                ossuary(p.optJSONArray("ossuary"))));
+                ossuary(p.optJSONArray("ossuary")), cooldowns(p.optJSONObject("cooldowns"))));
         List<UnitState> units = list(json.getJSONArray("units"), u -> {
             List<Position> path = new ArrayList<>();
             JSONArray steps = u.getJSONArray("path");
@@ -188,7 +221,9 @@ public final class SaveGameCodec {
                     u.getLong("attackReadyTick"), u.getLong("nextWanderTick"), u.getInt("lastHitByOwner"),
                     u.getBoolean("hasBeenHit"),
                     // Saves from before raised units expired carry no time: the engine gives them a full one.
-                    u.optLong("expiresAtTick", Unit.NO_EXPIRY));
+                    u.optLong("expiresAtTick", Unit.NO_EXPIRY),
+                    // Saves from before statuses, shields and cooldowns were kept had none of them.
+                    statuses(u.optJSONArray("statuses")), u.optInt("shield", 0), u.optLong("shieldUntilTick", 0));
         });
         List<Corpse> corpses = list(json.getJSONArray("corpses"), c -> new Corpse(c.getInt("id"),
                 UnitType.valueOf(c.getString("type")), new Position(c.getInt("x"), c.getInt("y")), c.getLong("decaysAtTick")));

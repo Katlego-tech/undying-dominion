@@ -5,6 +5,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 
 /**
  * Someone playing in this world, as their commander (the necromancer in a campaign): their energy,
@@ -199,7 +200,8 @@ public class Player {
     }
 
     public PlayerState capture() {
-        return new PlayerState(id, name, color, necromancerId, respawnAtTick, soul, xp, level, kills, deaths, List.copyOf(ossuary));
+        return new PlayerState(id, name, color, necromancerId, respawnAtTick, soul, xp, level, kills, deaths, List.copyOf(ossuary),
+                new TreeMap<>(readyAt));
     }
 
     /** The level goes back before the soul, because the soul is capped by the level. */
@@ -213,6 +215,7 @@ public class Player {
         player.deaths = state.deaths();
         player.setSoul(state.soul());
         player.ossuary.addAll(state.ossuary());
+        player.readyAt.putAll(state.cooldowns());
         return player;
     }
 

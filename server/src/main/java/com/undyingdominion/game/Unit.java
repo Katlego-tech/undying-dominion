@@ -55,7 +55,7 @@ public class Unit {
     private int lastHitByOwner = NEUTRAL;
     private boolean hasBeenHit;
 
-    /** What abilities and passives have left on the unit. Not saved: a campaign has none. */
+    /** What abilities and passives have left on the unit, saved with it. */
     private final Map<Status, StatusEffect> statuses = new EnumMap<>(Status.class);
     private int shield;
     private long shieldUntilTick;
@@ -271,7 +271,8 @@ public class Unit {
     public UnitState capture() {
         return new UnitState(id, type.name(), ownerId, raised, position, facingX, facingY, hp, order, destination,
                 targetId, autoTarget, modeEndsTick, List.copyOf(path), pathGoal, pathComputedTick, blockedTicks,
-                moveReadyTick, attackReadyTick, nextWanderTick, lastHitByOwner, hasBeenHit, expiresAtTick);
+                moveReadyTick, attackReadyTick, nextWanderTick, lastHitByOwner, hasBeenHit, expiresAtTick,
+                List.copyOf(statuses.values()), shield, shieldUntilTick);
     }
 
     static Unit restore(UnitState state) {
@@ -294,6 +295,9 @@ public class Unit {
         unit.lastHitByOwner = state.lastHitByOwner();
         unit.hasBeenHit = state.hasBeenHit();
         unit.expiresAtTick = state.expiresAtTick();
+        for (StatusEffect effect : state.statuses()) unit.statuses.put(effect.status(), effect);
+        unit.shield = state.shield();
+        unit.shieldUntilTick = state.shieldUntilTick();
         return unit;
     }
 
