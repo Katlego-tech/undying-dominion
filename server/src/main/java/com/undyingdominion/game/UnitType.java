@@ -88,6 +88,8 @@ public final class UnitType {
      * entry itself. Empty for every other type.
      */
     public final List<UnitType> variants;
+    /** Shrugs off control from another side: stun, charm, root and the rest (docs/design/creature-skills.md §3). */
+    public final boolean controlImmune;
 
     private UnitType(Builder b) {
         this.name = b.name;
@@ -115,6 +117,7 @@ public final class UnitType {
         this.immune = Collections.unmodifiableSet(b.immune);
         this.resist = Collections.unmodifiableSet(b.resist);
         this.variants = List.copyOf(b.variants);
+        this.controlImmune = b.controlImmune;
     }
 
     private static UnitType builtIn(String name, String label, int maxHp, int damage, int range, int attackCooldown,
@@ -198,7 +201,7 @@ public final class UnitType {
         private int maxHp = 50, damage = 8, range = 1, attackCooldown = 10, moveCooldown = 4;
         private int aggroRange = 5, visionRange = 6;
         private int summonCost = -1, raiseCost = 15, soulValue = 8, xpValue = 10, splashRadius;
-        private boolean chasesWhenIdle = true, neutral = true, boss, stationary, commander;
+        private boolean chasesWhenIdle = true, neutral = true, boss, stationary, commander, controlImmune;
         private Look look = Look.BEAST;
         private int level;
         private Element element = Element.PHYSICAL;
@@ -253,6 +256,7 @@ public final class UnitType {
         public Builder immune(Element... elements) { immune.addAll(List.of(elements)); return this; }
         public Builder resist(Element... elements) { resist.addAll(List.of(elements)); return this; }
         public Builder variants(UnitType... types) { variants.addAll(List.of(types)); return this; }
+        public Builder controlImmune(boolean immune) { this.controlImmune = immune; return this; }
 
         public UnitType build() {
             if (stationary) chasesWhenIdle = false;

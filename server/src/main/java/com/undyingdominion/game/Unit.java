@@ -59,6 +59,11 @@ public class Unit {
     private final Map<Status, StatusEffect> statuses = new EnumMap<>(Status.class);
     private int shield;
     private long shieldUntilTick;
+    /**
+     * The owner of the unit that charmed this one, read while CHARMED is on it. Not saved: the status is,
+     * with its source, and the engine sets this again from the source when it rebuilds a world.
+     */
+    private int charmOwner;
 
     public Unit(int id, UnitType type, int ownerId, Position position, boolean raised) {
         this.id = id;
@@ -67,13 +72,24 @@ public class Unit {
         this.position = position;
         this.raised = raised;
         this.hp = type.maxHp;
+        this.charmOwner = ownerId;
     }
 
     public boolean isAlive() { return hp > 0; }
 
-    /** Everyone is hostile to everyone with a different owner. Wild creatures share one owner. */
+    /** Everyone is hostile to everyone of a different allegiance. Wild creatures share one owner. */
     public boolean isHostileTo(Unit other) {
-        return other.ownerId != ownerId;
+        return other.allegiance() != allegiance();
+    }
+
+    /** The side the unit fights for: its charmer's owner while CHARMED, else its owner. */
+    public int allegiance() {
+        return has(Status.CHARMED) ? charmOwner : ownerId;
+    }
+
+    /** Whose side a charm turns the unit to; the engine sets it whenever it applies CHARMED. */
+    void charmedBy(int owner) {
+        charmOwner = owner;
     }
 
     /**

@@ -636,7 +636,13 @@ public class GameEngine {
      */
     private void tickStatuses() {
         reveals.removeIf(r -> r.untilTick() <= tick);
-        for (Unit unit : units.values()) unit.expire(tick);
+        for (Unit unit : units.values()) {
+            unit.expire(tick);
+            if (unit.has(Status.CHARMED)) {
+                Unit charmer = units.get(unit.status(Status.CHARMED).sourceUnitId());
+                if (charmer == null || !charmer.isAlive()) unit.remove(Status.CHARMED);  // the charm dies with its caster
+            }
+        }
         if (!scheduled.isEmpty()) {
             List<Scheduled> due = scheduled.stream().filter(s -> s.atTick() <= tick).toList();
             scheduled.removeAll(due);
@@ -679,23 +685,42 @@ public class GameEngine {
     }
 
     /**
-     * Puts a status on a unit, unless it's control from another side on an UNSTOPPABLE unit, or the
-     * unit's commander passive makes it immune. UNSTOPPABLE also strips such control already there.
+     * Puts a status on a unit, unless it's control from another side on an UNSTOPPABLE unit or a
+     * {@code controlImmune} type, a charm on a commander, or the unit's commander passive makes it immune.
+     * UNSTOPPABLE also strips such control already there. A charm turns the unit to its charmer's side
+     * and drops what it was doing (docs/design/creature-skills.md §3).
      */
     void applyStatus(Unit unit, Status status, int magnitude, long untilTick, Unit source) {
         int sourceId = source == null ? 0 : source.getId();
-        if (status.isControl() && unit.has(Status.UNSTOPPABLE) && fromAnotherSide(unit, sourceId)) return;
+        if (status.isControl() && (unit.has(Status.UNSTOPPABLE) || unit.getType().controlImmune)
+                && fromAnotherSide(unit, sourceId)) {
+            return;
+        }
+        if (status == Status.CHARMED && (unit.getType().isCommander() || source == null)) return;
         if (unit.getType().isCommander()) {
             Player owner = players.get(unit.getOwnerId());
             Passive passive = owner == null ? null : owner.commander().passive();
             if (passive != null && passive.kind() == Passive.Kind.IMMUNE && passive.status() == status) return;
         }
         unit.apply(new StatusEffect(status, magnitude, untilTick, sourceId));
+        if (status == Status.CHARMED) charm(unit);
         if (status == Status.UNSTOPPABLE) {
             for (StatusEffect present : List.copyOf(unit.statuses())) {
                 if (present.status().isControl() && fromAnotherSide(unit, present.sourceUnitId())) unit.remove(present.status());
             }
         }
+    }
+
+    /** Turns a charmed unit to the side of whoever's charm it carries, or ends the charm if they're gone. */
+    private void charm(Unit unit) {
+        Unit charmer = units.get(unit.status(Status.CHARMED).sourceUnitId());
+        if (charmer == null || !charmer.isAlive()) {
+            unit.remove(Status.CHARMED);
+            return;
+        }
+        unit.charmedBy(charmer.getOwnerId());
+        unit.clearTarget();
+        unit.clearPath();
     }
 
     /** A unit's own side never stops it: Iron Stance roots the Bulwark while he's unstoppable. */
@@ -729,7 +754,7 @@ public class GameEngine {
     }
 
     void abilityDamage(Unit caster, Unit target, int amount, Element element) {
-        hit(target, outgoing(caster, target, amount), element, caster.getOwnerId());
+        hit(target, outgoing(caster, target, amount), element, caster.allegiance());
     }
 
     /** Damage from a player's unit, ability, trap or corpse, and the immunity notice if it couldn't hurt. */
@@ -888,11 +913,12 @@ public class GameEngine {
             if (tick >= unit.getModeEndsTick()) finishMode(unit);
             return;
         }
+        if (unit.has(Status.STUNNED)) return;  // orders are kept, and resume when it ends
 
         StatusEffect taunt = unit.status(Status.TAUNTED);
         if (taunt != null) {
             Unit taunter = units.get(taunt.sourceUnitId());
-            if (taunter == null || !taunter.isAlive() || !inVision(unit, taunter)) {
+            if (taunter == null || !taunter.isAlive() || !unit.isHostileTo(taunter) || !inVision(unit, taunter)) {
                 unit.remove(Status.TAUNTED);
             } else if (unit.getOrder() != Order.MOVE && unit.getType().canAttack()) {
                 engage(unit, taunter, true);
@@ -901,18 +927,26 @@ public class GameEngine {
         }
 
         Unit target = unit.getTargetId() == null ? null : units.get(unit.getTargetId());
-        if (target != null && (!target.isAlive() || !senses(unit, target))) target = null;
+        // A charm beginning or ending can leave a unit aimed at its own side.
+        if (target != null && (!target.isAlive() || !unit.isHostileTo(target) || !senses(unit, target))) target = null;
         if (target != null && unit.isAutoTarget()
                 && unit.getPosition().distanceTo(target.getPosition()) > unit.getType().aggroRange + 3) {
             target = null;
         }
-        if (target == null && unit.getTargetId() != null) {
+        if (target == null && (unit.getTargetId() != null || unit.getOrder() == Order.ATTACK)) {
             if (unit.getOrder() == Order.ATTACK) {
                 unit.orderIdle();
             } else {
                 unit.clearTarget();
                 unit.clearPath();
             }
+        }
+
+        // A charmed unit ignores its orders and fights as the wild do, keeping its order for after.
+        if (unit.has(Status.CHARMED)) {
+            if (target == null) target = acquire(unit);
+            if (target != null) engage(unit, target, true);
+            return;
         }
 
         switch (unit.getOrder()) {
@@ -1061,14 +1095,15 @@ public class GameEngine {
             attacker.remove(Status.EMPOWERED);
         }
         Element element = type.element;
-        if (target.takeStrike(damage, element, attacker.getOwnerId(), random)) tellImmunity(target, element, attacker.getOwnerId());
+        int side = attacker.allegiance();  // a charmed unit's blows count for its charmer's side
+        if (target.takeStrike(damage, element, side, random)) tellImmunity(target, element, side);
 
         int around = Math.max(type.splashRadius, attacker.has(Status.CLEAVING) ? 1 : 0);
         if (around > 0) {
             for (Unit other : units.values()) {
                 if (other == target || !other.isAlive() || !attacker.isHostileTo(other)) continue;
                 if (other.getPosition().distanceTo(target.getPosition()) <= around) {
-                    other.takeDamage(damage / 2, element, attacker.getOwnerId());
+                    other.takeDamage(damage / 2, element, side);
                 }
             }
         }
@@ -1244,11 +1279,11 @@ public class GameEngine {
 
     /**
      * Owned units that will take an order. Units that are mending or laying a trap are committed,
-     * as a Robot Worlds robot could not move while it repaired or set a mine.
+     * as a Robot Worlds robot could not move while it repaired or set a mine; a charmed one isn't listening.
      */
     private List<Unit> commandable(Player player, List<Integer> ids) {
         List<Unit> units = ownedUnits(player, ids);
-        units.removeIf(Unit::isRooted);
+        units.removeIf(u -> u.isRooted() || u.has(Status.CHARMED));
         return units;
     }
 
@@ -1399,6 +1434,12 @@ public class GameEngine {
             Unit unit = Unit.restore(saved);
             engine.units.put(unit.getId(), unit);
             engine.occupancy.put(unit.getPosition(), unit);
+        }
+        // The charm's side isn't saved, only its source; nothing else about the unit changes.
+        for (Unit unit : engine.units.values()) {
+            if (!unit.has(Status.CHARMED)) continue;
+            Unit charmer = engine.units.get(unit.status(Status.CHARMED).sourceUnitId());
+            if (charmer != null) unit.charmedBy(charmer.getOwnerId());
         }
         for (Corpse corpse : state.corpses()) engine.corpses.put(corpse.id(), corpse);
         for (Trap trap : state.traps()) engine.traps.put(trap.position(), trap);

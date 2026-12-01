@@ -34,6 +34,10 @@ final class Abilities {
             player.notice("The fallen cannot use " + label + ".");
             return;
         }
+        if (caster.has(Status.STUNNED)) {
+            player.notice("You are stunned.");
+            return;
+        }
         if (caster.has(Status.SILENCED)) {
             player.notice("You are silenced.");
             return;
@@ -107,7 +111,7 @@ final class Abilities {
 
     private static boolean fits(Ability.Target kind, Unit caster, Unit target) {
         return switch (kind) {
-            case ALLY -> target.getOwnerId() == caster.getOwnerId();
+            case ALLY -> target.allegiance() == caster.allegiance();
             case ENEMY -> caster.isHostileTo(target);
             case ENEMY_COMMANDER -> caster.isHostileTo(target) && target.getType().isCommander();
             default -> false;
@@ -190,7 +194,7 @@ final class Abilities {
                 case ENEMIES, OWN -> {
                     for (Unit u : engine.getUnits()) {
                         if (!u.isAlive() || u.getPosition().distanceTo(centre) > ability.radius()) continue;
-                        if ((affects == Ability.Affects.OWN) == (u.getOwnerId() == caster.getOwnerId())) out.add(u);
+                        if ((affects == Ability.Affects.OWN) == (u.allegiance() == caster.allegiance())) out.add(u);
                     }
                 }
             }

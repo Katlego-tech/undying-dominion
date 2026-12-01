@@ -1,0 +1,23 @@
+{
+  "title": "A Skills Campaign",
+  "creatures": {
+    "SHELL_TORTOISE": {
+      "label": "Shell Tortoise", "level": 19, "hp": 1600, "damage": 24, "splash": 1, "boss": true,
+      "look": "BEAST", "controlImmune": true
+    },
+    "MARSH_IMP": {"label": "Marsh Imp", "level": 4, "hp": 60, "damage": 6, "look": "GOBLIN"}
+  },
+  "chapters": [
+    {
+      "id": "den", "title": "The Den", "source": "A test", "map": "maps/den.properties",
+      "start": {"area": [1, 1, 3, 3], "soul": 200},
+      "briefing": ["Wake the tortoise."],
+      "objective": {"kind": "KILL_BOSS", "unit": "SHELL_TORTOISE", "text": "Crack the shell"},
+      "spawns": [
+        {"unit": "SHELL_TORTOISE", "at": [[15, 10]]},
+        {"unit": "MARSH_IMP", "at": [[10, 15]]}
+      ],
+      "victory": ["The shell is cracked."]
+    }
+  ]
+}

@@ -226,6 +226,7 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
                 .level(c.optInt("level", 0))
                 .boss(c.optBoolean("boss", false))
                 .stationary(c.optBoolean("stationary", false))
+                .controlImmune(c.optBoolean("controlImmune", false))
                 .element(element(name, c.optString("element", "PHYSICAL")))
                 .immune(elements(name, c.optJSONArray("immune")))
                 .resist(elements(name, c.optJSONArray("resist")))
