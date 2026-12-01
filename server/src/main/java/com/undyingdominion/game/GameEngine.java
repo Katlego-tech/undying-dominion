@@ -63,6 +63,8 @@ public class GameEngine {
     /** Statuses an ability applies some time after it's cast, such as Berserk's weakness. */
     private final List<Scheduled> scheduled = new ArrayList<>();
     private final Abilities abilities = new Abilities(this);
+    /** Who is friendly to whom in this world: empty, so everyone alone, until teams are assigned. */
+    private final Sides sides = new Sides();
     /** Chooses and casts the skills of creatures no player commands (docs/design/creature-skills.md §3). */
     private final CreatureMind mind = new CreatureMind(this, abilities);
     /** Each player's sight, worked out at most once a tick, for units deciding whether they notice a stealthed enemy. */
@@ -314,7 +316,7 @@ public class GameEngine {
         if (target == null || !target.isAlive()) return;
         for (Unit unit : commandable(player, attack.unitIds())) {
             guards.remove(unit.getId());
-            if (unit.isHostileTo(target) && unit.getType().canAttack()) {
+            if (unit.isHostileTo(target, sides) && unit.getType().canAttack()) {
                 unit.orderAttack(target.getId());
             } else {
                 unit.orderMove(target.getPosition(), false);
@@ -447,7 +449,7 @@ public class GameEngine {
             Visibility sight = sightOf(player);
             for (int id : ids.stream().distinct().toList()) {
                 Unit target = units.get(id);
-                if (target == null || !target.isAlive() || !necromancer.isHostileTo(target)) {
+                if (target == null || !target.isAlive() || !necromancer.isHostileTo(target, sides)) {
                     player.notice("That target is gone.");
                     return;
                 }
@@ -472,7 +474,7 @@ public class GameEngine {
         int blast = blastOf(player, type);
         if (stage == ExplodeStage.BURST) {
             for (Unit unit : units.values()) {
-                if (unit.isAlive() && necromancer.isHostileTo(unit)
+                if (unit.isAlive() && necromancer.isHostileTo(unit, sides)
                         && unit.getPosition().distanceTo(from) <= rules.explodeRadius()) {
                     hit(unit, blast, Element.PHYSICAL, player.getId());
                 }
@@ -734,7 +736,7 @@ public class GameEngine {
             applyStatus(commander, passive.status(), passive.magnitude(), until, commander);
         } else if (passive.kind() == Passive.Kind.AURA) {
             for (Unit unit : units.values()) {
-                if (unit.isAlive() && unit.getOwnerId() == player.getId()
+                if (unit.isAlive() && sides.friendly(player.getId(), unit.getOwnerId())
                         && unit.getPosition().distanceTo(commander.getPosition()) <= passive.radius()) {
                     applyStatus(unit, passive.status(), passive.magnitude(), until, commander);
                 }
@@ -781,11 +783,11 @@ public class GameEngine {
         unit.clearPath();
     }
 
-    /** A unit's own side never stops it: Iron Stance roots the Bulwark while he's unstoppable. */
+    /** A unit's own side never stops it: Iron Stance roots the Bulwark while he's unstoppable. Team-mates are its side too. */
     private boolean fromAnotherSide(Unit unit, int sourceUnitId) {
         if (sourceUnitId == unit.getId()) return false;
         Unit source = units.get(sourceUnitId);
-        return source == null || source.getOwnerId() != unit.getOwnerId();
+        return source == null || !sides.friendly(source.getOwnerId(), unit.getOwnerId());
     }
 
     void schedule(Unit unit, Status status, int magnitude, int ticks, long atTick, Unit source) {
@@ -843,11 +845,17 @@ public class GameEngine {
         return owner != null && sightThisTick.computeIfAbsent(owner.getId(), id -> sightOf(owner)).shows(other);
     }
 
-    /** What a player can see this tick, stealth and reveals included. */
+    /** What a player can see this tick, stealth and reveals included, shared with their team-mates. */
     public Visibility sightOf(Player player) {
-        Passive passive = player.commander().passive();
-        int seesStealth = passive.kind() == Passive.Kind.SEES_STEALTH ? passive.radius() : 0;
-        return Visibility.of(map, units.values(), player.getId(), seesStealth, reveals);
+        return Visibility.of(map, units.values(), player.getId(), sides, this::seesStealthRadius, reveals);
+    }
+
+    /** How far an owner's commander sees through stealth: its SEES_STEALTH passive's radius, else 0. */
+    private int seesStealthRadius(int ownerId) {
+        Player owner = players.get(ownerId);
+        if (owner == null) return 0;
+        Passive passive = owner.commander().passive();
+        return passive.kind() == Passive.Kind.SEES_STEALTH ? passive.radius() : 0;
     }
 
     /** Removes everything that died this tick, pays out for kills and leaves corpses behind. */
@@ -880,7 +888,7 @@ public class GameEngine {
 
     private void creditKill(Unit victim) {
         int killerId = creditedOwner(victim);
-        if (killerId == 0) return;
+        if (killerId == 0 || sides.friendly(killerId, victim.getOwnerId())) return;
         Player killer = players.get(killerId);
 
         killer.addSoul(victim.getType().soulValue);
@@ -995,7 +1003,7 @@ public class GameEngine {
         StatusEffect taunt = unit.status(Status.TAUNTED);
         if (taunt != null) {
             Unit taunter = units.get(taunt.sourceUnitId());
-            if (taunter == null || !taunter.isAlive() || !unit.isHostileTo(taunter) || !inVision(unit, taunter)) {
+            if (taunter == null || !taunter.isAlive() || !unit.isHostileTo(taunter, sides) || !inVision(unit, taunter)) {
                 unit.remove(Status.TAUNTED);
             } else if (unit.getOrder() != Order.MOVE && unit.getType().canAttack()) {
                 engage(unit, taunter, true);
@@ -1005,7 +1013,7 @@ public class GameEngine {
 
         Unit target = unit.getTargetId() == null ? null : units.get(unit.getTargetId());
         // A charm beginning or ending can leave a unit aimed at its own side.
-        if (target != null && (!target.isAlive() || !unit.isHostileTo(target) || !senses(unit, target))) target = null;
+        if (target != null && (!target.isAlive() || !unit.isHostileTo(target, sides) || !senses(unit, target))) target = null;
         if (target != null && unit.isAutoTarget()
                 && unit.getPosition().distanceTo(target.getPosition()) > unit.getType().aggroRange + 3) {
             target = null;
@@ -1090,7 +1098,7 @@ public class GameEngine {
      * player's commander, or a blow from its own side, calls no one.
      */
     private void callGuards(Unit commander, Unit attacker) {
-        if (rules.guardCount() <= 0 || attacker == null || !attacker.isHostileTo(commander)) return;
+        if (rules.guardCount() <= 0 || attacker == null || !attacker.isHostileTo(commander, sides)) return;
         Player owner = players.get(commander.getOwnerId());
         if (owner == null || owner.getNecromancerId() == null || owner.getNecromancerId() != commander.getId()) return;
 
@@ -1143,7 +1151,7 @@ public class GameEngine {
         Unit commander = units.get(duty.commanderId());
         Unit attacker = units.get(duty.attackerId());
         if (commander == null || !commander.isAlive() || attacker == null || !attacker.isAlive()
-                || !unit.isHostileTo(attacker) || !senses(unit, attacker)
+                || !unit.isHostileTo(attacker, sides) || !senses(unit, attacker)
                 || attacker.getPosition().distanceTo(commander.getPosition()) > rules.guardLeash()
                 || tick >= duty.untilTick()) {
             guards.remove(unit.getId());
@@ -1246,7 +1254,7 @@ public class GameEngine {
         Unit best = null;
         int bestDistance = Integer.MAX_VALUE;
         for (Unit other : units.values()) {
-            if (!other.isAlive() || !unit.isHostileTo(other)) continue;
+            if (!other.isAlive() || !unit.isHostileTo(other, sides)) continue;
             int distance = unit.getPosition().distanceTo(other.getPosition());
             if (distance > aggro || distance >= bestDistance) continue;
             if (post != null && post.distanceTo(other.getPosition()) > aggro) continue;
@@ -1292,7 +1300,7 @@ public class GameEngine {
         int around = Math.max(type.splashRadius, attacker.has(Status.CLEAVING) ? 1 : 0);
         if (around > 0) {
             for (Unit other : units.values()) {
-                if (other == target || !other.isAlive() || !attacker.isHostileTo(other)) continue;
+                if (other == target || !other.isAlive() || !attacker.isHostileTo(other, sides)) continue;
                 if (other.getPosition().distanceTo(target.getPosition()) <= around) {
                     other.takeDamage(damage / 2, element, side);
                     callGuards(other, attacker);
@@ -1329,8 +1337,8 @@ public class GameEngine {
     }
 
     /**
-     * Takes at most one step towards {@code goal}. Units route around their own side's traps;
-     * enemy traps are invisible to the pathfinder, which is the point of them.
+     * Takes at most one step towards {@code goal}. Units route around their own and their team-mates'
+     * traps; enemy traps are invisible to the pathfinder, which is the point of them.
      *
      * @return false when the unit has given up: no route exists, or it is next to a goal tile
      *         that someone else is standing on
@@ -1341,7 +1349,7 @@ public class GameEngine {
 
         Predicate<Position> ownTrap = p -> {
             Trap trap = traps.get(p);
-            return trap != null && trap.ownerId() == unit.getOwnerId();
+            return trap != null && (trap.ownerId() == unit.getOwnerId() || sides.friendly(trap.ownerId(), unit.allegiance()));
         };
 
         boolean goalMoved = !goal.equals(unit.getPathGoal());
@@ -1380,14 +1388,19 @@ public class GameEngine {
         unit.setMoveReadyTick(tick + Math.max(1, cooldown * pace / 100));
     }
 
-    /** Puts a unit on a tile at once, as a step or a dash does, springing any trap there. */
+    /**
+     * Puts a unit on a tile at once, as a step or a dash does, springing any trap there on the trap's
+     * owner's units (a warden left standing on its own trap) and on the hostile; a team-mate passes over it.
+     */
     void place(Unit unit, Position next) {
         occupancy.remove(unit.getPosition());
         unit.stepTo(next);
         occupancy.put(next, unit);
 
         Trap trap = traps.get(next);
-        if (trap != null) springTrap(unit, trap);
+        if (trap != null && (trap.ownerId() == unit.getOwnerId() || !sides.friendly(trap.ownerId(), unit.allegiance()))) {
+            springTrap(unit, trap);
+        }
     }
 
     // ------------------------------------------------------------------ helpers
@@ -1678,6 +1691,8 @@ public class GameEngine {
     public Player getPlayer(int id)       { return players.get(id); }
     public Collection<Unit> getUnits()    { return units.values(); }
     public Unit getUnit(int id)           { return units.get(id); }
+    /** This world's teams; nobody is on one unless a team match assigns them. */
+    public Sides sides()                  { return sides; }
     public Collection<Corpse> getCorpses(){ return corpses.values(); }
     public Collection<Trap> getTraps()    { return traps.values(); }
     /** What happened during the most recent tick. */

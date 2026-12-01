@@ -58,7 +58,7 @@ final class CreatureMind {
     private boolean inCombat(Unit unit) {
         int aggro = unit.getType().aggroRange;
         for (Unit other : engine.getUnits()) {
-            if (other.isAlive() && unit.isHostileTo(other)
+            if (other.isAlive() && unit.isHostileTo(other, engine.sides())
                     && unit.getPosition().distanceTo(other.getPosition()) <= aggro && engine.senses(unit, other)) {
                 return true;
             }
@@ -99,7 +99,7 @@ final class CreatureMind {
         boolean prefers = !skill.prefer().isEmpty();
         Unit preferred = null, targeted = null, nearest = null;
         for (Unit other : engine.getUnits()) {
-            if (!reachable(unit, other, range) || !unit.isHostileTo(other)) continue;
+            if (!reachable(unit, other, range) || !unit.isHostileTo(other, engine.sides())) continue;
             if (commandersOnly && !other.getType().isCommander()) continue;
             if (prefers && skill.prefers(other.getType()) && nearer(unit, other, preferred)) preferred = other;
             if (current != null && other.getId() == current) targeted = other;
@@ -117,10 +117,10 @@ final class CreatureMind {
         Unit best = null;
         int bestCount = 0;
         for (Unit centre : engine.getUnits()) {
-            if (!reachable(unit, centre, range) || !unit.isHostileTo(centre)) continue;
+            if (!reachable(unit, centre, range) || !unit.isHostileTo(centre, engine.sides())) continue;
             int count = 0;
             for (Unit other : engine.getUnits()) {
-                if (!other.isAlive() || !unit.isHostileTo(other)
+                if (!other.isAlive() || !unit.isHostileTo(other, engine.sides())
                         || other.getPosition().distanceTo(centre.getPosition()) > radius || !engine.senses(unit, other)) {
                     continue;
                 }
@@ -146,7 +146,7 @@ final class CreatureMind {
     private Unit mostWounded(Unit unit, int range) {
         Unit best = null;
         for (Unit other : engine.getUnits()) {
-            if (!reachable(unit, other, range) || other.allegiance() != unit.allegiance()) continue;
+            if (!reachable(unit, other, range) || !engine.sides().friendly(unit.allegiance(), other.allegiance())) continue;
             int max = other.getType().maxHp;
             if (other.getHp() >= max) continue;
             if (best == null) {
