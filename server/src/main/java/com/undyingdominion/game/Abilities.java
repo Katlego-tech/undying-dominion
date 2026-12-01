@@ -199,7 +199,7 @@ final class Abilities {
                     for (Unit u : recipients(d)) engine.abilityDamage(caster, u, amount, d.element());
                 }
                 case Effect.Heal h -> recipients(h).forEach(u -> u.heal(h.amount()));
-                case Effect.Shield s -> recipients(s).forEach(u -> u.shield(s.amount(), tick + s.ticks()));
+                case Effect.Shield s -> recipients(s).forEach(u -> u.shield(s.amount(), tick + s.ticks(), s.breaks()));
                 case Effect.Apply a -> {
                     for (Unit u : recipients(a)) {
                         if (a.afterTicks() > 0) {
@@ -218,6 +218,7 @@ final class Abilities {
                 case Effect.Push p -> recipients(p).forEach(u -> push(u, p.tiles()));
                 case Effect.Summon s -> summon(s);
                 case Effect.Cleanse c -> recipients(c).forEach(Unit::cleanse);
+                case Effect.ScatterCorpses sc -> engine.scatterCorpses(caster.getPosition(), sc.radius());
                 case Effect.ResetCooldowns ignored -> {
                     if (player == null) {
                         caster.resetSkillCooldowns(ability.id(), tick);

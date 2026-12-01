@@ -61,6 +61,8 @@ public class Unit {
     private final Map<Status, StatusEffect> statuses = new EnumMap<>(Status.class);
     private int shield;
     private long shieldUntilTick;
+    /** The one element that wears the shield away; any other is stopped whole. Null for a plain shield. */
+    private Element shieldBreaks;
     /**
      * The owner of the unit that charmed this one, read while CHARMED is on it. Not saved: the status is,
      * with its source, and the engine sets this again from the source when it rebuilds a world.
@@ -103,14 +105,17 @@ public class Unit {
      * Takes damage and remembers who dealt it, so the kill can be credited. The element comes first: an
      * immune unit takes nothing and a resistant one half, rounded down. A unit setting a trap has its
      * guard down and takes double, as a robot's shields drop while it sets a mine. WARD and EXPOSED
-     * change the amount, then a shield soaks up what it can.
+     * change the amount, then a shield soaks up what it can. A shield that only one element breaks stops
+     * every other whole.
      */
     public void takeDamage(int amount, Element element, int attackerOwner) {
         int dealt = amount * percentTaken(element) / 100;
         dealt = order == Order.SET_TRAP ? dealt * 2 : dealt;
         dealt = dealt * (100 - magnitude(Status.WARD) + magnitude(Status.EXPOSED)) / 100;
+        if (shield > 0 && shieldBreaks != null && element != shieldBreaks) dealt = 0;
         int absorbed = Math.min(shield, Math.max(0, dealt));
         shield -= absorbed;
+        if (shield == 0) shieldBreaks = null;
         hp = Math.max(0, hp - Math.max(0, dealt - absorbed));
         lastHitByOwner = attackerOwner;
         hasBeenHit = true;
@@ -188,17 +193,29 @@ public class Unit {
 
     /** Absorbs the next {@code amount} damage until {@code untilTick}. A smaller shield is replaced, a larger one kept. */
     public void shield(int amount, long untilTick) {
+        shield(amount, untilTick, null);
+    }
+
+    /** As {@link #shield(int, long)}; with {@code breaks}, only that element wears it and every other is stopped whole. */
+    public void shield(int amount, long untilTick, Element breaks) {
         if (amount < shield) return;
         shield = amount;
         shieldUntilTick = untilTick;
+        shieldBreaks = amount > 0 ? breaks : null;
     }
 
     public int getShield() { return shield; }
 
+    /** The element that breaks the shield standing now, or null for none or a plain one. */
+    public Element getShieldBreaks() { return shieldBreaks; }
+
     /** Lets statuses and the shield run out. */
     public void expire(long tick) {
         if (!statuses.isEmpty()) statuses.values().removeIf(e -> e.untilTick() <= tick);
-        if (shield > 0 && shieldUntilTick <= tick) shield = 0;
+        if (shield > 0 && shieldUntilTick <= tick) {
+            shield = 0;
+            shieldBreaks = null;
+        }
     }
 
     // --- A creature's skills ---

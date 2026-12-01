@@ -20,8 +20,16 @@ public sealed interface Effect {
 
     record Heal(int amount, Ability.Affects affects) implements Effect {}
 
-    /** Absorbs the next {@code amount} damage for {@code ticks}. A new shield replaces a smaller one. */
-    record Shield(int amount, int ticks, Ability.Affects affects) implements Effect {}
+    /**
+     * Absorbs the next {@code amount} damage for {@code ticks}. A new shield replaces a smaller one.
+     * {@code breaks}: while it stands, damage of any other element is stopped whole and only this one
+     * wears it away (a creature's ring, docs/design/creature-skills.md §6); null for a plain shield.
+     */
+    record Shield(int amount, int ticks, Ability.Affects affects, Element breaks) implements Effect {
+        public Shield(int amount, int ticks, Ability.Affects affects) {
+            this(amount, ticks, affects, null);
+        }
+    }
 
     /** {@code afterTicks}: applied that long after the cast, as Berserk's weakness is. */
     record Apply(Status status, int magnitude, int ticks, int afterTicks, Ability.Affects affects) implements Effect {}
@@ -48,6 +56,14 @@ public sealed interface Effect {
     }
 
     record Cleanse(Ability.Affects affects) implements Effect {}
+
+    /** Removes every corpse on the field within {@code radius} tiles of the caster, 0 for the whole map. Ossuaries keep theirs. */
+    record ScatterCorpses(int radius) implements Effect {
+        @Override
+        public Ability.Affects affects() {
+            return null;
+        }
+    }
 
     record ResetCooldowns() implements Effect {
         @Override

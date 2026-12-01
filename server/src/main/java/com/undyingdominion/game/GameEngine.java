@@ -904,6 +904,11 @@ public class GameEngine {
         }
     }
 
+    /** Removes every corpse on the field within {@code radius} tiles of {@code from}, 0 for all of them. Ossuaries are not the field. */
+    void scatterCorpses(Position from, int radius) {
+        corpses.values().removeIf(c -> radius == 0 || c.position().distanceTo(from) <= radius);
+    }
+
     private void decayCorpses() {
         corpses.values().removeIf(c -> c.decaysAtTick() <= tick);
     }

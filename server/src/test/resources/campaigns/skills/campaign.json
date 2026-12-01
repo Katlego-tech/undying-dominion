@@ -43,6 +43,27 @@
         {"id": "ray", "label": "Ray", "target": "LINE", "cooldown": 8, "range": 20,
          "effects": [{"kind": "damage", "amount": 120, "element": "FIRE"}]}
       ]
+    },
+    "GRAVE_WAILER": {
+      "label": "Grave Wailer", "level": 10, "hp": 500, "damage": 8, "aggro": 6, "look": "DEMON",
+      "skills": [
+        {"id": "scream", "label": "Scream", "target": "SELF", "cooldown": 0, "use": {"when": "HP_BELOW", "percent": 60},
+         "effects": [{"kind": "scatterCorpses", "radius": 0}]}
+      ]
+    },
+    "PRISM_WARDEN": {
+      "label": "Prism Warden", "level": 25, "hp": 3000, "damage": 0, "aggro": 6, "stationary": true,
+      "look": "HUMANOID", "controlImmune": true,
+      "skills": [
+        {"id": "fire-ring", "label": "Fire Ring", "target": "SELF", "cooldown": 0, "use": {"when": "NO_SHIELD", "once": true},
+         "effects": [{"kind": "shield", "amount": 400, "seconds": 600, "breaks": "ICE"}]},
+        {"id": "frost-ring", "label": "Frost Ring", "target": "SELF", "cooldown": 0, "use": {"when": "NO_SHIELD", "once": true},
+         "effects": [{"kind": "shield", "amount": 400, "seconds": 600, "breaks": "FIRE"}]},
+        {"id": "storm-ring", "label": "Storm Ring", "target": "SELF", "cooldown": 0, "use": {"when": "NO_SHIELD", "once": true},
+         "effects": [{"kind": "shield", "amount": 400, "seconds": 600, "breaks": "WIND"}]},
+        {"id": "gale-ring", "label": "Gale Ring", "target": "SELF", "cooldown": 0, "use": {"when": "NO_SHIELD", "once": true},
+         "effects": [{"kind": "shield", "amount": 400, "seconds": 600, "breaks": "LIGHTNING"}]}
+      ]
     }
   },
   "chapters": [

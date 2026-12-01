@@ -358,7 +358,8 @@ public final class Roster {
                 case "damage" -> new Effect.Damage(integer(e, "amount"), e.has("stealthBonus") ? integer(e, "stealthBonus") : 0, affects,
                         e.has("element") ? enumValue(Element.class, string(e, "element"), "element") : Element.PHYSICAL);
                 case "heal" -> new Effect.Heal(integer(e, "amount"), affects);
-                case "shield" -> new Effect.Shield(integer(e, "amount"), ticks(e, "seconds"), affects);
+                case "shield" -> new Effect.Shield(integer(e, "amount"), ticks(e, "seconds"), affects,
+                        e.has("breaks") ? enumValue(Element.class, string(e, "breaks"), "element") : null);
                 case "status" -> new Effect.Apply(enumValue(Status.class, string(e, "status"), "status"),
                         e.has("magnitude") ? integer(e, "magnitude") : 0, ticks(e, "seconds"),
                         e.has("afterSeconds") ? ticks(e, "afterSeconds") : 0, affects);
@@ -373,6 +374,7 @@ public final class Roster {
                     yield new Effect.Summon(type, integer(e, "count"), e.has("seconds") ? ticks(e, "seconds") : 0);
                 }
                 case "cleanse" -> new Effect.Cleanse(affects);
+                case "scatterCorpses" -> new Effect.ScatterCorpses(integer(e, "radius"));
                 case "resetCooldowns" -> new Effect.ResetCooldowns();
                 case "reveal" -> new Effect.Reveal(ticks(e, "seconds"));
                 case "raise" -> new Effect.Native(Effect.Native.Kind.RAISE);

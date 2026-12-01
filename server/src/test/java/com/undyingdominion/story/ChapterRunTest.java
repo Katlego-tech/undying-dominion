@@ -377,6 +377,10 @@ class ChapterRunTest {
                 "skills": [{"id": "hex", "label": "Hex", "target": "ENEMY", "range": 4,
                             "effects": [{"kind": "damage", "amount": 5}]}]""",
                 "campaign.json: creature BAD_MOTE.skills[0]: missing cooldown");
+        assertRefusedCreature(dir, """
+                "skills": [{"id": "ring", "label": "Ring", "target": "SELF", "cooldown": 0,
+                            "effects": [{"kind": "shield", "amount": 50, "seconds": 10, "breaks": "SHADOW"}]}]""",
+                "campaign.json: creature BAD_MOTE.skills[0].effects[0]: unknown element SHADOW");
     }
 
     @Test

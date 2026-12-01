@@ -33,6 +33,8 @@ class CreatureMindTest {
     private static UnitType wraith;
     private static UnitType witch;
     private static UnitType eye;
+    private static UnitType wailer;
+    private static UnitType warden;
 
     private GameEngine engine;
     private Player vel;
@@ -44,6 +46,8 @@ class CreatureMindTest {
         wraith = UnitType.valueOf("GLOOM_WRAITH");
         witch = UnitType.valueOf("PYRE_WITCH");
         eye = UnitType.valueOf("RIFT_EYE");
+        wailer = UnitType.valueOf("GRAVE_WAILER");
+        warden = UnitType.valueOf("PRISM_WARDEN");
     }
 
     static Path folder() throws Exception {
@@ -270,6 +274,78 @@ class CreatureMindTest {
         assertEquals(5000, beyond.getHp(), "the ruins stop it");
         assertEquals(5000, aside.getHp(), "off the line");
         assertEquals(UnitType.WOLF.maxHp, wild.getHp(), "its own side is untouched");
+    }
+
+    @Test
+    void aScreamScattersCorpsesButNotTheOssuary() {
+        GameEngine world = new GameEngine(new GameMap(30, 30, List.of()),
+                GameRules.defaults().maxNeutrals(0).soulRegenPerSecond(0).startingSoul(100), new Random(7));
+        Player player = join(world);
+        for (Position at : List.of(new Position(2, 2), new Position(27, 3), new Position(14, 12))) {
+            world.spawn(UnitType.WOLF, Unit.NEUTRAL, at).collapse();
+        }
+        world.tick();
+        assertEquals(3, world.getCorpses().size(), "three wolves lie on the field");
+        assertTrue(player.store(UnitType.WOLF));
+        assertTrue(player.store(UnitType.SKELETON_WARRIOR));
+
+        Unit hag = world.spawn(wailer, Unit.NEUTRAL, new Position(15, 10));
+        world.spawn(POST, player.getId(), new Position(17, 10));
+        for (int i = 0; i < 5; i++) world.tick();
+        assertEquals(3, world.getCorpses().size(), "unhurt, it doesn't scream");
+
+        hag.takeDamage(201, player.getId());
+        world.tick();
+
+        assertEquals(List.of("scream"), world.getEvents().stream()
+                .filter(e -> e.kind() == GameEvent.Kind.CAST).map(GameEvent::ability).toList());
+        assertEquals(List.of(), List.copyOf(world.getCorpses()), "every corpse on the field is gone, near or far");
+        assertEquals(List.of(UnitType.WOLF, UnitType.SKELETON_WARRIOR), player.ossuary(), "the ossuary's are untouched");
+    }
+
+    @Test
+    void ringsBreakInTurn() {
+        Unit queen = engine.spawn(warden, Unit.NEUTRAL, new Position(15, 10));
+        long start = engine.getTick();
+
+        assertEquals(List.of(at(start, "fire-ring")), casts(queen, 1), "out of combat, the first ring goes up at once");
+        assertEquals(400, queen.getShield());
+        assertEquals(Element.ICE, queen.getShieldBreaks());
+        assertEquals(List.of(), casts(queen, 20), "one ring at a time");
+
+        int hp = queen.getHp();
+        queen.takeDamage(300, Element.FIRE, vel.getId());
+        queen.takeDamage(300, Element.PHYSICAL, vel.getId());
+        queen.takeDamage(300, Element.LIGHTNING, vel.getId());
+        assertEquals(hp, queen.getHp(), "any other element is stopped whole");
+        assertEquals(400, queen.getShield(), "and doesn't wear the ring");
+
+        queen.takeDamage(300, Element.ICE, vel.getId());
+        assertEquals(100, queen.getShield(), "ice wears it as a normal shield");
+        assertEquals(hp, queen.getHp());
+        queen.takeDamage(150, Element.ICE, vel.getId());
+        assertEquals(0, queen.getShield());
+        assertEquals(hp - 50, queen.getHp(), "what the ring couldn't hold goes through");
+        assertEquals(null, queen.getShieldBreaks(), "the ring is broken");
+
+        long now = engine.getTick();
+        assertEquals(List.of(at(now, "frost-ring")), casts(queen, 1), "the next ring goes up when the one before breaks");
+        assertEquals(Element.FIRE, queen.getShieldBreaks());
+        queen.takeDamage(400, Element.ICE, vel.getId());
+        assertEquals(400, queen.getShield(), "the frost ring shrugs off ice");
+        queen.takeDamage(400, Element.FIRE, vel.getId());
+
+        now = engine.getTick();
+        assertEquals(List.of(at(now, "storm-ring")), casts(queen, 1));
+        queen.takeDamage(400, Element.WIND, vel.getId());
+        now = engine.getTick();
+        assertEquals(List.of(at(now, "gale-ring")), casts(queen, 1));
+        queen.takeDamage(400, Element.LIGHTNING, vel.getId());
+
+        assertEquals(List.of(), casts(queen, 50), "four rings, each once");
+        hp = queen.getHp();
+        queen.takeDamage(100, Element.FIRE, vel.getId());
+        assertEquals(hp - 100, queen.getHp(), "with every ring broken, fire burns again");
     }
 
     @Test
