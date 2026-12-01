@@ -7,10 +7,13 @@ import java.util.Deque;
 import java.util.List;
 import java.util.PriorityQueue;
 import java.util.function.Predicate;
+import java.util.function.ToIntFunction;
 
 /**
  * A* over the tile grid with eight-way movement. Diagonal steps may not cut the corner of
  * an unwalkable tile. Swamp tiles cost more, so paths skirt bogs when there is a way round.
+ * Climbers may also route along ramparts; flyers cross every in-bounds tile at cost 1 with no
+ * corner rule.
  */
 public class Pathfinder {
 
@@ -40,6 +43,15 @@ public class Pathfinder {
      *         that can. Empty if no progress is possible.
      */
     public List<Position> findPath(Position start, Position goal, Predicate<Position> occupied) {
+        return findPath(start, goal, occupied, Movement.GROUND, p -> 0);
+    }
+
+    /**
+     * As {@link #findPath(Position, Position, Predicate)}, for a movement kind, with an extra
+     * cost added for stepping onto each tile (0 = none, never negative).
+     */
+    public List<Position> findPath(Position start, Position goal, Predicate<Position> occupied,
+                                   Movement movement, ToIntFunction<Position> extraCost) {
         if (start.equals(goal)) return List.of();
 
         int w = map.getWidth(), h = map.getHeight();
@@ -78,14 +90,15 @@ public class Pathfinder {
 
             for (int[] step : STEPS) {
                 Position next = here.offset(step[0], step[1]);
-                if (!passable(next, goal, occupied)) continue;
-                if (step[0] != 0 && step[1] != 0
-                        && (!map.isWalkable(here.x() + step[0], here.y()) || !map.isWalkable(here.x(), here.y() + step[1]))) {
+                if (!passable(next, goal, occupied, movement)) continue;
+                if (movement != Movement.FLIES && step[0] != 0 && step[1] != 0
+                        && (!stands(here.x() + step[0], here.y(), movement) || !stands(here.x(), here.y() + step[1], movement))) {
                     continue;
                 }
                 int nextIdx = index(next);
                 if (closed[nextIdx]) continue;
-                int nextCost = cost[idx] + map.terrainAt(next).moveCostMultiplier;
+                int stepCost = movement == Movement.FLIES ? 1 : map.terrainAt(next).moveCostMultiplier;
+                int nextCost = cost[idx] + stepCost + extraCost.applyAsInt(next);
                 if (nextCost < cost[nextIdx]) {
                     cost[nextIdx] = nextCost;
                     parent[nextIdx] = idx;
@@ -103,9 +116,14 @@ public class Pathfinder {
         return new ArrayList<>(path);
     }
 
-    private boolean passable(Position p, Position goal, Predicate<Position> occupied) {
-        if (!map.inBounds(p) || !map.isWalkable(p)) return false;
+    private boolean passable(Position p, Position goal, Predicate<Position> occupied, Movement movement) {
+        if (!stands(p.x(), p.y(), movement)) return false;
         return p.equals(goal) || !occupied.test(p);
+    }
+
+    /** In bounds, and terrain this movement kind may stand on. */
+    private boolean stands(int x, int y, Movement movement) {
+        return map.inBounds(x, y) && movement.canStand(map.terrainAt(x, y));
     }
 
     private static int heuristic(Position a, Position b) {

@@ -13,7 +13,9 @@ public enum Terrain {
     /** A bottomless rift. Impassable, but you can see and shoot across it (was PIT). */
     ABYSS(false, false, 1),
     /** Dense trees. Passable, but nothing can be seen or shot through them. */
-    FOREST(true, true, 1);
+    FOREST(true, true, 1),
+    /** A wall top. Blocks ground units and ground sight as ruins do; climbers stand on it and look along it. */
+    RAMPART(false, true, 1);
 
     public final boolean walkable;
     public final boolean blocksSight;

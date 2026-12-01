@@ -51,6 +51,7 @@ public final class MapRenderer {
     private static final Color SWAMP = new Color(0x15241c);
     private static final Color ABYSS = new Color(0x050308);
     private static final Color FOREST = new Color(0x112418);
+    private static final Color RAMPART = new Color(0x5a534c);
 
     private static final Map<UnitType.Look, Color> LOOK_COLORS = Map.of(
             UnitType.Look.BEAST, new Color(0xc2a27a),
@@ -170,6 +171,17 @@ public final class MapRenderer {
                 g.setColor(new Color(0x2a5c37));
                 g.fillOval(px + 6, py + 4 + (int) (r * 3), TILE / 2, TILE / 2);
             }
+            case RAMPART -> {
+                // Dressed stone, coursed: a wall top, set apart from the rubble of ruins.
+                g.setColor(new Color(0x3b3631));
+                g.fillRect(px, py, TILE, TILE);
+                g.setColor(shade(RAMPART, r * 0.06));
+                g.fillRect(px + 1, py + 1, TILE / 2 - 2, TILE / 2 - 2);
+                g.fillRect(px + TILE / 2 + 1, py + 1, TILE / 2 - 2, TILE / 2 - 2);
+                g.fillRect(px + 1, py + TILE / 2 + 1, TILE / 4 - 2, TILE / 2 - 2);
+                g.fillRect(px + TILE / 4 + 1, py + TILE / 2 + 1, TILE / 2 - 2, TILE / 2 - 2);
+                g.fillRect(px + 3 * TILE / 4 + 1, py + TILE / 2 + 1, TILE / 4 - 2, TILE / 2 - 2);
+            }
         }
     }
 
@@ -251,6 +263,7 @@ public final class MapRenderer {
         items.put("swamp", new Color(0x24493a));
         items.put("abyss", new Color(0x3b1d6e));
         items.put("forest", new Color(0x2a5c37));
+        items.put("rampart", RAMPART);
         items.put("boss", GOLD);
         items.put("start", SOUL);
         g.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 12));
