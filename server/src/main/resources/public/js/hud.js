@@ -454,22 +454,33 @@ function updateOssuary() {
   $('corpse-stage').textContent = stage.charAt(0) + stage.slice(1).toLowerCase();
   $('corpse-picker-hint').textContent = `Choose a stored corpse, or ${touch() ? 'tap' : 'click'} one on the field`;
   const order = you.ossuary.map((c, i) => ({ ...c, i })).sort((a, b) => b.blast - a.blast);
+  const first = cmd.weakestStored();
   $('corpse-cards').replaceChildren(...order.map((c, rank) => {
     const t = game.unitTypes[c.type] ?? { label: c.type, maxHp: '?' };
     const card = document.createElement('button');
     card.type = 'button';
-    card.className = `corpse-card${rank === 0 ? ' strongest' : ''}`;
+    card.className = `corpse-card${rank === 0 ? ' strongest' : ''}${c.i === first ? ' default' : ''}`;
     card.innerHTML = '<span class="who"></span><span class="lv"></span><span class="blast"><small>dmg</small></span>';
     card.querySelector('.who').textContent = t.label;
     card.querySelector('.lv').textContent = `${t.level ? `Lv ${t.level} · ` : ''}${t.maxHp} hp`;
     card.querySelector('.blast').prepend(String(c.blast));
+    // The one X puts in hand, so the player sees the default (corpse-explosion.md §6.2).
+    if (c.i === first) {
+      const caption = document.createElement('span');
+      caption.className = 'first';
+      caption.textContent = 'in hand first';
+      card.querySelector('.blast').append(caption);
+    }
     card.addEventListener('click', () => cmd.pickStored(c.i));
     return card;
   }));
   if (game.mode === 'explode') $('corpse-picker').hidden = you.ossuary.length === 0;
 }
 
-/** The target step's hint: the corpse in hand, what to do, how many are marked, and the way back. */
+/**
+ * The target step's hint: the skull that opens the picker, the corpse in hand, what to do, how many are
+ * marked, and the way back.
+ */
 function explodeHint(hint, mode) {
   const hand = game.explodeHand;
   if (!hand) return;
@@ -477,21 +488,31 @@ function explodeHint(hint, mode) {
   const blast = blastOf(type);
   const what = `${label(type)} corpse · ${blast}`;
   const tap = touch() ? 'tap' : 'click';
-  const back = touch() ? 'tap here to choose another' : 'Esc to choose another';
+  const back = touch() ? 'tap the skull to choose another' : 'Esc or the skull to choose another';
+  const withSkull = (text) => {
+    hint.textContent = text;
+    const skull = document.createElement('button');
+    skull.type = 'button';
+    skull.className = 'pick';
+    skull.setAttribute('aria-label', 'Choose another corpse');
+    skull.title = 'Choose another corpse';
+    skull.innerHTML = '<i class="ph ph-skull" aria-hidden="true"></i>';
+    hint.prepend(skull);
+  };
   if (mode === 'explode-drop') {
-    hint.textContent = `${what} · ${tap} a tile inside the dashed square to drop it · ${back}`;
+    withSkull(`${what} · ${tap} a tile inside the dashed square to drop it · ${back}`);
     return;
   }
   const reach = game.rules.explodeTargetRange ?? 10;
   if (explodeStage() === 'DIRECTED') {
-    hint.textContent = `${what} · ${tap} an enemy within ${reach} tiles · ${back}`;
+    withSkull(`${what} · ${tap} an enemy within ${reach} tiles · ${back}`);
     return;
   }
   const max = game.rules.explodeSplitMax ?? 3;
   const marked = hand.marks.length;
-  hint.textContent = marked
+  withSkull(marked
     ? `${what} · ${marked} of ${max} marked · ${Math.floor(blast / marked)} each${touch() ? '' : ' · X or Enter'}`
-    : `${what} · ${tap} up to ${max} enemies within ${reach} tiles · ${back}`;
+    : `${what} · ${tap} up to ${max} enemies within ${reach} tiles · ${back}`);
   if (marked) {
     const go = document.createElement('button');
     go.type = 'button';

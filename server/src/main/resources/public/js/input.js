@@ -608,6 +608,7 @@ export function createInput(canvas, minimap, renderer) {
   // On touch the hint is the way back: from Corpse Explosion's target to its picker, or out of a mode.
   document.getElementById('mode-hint').addEventListener('click', (e) => {
     if (e.target.closest('.go')) cmd.detonate();
+    else if (e.target.closest('.pick')) cmd.explodeBack();  // the skull: the picker, hand cleared, as Esc
     else if (game.mode?.startsWith('explode')) cmd.explodeBack();
     else cmd.setMode(null);
   });

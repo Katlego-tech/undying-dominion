@@ -160,7 +160,11 @@ export function raiseAt(x, y) {
 
 // ---------------------------------------------------------------- Corpse Explosion (docs/design/corpse-explosion.md)
 
-/** X: opens the corpse picker (the stored corpses, and any on the field in reach). X again closes it. */
+/**
+ * X: the weakest stored corpse in hand, straight to its target step; with an empty ossuary, the step of
+ * picking a corpse on the field. The skull or Esc opens the picker for any other (corpse-explosion.md §6.2).
+ * X again closes it.
+ */
 export function beginExplode() {
   if (!myNecromancer()) {
     notice('The dead cannot detonate the dead.', true);
@@ -171,7 +175,21 @@ export function beginExplode() {
     return;
   }
   game.explodeHand = null;
-  setMode(game.mode?.startsWith('explode') ? null : 'explode');
+  if (game.mode?.startsWith('explode')) {
+    setMode(null);
+    return;
+  }
+  const weakest = weakestStored();
+  if (weakest < 0) setMode('explode');
+  else pickStored(weakest);
+}
+
+/** The ossuary index X takes first: the lowest blast, ties to the lowest index; -1 when it is empty. */
+export function weakestStored() {
+  const ossuary = game.you?.ossuary ?? [];
+  let weakest = -1;
+  ossuary.forEach((c, i) => { if (weakest < 0 || c.blast < ossuary[weakest].blast) weakest = i; });
+  return weakest;
 }
 
 /** A stored corpse chosen in the picker: at Burst it's dropped on a tile; later, it strikes from you. */
