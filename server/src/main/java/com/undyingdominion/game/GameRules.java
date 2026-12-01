@@ -62,6 +62,17 @@ public final class GameRules {
     private int rises = -1;
     /** The level a necromancer is lifted to on entering this world, if below it (docs/design/chapter-start.md). */
     private int startLevel = 1;
+    /**
+     * Bodyguards (docs/design/bodyguards.md): when a hostile unit hurts a commander, up to this many of
+     * its player's nearest units step between them and fight it; 0 turns it off.
+     */
+    private int guardCount = 5;
+    /** How far from the commander a unit may be to be called. */
+    private int guardRange = 12;
+    /** Guard duty ends this many ticks after the commander was last hurt. */
+    private int guardTicks = 50;
+    /** Guard duty against an attacker ends once it is this far from the commander. */
+    private int guardLeash = 10;
 
     public static GameRules defaults() {
         return new GameRules();
@@ -99,6 +110,10 @@ public final class GameRules {
     public boolean corpses()               { return corpses; }
     public int rises()                     { return rises; }
     public int startLevel()                { return startLevel; }
+    public int guardCount()                { return guardCount; }
+    public int guardRange()                { return guardRange; }
+    public int guardTicks()                { return guardTicks; }
+    public int guardLeash()                { return guardLeash; }
 
     public GameRules startingSoul(int value)       { startingSoul = value; return this; }
     public GameRules soulRegenPerSecond(int value) { soulRegenPerSecond = value; return this; }
@@ -119,4 +134,8 @@ public final class GameRules {
     /** -1 = unlimited (default). */
     public GameRules rises(int rises)              { this.rises = rises; return this; }
     public GameRules startLevel(int value)         { startLevel = value; return this; }
+    public GameRules guardCount(int value)         { guardCount = value; return this; }
+    public GameRules guardRange(int value)         { guardRange = value; return this; }
+    public GameRules guardTicks(int value)         { guardTicks = value; return this; }
+    public GameRules guardLeash(int value)         { guardLeash = value; return this; }
 }

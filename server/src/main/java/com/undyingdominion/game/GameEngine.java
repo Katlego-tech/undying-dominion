@@ -53,6 +53,8 @@ public class GameEngine {
     private final Map<Integer, Unit> units = new LinkedHashMap<>();
     private final Map<Position, Unit> occupancy = new HashMap<>();
     private final Map<Integer, Corpse> corpses = new LinkedHashMap<>();
+    /** Guard duty, by guard unit id (docs/design/bodyguards.md §3). Not saved: a resumed world starts with none. */
+    private final Map<Integer, Guard> guards = new LinkedHashMap<>();
     /** Insertion order is age order, so the oldest trap of a player is found first. */
     private final Map<Position, Trap> traps = new LinkedHashMap<>();
     private final List<GameEvent> events = new ArrayList<>();
@@ -157,7 +159,10 @@ public class GameEngine {
             case Command.Summon summon -> summon(player, summon.type());
             case Command.Move move -> move(player, move);
             case Command.Attack attack -> attack(player, attack);
-            case Command.Stop stop -> commandable(player, stop.unitIds()).forEach(Unit::orderIdle);
+            case Command.Stop stop -> commandable(player, stop.unitIds()).forEach(unit -> {
+                unit.orderIdle();
+                guards.remove(unit.getId());
+            });
             case Command.Raise raise -> raise(player, raise.corpseId());
             case Command.Explode explode -> explode(player, explode);
             case Command.Collect collect -> collect(player, collect.corpseId());
@@ -300,6 +305,7 @@ public class GameEngine {
         for (int i = 0; i < movers.size(); i++) {
             Position slot = i < slots.size() ? slots.get(i) : move.target();
             movers.get(i).orderMove(slot, move.attackMove());
+            guards.remove(movers.get(i).getId());
         }
     }
 
@@ -307,6 +313,7 @@ public class GameEngine {
         Unit target = units.get(attack.targetId());
         if (target == null || !target.isAlive()) return;
         for (Unit unit : commandable(player, attack.unitIds())) {
+            guards.remove(unit.getId());
             if (unit.isHostileTo(target) && unit.getType().canAttack()) {
                 unit.orderAttack(target.getId());
             } else {
@@ -806,6 +813,7 @@ public class GameEngine {
 
     void abilityDamage(Unit caster, Unit target, int amount, Element element) {
         hit(target, outgoing(caster, target, amount), element, caster.allegiance());
+        callGuards(target, caster);
     }
 
     /** Damage from a player's unit, ability, trap or corpse, and the immunity notice if it couldn't hurt. */
@@ -970,6 +978,12 @@ public class GameEngine {
     // ------------------------------------------------------------------ unit behaviour
 
     private void update(Unit unit) {
+        Guard duty = guards.get(unit.getId());
+        // Charmed, stunned or rooted, a guard's duty simply ends (bodyguards.md §2).
+        if (duty != null && (unit.isRooted() || unit.has(Status.STUNNED) || unit.has(Status.CHARMED))) {
+            guards.remove(unit.getId());
+            duty = null;
+        }
         if (unit.isRooted()) {
             if (tick >= unit.getModeEndsTick()) finishMode(unit);
             return;
@@ -1011,6 +1025,9 @@ public class GameEngine {
             if (target != null) engage(unit, target, true);
             return;
         }
+
+        // On guard duty the unit's own order is kept untouched, and waits, as a stun keeps it.
+        if (duty != null && guardTick(unit, duty)) return;
 
         switch (unit.getOrder()) {
             case IDLE -> {
@@ -1063,6 +1080,116 @@ public class GameEngine {
         } else if (unit.getPosition().distanceTo(post) > 1 && !stepToward(unit, post, false)) {
             unit.setPost(unit.getPosition());  // the way back is gone: guard here instead
         }
+    }
+
+    // ------------------------------------------------------------------ bodyguards (docs/design/bodyguards.md)
+
+    /**
+     * A hostile unit hurt {@code commander}: guards already on duty for it keep their attackers and wait
+     * longer, and the nearest eligible units fill the free places against {@code attacker}. Anything but a
+     * player's commander, or a blow from its own side, calls no one.
+     */
+    private void callGuards(Unit commander, Unit attacker) {
+        if (rules.guardCount() <= 0 || attacker == null || !attacker.isHostileTo(commander)) return;
+        Player owner = players.get(commander.getOwnerId());
+        if (owner == null || owner.getNecromancerId() == null || owner.getNecromancerId() != commander.getId()) return;
+
+        long until = tick + rules.guardTicks();
+        Set<Integer> slots = new HashSet<>();
+        for (var it = guards.entrySet().iterator(); it.hasNext();) {
+            var entry = it.next();
+            Guard duty = entry.getValue();
+            if (duty.commanderId() != commander.getId()) continue;
+            Unit held = units.get(duty.attackerId());
+            if (held == null || !held.isAlive()) {
+                it.remove();  // its attacker is gone: no longer on duty, so free to be called again
+                continue;
+            }
+            entry.setValue(new Guard(duty.commanderId(), duty.attackerId(), duty.slot(), until));
+            slots.add(duty.slot());
+        }
+        int free = rules.guardCount() - slots.size();
+        if (free <= 0) return;
+
+        Position at = commander.getPosition();
+        List<Unit> called = units.values().stream()
+                .filter(unit -> !guards.containsKey(unit.getId()) && canGuard(unit, commander))
+                .sorted(Comparator.<Unit>comparingInt(unit -> unit.getPosition().distanceTo(at)).thenComparingInt(Unit::getId))
+                .limit(free)
+                .toList();
+        int slot = 0;
+        for (Unit unit : called) {
+            while (slots.contains(slot)) slot++;
+            slots.add(slot);
+            guards.put(unit.getId(), new Guard(commander.getId(), attacker.getId(), slot, until));
+        }
+    }
+
+    /** Whether a unit can be called to guard: its own side's fighter, free, idle or attack-moving, and near. */
+    private boolean canGuard(Unit unit, Unit commander) {
+        return unit != commander && unit.isAlive() && unit.getOwnerId() == commander.getOwnerId()
+                && unit.getType().canAttack()
+                && !unit.has(Status.CHARMED) && !unit.has(Status.STUNNED) && !unit.isRooted()
+                && (unit.getOrder() == Order.IDLE || unit.getOrder() == Order.ATTACK_MOVE)
+                && unit.getPosition().distanceTo(commander.getPosition()) <= rules.guardRange();
+    }
+
+    /**
+     * A guard's tick: strike its attacker when it can, else get in front of the commander, else close in.
+     * Returns false, its duty ended, when the attacker is dead, no longer hostile or sensed, or past the
+     * leash, the commander is dead, or the commander has been left alone long enough.
+     */
+    private boolean guardTick(Unit unit, Guard duty) {
+        Unit commander = units.get(duty.commanderId());
+        Unit attacker = units.get(duty.attackerId());
+        if (commander == null || !commander.isAlive() || attacker == null || !attacker.isAlive()
+                || !unit.isHostileTo(attacker) || !senses(unit, attacker)
+                || attacker.getPosition().distanceTo(commander.getPosition()) > rules.guardLeash()
+                || tick >= duty.untilTick()) {
+            guards.remove(unit.getId());
+            return false;
+        }
+        Position foe = attacker.getPosition();
+        int distance = unit.getPosition().distanceTo(foe);
+        boolean inRange = distance <= unit.getType().range
+                && (distance <= 1 || map.hasLineOfSight(unit.getPosition(), foe));
+        if (inRange && tick >= unit.getAttackReadyTick()) {
+            unit.clearPath();
+            strike(unit, attacker);
+            return true;
+        }
+        Position screen = screenTile(commander.getPosition(), foe, duty.slot());
+        if (distance > screen.distanceTo(foe)) {
+            stepToward(unit, screen, false);
+        } else if (!inRange) {
+            stepToward(unit, foe, true);
+        }
+        return true;  // else hold: in range, waiting on its attack
+    }
+
+    /**
+     * Where a guard in this slot stands to screen the commander at {@code from} from the attacker at
+     * {@code foe}: up to two tiles out along the line between them, then sideways by the slot's offset
+     * (0, +1, -1, +2, -2). Off the map or unwalkable, the slot-0 tile, then the attacker's own.
+     */
+    private Position screenTile(Position from, Position foe, int slot) {
+        int d = from.distanceTo(foe);
+        if (d <= 1) return foe;
+        int dx = foe.x() - from.x();
+        int dy = foe.y() - from.y();
+        double along = Math.min(2, d - 1) / (double) d;
+        double x = from.x() + dx * along;
+        double y = from.y() + dy * along;
+        int offset = (slot + 1) / 2 * (slot % 2 == 1 ? 1 : -1);
+        Position sideways = new Position((int) Math.round(x - dy * offset / (double) d),
+                (int) Math.round(y + dx * offset / (double) d));
+        if (open(sideways)) return sideways;
+        Position straight = new Position((int) Math.round(x), (int) Math.round(y));
+        return open(straight) ? straight : foe;
+    }
+
+    private boolean open(Position p) {
+        return map.inBounds(p) && map.isWalkable(p);
     }
 
     private void finishMode(Unit unit) {
@@ -1160,6 +1287,7 @@ public class GameEngine {
         Element element = type.element;
         int side = attacker.allegiance();  // a charmed unit's blows count for its charmer's side
         if (target.takeStrike(damage, element, side, random)) tellImmunity(target, element, side);
+        callGuards(target, attacker);
 
         int around = Math.max(type.splashRadius, attacker.has(Status.CLEAVING) ? 1 : 0);
         if (around > 0) {
@@ -1167,6 +1295,7 @@ public class GameEngine {
                 if (other == target || !other.isAlive() || !attacker.isHostileTo(other)) continue;
                 if (other.getPosition().distanceTo(target.getPosition()) <= around) {
                     other.takeDamage(damage / 2, element, side);
+                    callGuards(other, attacker);
                 }
             }
         }
@@ -1272,6 +1401,7 @@ public class GameEngine {
 
     private void removeUnit(Unit unit) {
         units.remove(unit.getId());
+        guards.remove(unit.getId());
         if (occupancy.get(unit.getPosition()) == unit) occupancy.remove(unit.getPosition());
     }
 
@@ -1281,6 +1411,11 @@ public class GameEngine {
         if (id == null) return null;
         Unit commander = units.get(id);
         return commander != null && commander.isAlive() ? commander : null;
+    }
+
+    /** The unit's guard duty, or null when it has none. */
+    Guard guardOf(int unitId) {
+        return guards.get(unitId);
     }
 
     /** Whoever stands on the tile, or null. */

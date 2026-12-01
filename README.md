@@ -111,6 +111,10 @@ docker run -p 5050:5050 -v dominion-data:/data undying-dominion
   Skeleton King. The HUD shows how many you have raised next to your legion.
 - **If your necromancer falls**, your whole legion crumbles into corpses for the others to take. You
   rise again elsewhere after six seconds with half your soul.
+- **Bodyguards.** When an enemy hurts your commander, up to five of your nearest fighting units within
+  12 tiles that are idle or attack-moving step between it and the attacker and fight it. They go back
+  to what they were doing once the attacker is dead, gone from sight or more than 10 tiles off, or
+  5 seconds after the last blow; any order you give one ends its duty at once.
 - **Mending and trap-laying are commitments.** A unit doing either ignores orders until it finishes,
   and a Grave Warden laying a trap takes double damage.
 - **Traps are hidden.** Enemies only notice one within a quarter of their vision range. A trap hurts
