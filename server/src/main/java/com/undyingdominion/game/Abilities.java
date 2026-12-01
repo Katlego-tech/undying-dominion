@@ -65,9 +65,10 @@ final class Abilities {
         Position tile = caster.getPosition();
         switch (ability.target()) {
             case SELF, AROUND_SELF -> { }
-            case TILE -> {
+            case TILE, LINE -> {
                 tile = cast.tile();
                 if (tile == null || !engine.getMap().inBounds(tile)) return;
+                if (ability.target() == Ability.Target.LINE && tile.equals(caster.getPosition())) return;
                 if (!inRange(player, ability, caster, tile)) return;
             }
             case ENEMY, ENEMY_COMMANDER, ALLY -> {
@@ -126,9 +127,10 @@ final class Abilities {
                 target = null;
                 tile = from;
             }
-            case TILE -> {
+            case TILE, LINE -> {
                 target = null;
                 if (tile == null || !engine.getMap().inBounds(tile) || from.distanceTo(tile) > ability.range()) return false;
+                if (ability.target() == Ability.Target.LINE && tile.equals(from)) return false;
             }
             case ENEMY, ENEMY_COMMANDER, ALLY -> {
                 if (target == null || !target.isAlive() || !fits(ability.target(), caster, target)) return false;
@@ -185,7 +187,8 @@ final class Abilities {
             this.caster = caster;
             this.target = target;
             this.wasStealthed = wasStealthed;
-            this.centre = ability.target() == Ability.Target.TILE || target != null ? tile : caster.getPosition();
+            boolean aimed = ability.target() == Ability.Target.TILE || ability.target() == Ability.Target.LINE;
+            this.centre = aimed || target != null ? tile : caster.getPosition();
         }
 
         void resolve(Effect effect) {
@@ -237,6 +240,13 @@ final class Abilities {
         private List<Unit> recipients(Effect effect) {
             Ability.Affects affects = effect.affects() != null ? effect.affects() : ability.affects();
             List<Unit> out = new ArrayList<>();
+            if (ability.target() == Ability.Target.LINE && (affects == Ability.Affects.TARGET || affects == Ability.Affects.ENEMIES)) {
+                for (Position p : ray(caster.getPosition(), centre, ability.range())) {
+                    Unit u = engine.unitAt(p);
+                    if (u != null && u.isAlive() && caster.isHostileTo(u)) out.add(u);
+                }
+                return out;
+            }
             switch (affects) {
                 case CASTER -> out.add(caster);
                 case TARGET -> {
@@ -349,6 +359,24 @@ final class Abilities {
                 summoned = engine.summonFree(type, caster.getOwnerId(), spot, s.ticks());
             }
         }
+    }
+
+    /**
+     * A LINE's tiles: from {@code from} through {@code through} out to {@code range} tiles, walked as
+     * {@code GameMap.hasLineOfSight} walks, stopping at the map's edge or the first tile that blocks sight.
+     * Aimed at a whole multiple of the step, so the walk passes through the tile aimed at.
+     */
+    List<Position> ray(Position from, Position through, int range) {
+        int dx = through.x() - from.x(), dy = through.y() - from.y();
+        int step = Math.max(Math.abs(dx), Math.abs(dy));
+        List<Position> out = new ArrayList<>();
+        if (step == 0) return out;
+        int times = (range + step - 1) / step;
+        for (Position p : line(from, from.offset(dx * times, dy * times))) {
+            if (from.distanceTo(p) > range || !engine.getMap().inBounds(p) || engine.getMap().terrainAt(p).blocksSight) break;
+            out.add(p);
+        }
+        return out;
     }
 
     /** The tiles from {@code a} to {@code b}, excluding {@code a}, one step at a time. */

@@ -2,7 +2,9 @@ package com.undyingdominion.game;
 
 import com.undyingdominion.story.Campaign;
 import com.undyingdominion.world.GameMap;
+import com.undyingdominion.world.Obstacle;
 import com.undyingdominion.world.Position;
+import com.undyingdominion.world.Terrain;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -29,6 +31,8 @@ class CreatureMindTest {
 
     private static UnitType tortoise;
     private static UnitType wraith;
+    private static UnitType witch;
+    private static UnitType eye;
 
     private GameEngine engine;
     private Player vel;
@@ -38,6 +42,8 @@ class CreatureMindTest {
         Campaign.load(folder());
         tortoise = UnitType.valueOf("SHELL_TORTOISE");
         wraith = UnitType.valueOf("GLOOM_WRAITH");
+        witch = UnitType.valueOf("PYRE_WITCH");
+        eye = UnitType.valueOf("RIFT_EYE");
     }
 
     static Path folder() throws Exception {
@@ -51,8 +57,12 @@ class CreatureMindTest {
     }
 
     private static GameEngine newEngine(long seed) {
+        return newEngine(seed, new GameMap(30, 30, List.of()));
+    }
+
+    private static GameEngine newEngine(long seed, GameMap map) {
         GameRules rules = GameRules.defaults().maxNeutrals(0).soulRegenPerSecond(0).startingSoul(100).corpses(false);
-        return new GameEngine(new GameMap(30, 30, List.of()), rules, new Random(seed));
+        return new GameEngine(map, rules, new Random(seed));
     }
 
     /** A player whose necromancer stands in the far corner, out of every fight. */
@@ -196,6 +206,73 @@ class CreatureMindTest {
     }
 
     @Test
+    void preferredTargetsComeFirst() {
+        engine.spawn(witch, Unit.NEUTRAL, new Position(15, 10));
+        Unit warrior = engine.spawn(UnitType.SKELETON_WARRIOR, vel.getId(), new Position(16, 10));
+        Unit mage = engine.spawn(UnitType.SKELETON_MAGE_ICE, vel.getId(), new Position(15, 14));
+        assertTrue(witch.skills.get(1).prefers(mage.getType()), "the summon entry SKELETON_MAGE matches its variants");
+        assertFalse(witch.skills.get(1).prefers(warrior.getType()));
+
+        engine.tick();
+        GameEvent rain = onlyCast();
+        assertEquals("fire-rain", rain.ability());
+        assertEquals(mage.getPosition(), new Position(rain.x2(), rain.y2()), "the rain falls on the mage, not the nearer warrior");
+
+        engine.tick();
+        GameEvent bolt = onlyCast();
+        assertEquals("ember-bolt", bolt.ability());
+        assertEquals(mage.getId(), bolt.b(), "the bolt flies past the warrior to the mage");
+
+        mage.collapse();
+        pass(50);
+        GameEvent next = onlyCast();
+        assertEquals("ember-bolt", next.ability());
+        assertEquals(warrior.getId(), next.b(), "no mage in reach: the nearest will do");
+    }
+
+    @Test
+    void anAreaSkillLandsOnTheThickestCluster() {
+        engine.spawn(witch, Unit.NEUTRAL, new Position(15, 10));
+        post(16, 10);
+        post(20, 12);
+        Unit middle = post(21, 12);
+        post(22, 12);
+
+        engine.tick();
+
+        GameEvent rain = onlyCast();
+        assertEquals("fire-rain", rain.ability());
+        assertEquals(middle.getPosition(), new Position(rain.x2(), rain.y2()), "three under it beat the lone post");
+        assertEquals(5000 - 30, middle.getHp());
+        assertEquals(5000, engine.unitAt(new Position(16, 10)).getHp(), "the lone post is spared");
+    }
+
+    @Test
+    void aRayHitsEveryoneOnItsLine() {
+        GameEngine world = newEngine(7, new GameMap(30, 30, List.of(new Obstacle(24, 0, 24, 29, Terrain.RUINS))));
+        Player player = join(world);
+        world.spawn(eye, Unit.NEUTRAL, new Position(5, 10));
+        Unit first = world.spawn(POST, player.getId(), new Position(8, 10));
+        Unit second = world.spawn(POST, player.getId(), new Position(12, 10));
+        Unit third = world.spawn(POST, player.getId(), new Position(20, 10));
+        Unit beyond = world.spawn(POST, player.getId(), new Position(26, 10));
+        Unit aside = world.spawn(POST, player.getId(), new Position(12, 12));
+        Unit wild = world.spawn(UnitType.WOLF, Unit.NEUTRAL, new Position(16, 10));
+
+        world.tick();
+
+        GameEvent ray = world.getEvents().stream().filter(e -> e.kind() == GameEvent.Kind.CAST).findFirst().orElseThrow();
+        assertEquals("ray", ray.ability());
+        assertEquals(first.getPosition(), new Position(ray.x2(), ray.y2()), "aimed at the nearest");
+        assertEquals(5000 - 120, first.getHp());
+        assertEquals(5000 - 120, second.getHp());
+        assertEquals(5000 - 120, third.getHp(), "everyone on the line");
+        assertEquals(5000, beyond.getHp(), "the ruins stop it");
+        assertEquals(5000, aside.getHp(), "off the line");
+        assertEquals(UnitType.WOLF.maxHp, wild.getHp(), "its own side is untouched");
+    }
+
+    @Test
     void skillsReplayFromASeedAndASave() {
         List<String> first = skirmish(11);
         List<String> second = skirmish(11);
@@ -240,6 +317,12 @@ class CreatureMindTest {
             out.addAll(castsThisTick(caster));
         }
         return out;
+    }
+
+    private GameEvent onlyCast() {
+        List<GameEvent> casts = engine.getEvents().stream().filter(e -> e.kind() == GameEvent.Kind.CAST).toList();
+        assertEquals(1, casts.size(), casts.toString());
+        return casts.get(0);
     }
 
     private List<String> castsThisTick(Unit caster) {

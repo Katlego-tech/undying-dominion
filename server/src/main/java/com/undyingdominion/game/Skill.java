@@ -16,4 +16,15 @@ public record Skill(Ability ability, When when, int percent, boolean once, List<
     public Skill {
         prefer = List.copyOf(prefer);
     }
+
+    /** Whether the skill aims at this type first: it's named in {@code prefer}, or is a variant of a summon entry named there. */
+    public boolean prefers(UnitType type) {
+        for (String name : prefer) {
+            if (name.equals(type.name())) return true;
+            for (UnitType variant : UnitType.valueOf(name).variants) {
+                if (variant.name().equals(type.name())) return true;
+            }
+        }
+        return false;
+    }
 }

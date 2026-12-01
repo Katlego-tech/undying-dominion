@@ -73,32 +73,73 @@ final class CreatureMind {
         aimedTile = unit.getPosition();
         return switch (ability.target()) {
             case SELF, AROUND_SELF -> true;
-            case ENEMY -> (aimedUnit = enemy(unit, ability.range(), false)) != null;
-            case ENEMY_COMMANDER -> (aimedUnit = enemy(unit, ability.range(), true)) != null;
+            case ENEMY -> (aimedUnit = enemy(unit, skill, ability.range(), false)) != null;
+            case ENEMY_COMMANDER -> (aimedUnit = enemy(unit, skill, ability.range(), true)) != null;
             case ALLY -> (aimedUnit = mostWounded(unit, ability.range())) != null;
-            case TILE, CORPSE, SELECTION -> false;
+            case TILE, LINE -> {
+                // A line, or a tile with no area, is aimed as at an enemy; an area at its thickest cluster.
+                Unit at = ability.target() == Ability.Target.TILE && ability.radius() > 0
+                        ? thickest(unit, skill, ability.range(), ability.radius())
+                        : enemy(unit, skill, ability.range(), false);
+                if (at == null) yield false;
+                aimedTile = at.getPosition();
+                yield true;
+            }
+            case CORPSE, SELECTION -> false;
         };
     }
 
     /**
-     * Among sensed hostiles within range and in sight (commanders only, if asked): its current target if
-     * it's one of them, else the nearest, ties to the lowest id.
+     * Among sensed hostiles within range and in sight (commanders only, if asked): the nearest of the
+     * skill's preferred types if any is there, else its current target if it's one of them, else the
+     * nearest; ties to the lowest id.
      */
-    private Unit enemy(Unit unit, int range, boolean commandersOnly) {
-        Integer current = unit.getTargetId();
-        Unit nearest = null;
-        int nearestDistance = Integer.MAX_VALUE;
+    private Unit enemy(Unit unit, Skill skill, int range, boolean commandersOnly) {
+        Integer current = commandersOnly ? null : unit.getTargetId();
+        boolean prefers = !skill.prefer().isEmpty();
+        Unit preferred = null, targeted = null, nearest = null;
         for (Unit other : engine.getUnits()) {
             if (!reachable(unit, other, range) || !unit.isHostileTo(other)) continue;
             if (commandersOnly && !other.getType().isCommander()) continue;
-            if (!commandersOnly && current != null && other.getId() == current) return other;
-            int distance = unit.getPosition().distanceTo(other.getPosition());
-            if (distance < nearestDistance || distance == nearestDistance && other.getId() < nearest.getId()) {
-                nearest = other;
-                nearestDistance = distance;
+            if (prefers && skill.prefers(other.getType()) && nearer(unit, other, preferred)) preferred = other;
+            if (current != null && other.getId() == current) targeted = other;
+            if (nearer(unit, other, nearest)) nearest = other;
+        }
+        return preferred != null ? preferred : targeted != null ? targeted : nearest;
+    }
+
+    /**
+     * The hostile within range whose {@code radius} square holds the most hostiles, preferred types
+     * counting double; ties to the lowest id.
+     */
+    private Unit thickest(Unit unit, Skill skill, int range, int radius) {
+        boolean prefers = !skill.prefer().isEmpty();
+        Unit best = null;
+        int bestCount = 0;
+        for (Unit centre : engine.getUnits()) {
+            if (!reachable(unit, centre, range) || !unit.isHostileTo(centre)) continue;
+            int count = 0;
+            for (Unit other : engine.getUnits()) {
+                if (!other.isAlive() || !unit.isHostileTo(other)
+                        || other.getPosition().distanceTo(centre.getPosition()) > radius || !engine.senses(unit, other)) {
+                    continue;
+                }
+                count += prefers && skill.prefers(other.getType()) ? 2 : 1;
+            }
+            if (count > bestCount || count == bestCount && best != null && centre.getId() < best.getId()) {
+                best = centre;
+                bestCount = count;
             }
         }
-        return nearest;
+        return best;
+    }
+
+    /** Whether {@code other} is nearer to the unit than {@code than} (or ties it with a lower id, or there's none yet). */
+    private static boolean nearer(Unit unit, Unit other, Unit than) {
+        if (than == null) return true;
+        int d = unit.getPosition().distanceTo(other.getPosition());
+        int best = unit.getPosition().distanceTo(than.getPosition());
+        return d < best || d == best && other.getId() < than.getId();
     }
 
     /** The most wounded of its own side within range, by share of health, below full; ties to the lowest id. */

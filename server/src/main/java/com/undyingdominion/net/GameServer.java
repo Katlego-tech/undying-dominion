@@ -684,7 +684,7 @@ public class GameServer {
         return switch (ability.target()) {
             case SELF, AROUND_SELF -> true;
             case ENEMY, ENEMY_COMMANDER, ALLY -> cast.targetId() != null;
-            case TILE -> cast.tile() != null;
+            case TILE, LINE -> cast.tile() != null;
             case CORPSE, SELECTION -> false;
         };
     }

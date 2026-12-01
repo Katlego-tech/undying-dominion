@@ -1224,6 +1224,11 @@ public class GameEngine {
         return commander != null && commander.isAlive() ? commander : null;
     }
 
+    /** Whoever stands on the tile, or null. */
+    Unit unitAt(Position p) {
+        return occupancy.get(p);
+    }
+
     void event(GameEvent event) {
         events.add(event);
     }
