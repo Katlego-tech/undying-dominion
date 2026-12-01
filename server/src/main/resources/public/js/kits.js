@@ -19,19 +19,23 @@ export const SLOTS = ['BASIC', 'UTILITY', 'SIGNATURE'];
 
 const CONTROL = new Set(['SLOW', 'WEAKENED', 'EXPOSED', 'ROOTED', 'SILENCED', 'SEALED', 'TAUNTED']);
 
-/** buff (gold), control (violet), damage over time (blood) or stealth (a dashed outline, no pip). */
+/**
+ * buff (gold), control (violet), damage over time (blood), stealth (a dashed outline, no pip) or
+ * intangible (a hollow bone ring, elements.md §6).
+ */
 export function familyOf(status) {
   if (status === 'STEALTHED') return 'stealth';
+  if (status === 'INTANGIBLE') return 'intangible';
   if (status === 'BURNING') return 'dot';
   return CONTROL.has(status) ? 'control' : 'buff';
 }
-export const FAMILY_COLORS = { buff: '#fbbf24', control: '#a78bfa', dot: '#f87171' };
+export const FAMILY_COLORS = { buff: '#fbbf24', control: '#a78bfa', dot: '#f87171', intangible: '#e8e2d0' };
 
 const STATUS_NAMES = {
   MIGHT: 'Might', WARD: 'Ward', HASTE: 'Haste', SLOW: 'Slow', WEAKENED: 'Weakened', EXPOSED: 'Exposed',
   ROOTED: 'Rooted', SILENCED: 'Silenced', SEALED: 'Sealed', STEALTHED: 'Stealth', TAUNTED: 'Taunted',
   UNSTOPPABLE: 'Unstoppable', EMPOWERED: 'Empowered', REGEN: 'Regen', BURNING: 'Burning',
-  CLEAVING: 'Cleaving', EVADING: 'Evading',
+  CLEAVING: 'Cleaving', EVADING: 'Evading', INTANGIBLE: 'Intangible',
 };
 export const statusName = (id) => STATUS_NAMES[id.toUpperCase()] ?? id;
 

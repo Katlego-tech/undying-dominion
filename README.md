@@ -77,11 +77,12 @@ docker run -p 5050:5050 -v dominion-data:/data undying-dominion
 | `W` `A` `S` `D` | Walk your necromancer, diagonals included. The camera follows it |
 | Left-drag, left-click | Select your units. Shift adds. Double-click selects every unit of that kind on screen |
 | Right-click | Move, or attack the enemy under the cursor. Right-click the minimap to march there |
-| `1` `2` `3` `4` | Summon a Skeleton Warrior, Grave Warden, Skeleton Archer or Lich beside your necromancer |
+| `1` `2` `3` `4` | Summon a Skeleton Warrior, Grave Warden, Skeleton Archer or Lich beside your necromancer. Once a campaign teaches the Skeleton Mage it takes `4` and the Lich moves to `5` (the keys go by cost) |
 | `C` then click | Attack-move: march there, fighting anything met on the way |
 | `R` then click | Raise the corpse there into your legion. Shift-click to keep raising |
 | `F` | Fuse five selected Skeleton Warriors standing together into a Skeleton King |
 | `X` | Corpse Explosion: choose a corpse (a stored one, or one near your necromancer), then its target. It grows with your level: up to 5 it bursts, hurting every enemy around it; from 6 you pick the one enemy it strikes; from 9, up to three that share a bigger blast. Stronger corpses hit harder |
+| `V` | Bone Armor, once a campaign teaches it: an 80 shield on your necromancer for 12 s, for 25 soul, then 30 s to cool. Its tile shows the seconds left |
 | `B` then click | Collect a corpse into your ossuary (3 at level 1, up to 7), to detonate later and elsewhere |
 | `M` | Mend: the selected units stand still until they are whole again |
 | `T` | Grave Wardens lay a hidden bone trap and step forward off it |
@@ -117,12 +118,22 @@ docker run -p 5050:5050 -v dominion-data:/data undying-dominion
   warden with no room to step off its trap springs it.
 - **Fog of war.** You see what your units see, and ruins block sight. The server never sends you
   anything under your fog.
+- **Elements.** A strike is physical unless its unit has an element: fire, ice, lightning or wind
+  (and holy). A creature can be immune to an element (it takes none) or resist it (it takes half);
+  hover it and the tooltip lists both. The first time one of your strikes can't hurt something, a
+  notice says so: `Ember Sprite is immune to fire damage.` An **intangible** unit (a hollow ring over
+  its health bar) takes nothing from physical strikes while it lasts.
+- **The Skeleton Mage** (60 soul, once a campaign teaches it) rises as one of four, picked at
+  random: a fire or lightning mage hits one target for 16; an ice or wind mage hits for 11 and
+  splashes the tiles around it. Each wears its element's colour, a ring and a badge with its mark,
+  and takes half from the four elements. A raised mage keeps its element.
 
 | Unit | Summon | Raise | Role |
 |---|---|---|---|
 | Skeleton Warrior | 20 | 12 | Melee line. Five fuse into a King |
 | Grave Warden | 25 | 15 | No attack. Lays bone traps |
 | Skeleton Archer | 30 | 18 | Range 5, fragile |
+| Skeleton Mage | 60 | 36 | Range 5, fire, lightning, ice or wind. Taught by a campaign |
 | Lich | 70 | 40 | Range 4, splash damage |
 | Skeleton King | fusion | 150 | Huge melee with splash |
 | Dire Wolf | wild | 10 | Fast wild melee that roams the map |
@@ -582,7 +593,8 @@ The folder holds a `campaign.json` and the map files it names:
   that is lost and started again has to fire it again. Until then the summon or skill is left out
   of the command panel, and using it anyway says `{label} is not learned yet.`. What can be locked
   is the campaign commander's `locked` list in `commanders/roster.json`, which names parts of its
-  own kit; the shipped necromancer locks nothing yet. Nothing about it is saved: a resumed save is
+  own kit; the shipped necromancer locks the Skeleton Mage (`SKELETON_MAGE`) and Bone Armor
+  (`bone-armor`). Nothing about it is saved: a resumed save is
   taught again from the campaign and the triggers it had fired.
 - **Spawns** are scattered across an `area` (kept clear of the start) or placed `at` exact tiles.
   Loading fails on a creature placed inside a wall, a `level` outside 1 to 10, or an `unlock`

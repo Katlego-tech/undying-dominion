@@ -1,5 +1,6 @@
 import {
   game, loadMap, renderPos, myNecromancer, resetWorld, applyOrientation, lockLandscape, viewport, inApp, APP_FINDER,
+  takesNothingFrom,
 } from './state.js';
 import { createRenderer, TILE } from './render.js';
 import { createInput } from './input.js';
@@ -378,10 +379,19 @@ function applyState(message, now) {
     if (e.kind === 'ATTACK') {
       const attacker = units.get(e.a) ?? before.get(e.a);
       const distance = Math.max(Math.abs(e.x2 - e.x), Math.abs(e.y2 - e.y));
+      const travel = distance <= 1 ? 260 : 140 + distance * 45;
       game.effects.push({
-        kind: 'attack', x: e.x, y: e.y, x2: e.x2, y2: e.y2, attackerType: attacker?.type,
-        t0: now, duration: distance <= 1 ? 260 : 140 + distance * 45,
+        kind: 'attack', x: e.x, y: e.y, x2: e.x2, y2: e.y2, attackerType: attacker?.type, t0: now, duration: travel,
       });
+      // Elements (elements.md §6): ice and wind land as a small area; a strike the target can't take says so.
+      const element = game.unitTypes[attacker?.type]?.element ?? 'PHYSICAL';
+      if (distance > 1 && (element === 'ICE' || element === 'WIND')) {
+        game.effects.push({ kind: 'splash', x: e.x2, y: e.y2, element, attackerType: attacker?.type, t0: now + travel * 0.8, duration: 520 });
+      }
+      const target = [...units.values()].find((u) => u.x === e.x2 && u.y === e.y2);
+      if (target && takesNothingFrom(target, element)) {
+        game.effects.push({ kind: 'immune', x: e.x2, y: e.y2, element, t0: now + travel * 0.8, duration: 1100 });
+      }
     } else if (e.kind === 'CORPSE_STRIKE') {
       // Corpse Explosion grown: a bolt of bone from the corpse to each target, bursting on it.
       game.effects.push({ kind: 'corpse-strike', x: e.x, y: e.y, x2: e.x2, y2: e.y2, t0: now, duration: 520 });
