@@ -16,7 +16,14 @@
          "effects": [{"kind": "damage", "amount": 45}]}
       ]
     },
-    "MARSH_IMP": {"label": "Marsh Imp", "level": 4, "hp": 60, "damage": 6, "look": "GOBLIN"}
+    "MARSH_IMP": {"label": "Marsh Imp", "level": 4, "hp": 60, "damage": 6, "look": "GOBLIN"},
+    "GLOOM_WRAITH": {
+      "label": "Gloom Wraith", "level": 12, "hp": 300, "damage": 12, "aggro": 6, "look": "DEMON",
+      "skills": [
+        {"id": "fade", "label": "Fade", "target": "SELF", "cooldown": 20,
+         "effects": [{"kind": "status", "status": "INTANGIBLE", "seconds": 8}]}
+      ]
+    }
   },
   "chapters": [
     {

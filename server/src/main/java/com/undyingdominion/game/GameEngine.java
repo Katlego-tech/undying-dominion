@@ -61,6 +61,8 @@ public class GameEngine {
     /** Statuses an ability applies some time after it's cast, such as Berserk's weakness. */
     private final List<Scheduled> scheduled = new ArrayList<>();
     private final Abilities abilities = new Abilities(this);
+    /** Chooses and casts the skills of creatures no player commands (docs/design/creature-skills.md §3). */
+    private final CreatureMind mind = new CreatureMind(this, abilities);
     /** Each player's sight, worked out at most once a tick, for units deciding whether they notice a stealthed enemy. */
     private final Map<Integer, Visibility> sightThisTick = new HashMap<>();
     /**
@@ -778,7 +780,7 @@ public class GameEngine {
     }
 
     /** Whether a stealthed unit can be noticed by this one: next to it, or found by its owner's sight. */
-    private boolean senses(Unit unit, Unit other) {
+    boolean senses(Unit unit, Unit other) {
         if (!other.has(Status.STEALTHED) || unit.getPosition().distanceTo(other.getPosition()) <= 1) return true;
         Player owner = players.get(unit.getOwnerId());
         return owner != null && sightThisTick.computeIfAbsent(owner.getId(), id -> sightOf(owner)).shows(other);
@@ -914,6 +916,8 @@ public class GameEngine {
             return;
         }
         if (unit.has(Status.STUNNED)) return;  // orders are kept, and resume when it ends
+        // ≤ NEUTRAL: the wild, and the allies and rivals of docs/design/allies.md. A cast is the unit's tick.
+        if (unit.getOwnerId() <= Unit.NEUTRAL && mind.consider(unit)) return;
 
         StatusEffect taunt = unit.status(Status.TAUNTED);
         if (taunt != null) {
@@ -1238,7 +1242,12 @@ public class GameEngine {
 
     /** A unit an ability places for no energy: in the legion, and crumbling after {@code ticks} if that's not 0. */
     Unit summonFree(UnitType type, Player player, Position spot, int ticks) {
-        Unit unit = addUnit(placed(type), player.getId(), spot, false);
+        return summonFree(type, player.getId(), spot, ticks);
+    }
+
+    /** As above, for any owner: a creature's skill summons with the creature's. */
+    Unit summonFree(UnitType type, int ownerId, Position spot, int ticks) {
+        Unit unit = addUnit(placed(type), ownerId, spot, false);
         if (ticks > 0) unit.setExpiresAtTick(tick + ticks);
         events.add(GameEvent.at(GameEvent.Kind.SUMMON, unit));
         return unit;

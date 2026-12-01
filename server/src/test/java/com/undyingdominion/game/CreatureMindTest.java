@@ -1,0 +1,260 @@
+package com.undyingdominion.game;
+
+import com.undyingdominion.story.Campaign;
+import com.undyingdominion.world.GameMap;
+import com.undyingdominion.world.Position;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Random;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Creatures casting their skills (docs/design/creature-skills.md §3 "How the mind chooses", §10). The
+ * creatures come from the fixture campaign {@code campaigns/skills}; what they fight are the player's
+ * training posts, which stand still, never strike and are never pushed, so every cast is the mind's.
+ */
+class CreatureMindTest {
+
+    /** A player's target dummy: stationary, harmless, and hard to kill. */
+    private static final UnitType POST = UnitType.register(UnitType.builder("MIND_TEST_POST", "Training Post")
+            .stats(5000, 0, 0, 10, 4).senses(0, 4).stationary(true).neutral(false).build());
+
+    private static UnitType tortoise;
+    private static UnitType wraith;
+
+    private GameEngine engine;
+    private Player vel;
+
+    @BeforeAll
+    static void loadTheFixture() throws Exception {
+        Campaign.load(folder());
+        tortoise = UnitType.valueOf("SHELL_TORTOISE");
+        wraith = UnitType.valueOf("GLOOM_WRAITH");
+    }
+
+    static Path folder() throws Exception {
+        return Path.of(CreatureMindTest.class.getResource("/campaigns/skills/campaign.json").toURI()).getParent();
+    }
+
+    @BeforeEach
+    void setUp() {
+        engine = newEngine(7);
+        vel = join(engine);
+    }
+
+    private static GameEngine newEngine(long seed) {
+        GameRules rules = GameRules.defaults().maxNeutrals(0).soulRegenPerSecond(0).startingSoul(100).corpses(false);
+        return new GameEngine(new GameMap(30, 30, List.of()), rules, new Random(seed));
+    }
+
+    /** A player whose necromancer stands in the far corner, out of every fight. */
+    private static Player join(GameEngine engine) {
+        int id = engine.allocatePlayerId();
+        engine.submit(new Command.Join(id, "Vel"));
+        engine.tick();
+        Player player = engine.getPlayer(id);
+        engine.place(engine.commanderOf(player), new Position(1, 28));
+        engine.commanderOf(player).orderIdle();
+        return player;
+    }
+
+    @Test
+    void aReadySkillIsCastOnItsCooldown() {
+        Unit boss = engine.spawn(tortoise, Unit.NEUTRAL, new Position(15, 10));
+        Unit post = post(16, 10);
+        long start = engine.getTick();
+
+        List<String> casts = casts(boss, 130);
+
+        assertEquals(List.of(
+                at(start, "tail-sweep"), at(start + 1, "bite"), at(start + 61, "bite"),
+                at(start + 120, "tail-sweep"), at(start + 121, "bite")), casts,
+                "Tail Sweep every 12 s, Bite every 6 s, one cast a tick");
+        assertTrue(post.getHp() <= 5000 - 30 - 45 - 45 - 30 - 45, "each cast lands");
+    }
+
+    @Test
+    void aCreatureOutOfCombatHoldsItsSkills() {
+        Unit boss = engine.spawn(tortoise, Unit.NEUTRAL, new Position(26, 4));
+        boss.takeDamage(1000, vel.getId());
+        Unit post = post(4, 26);
+
+        assertEquals(List.of(), casts(boss, 100), "no enemy within its aggro range: nothing is cast");
+        assertTrue(boss.skillReady("shell", engine.getTick()));
+
+        engine.place(post, boss.getPosition().offset(-3, 0));
+        long now = engine.getTick();
+        assertEquals(List.of(at(now, "shell")), casts(boss, 1), "an enemy in range: the shell goes up");
+    }
+
+    @Test
+    void aThresholdSkillFiresOnce() {
+        Unit boss = engine.spawn(tortoise, Unit.NEUTRAL, new Position(15, 10));
+        post(19, 10);
+        boss.takeDamage(800, vel.getId());
+        assertEquals(List.of(), casts(boss, 5).stream().filter(c -> c.endsWith("shell")).toList(),
+                "800 of 1600 is half, not below it");
+
+        boss.takeDamage(10, vel.getId());
+        long now = engine.getTick();
+        assertEquals(List.of(at(now, "shell")), casts(boss, 1));
+        assertEquals(Long.MAX_VALUE, boss.skillReadyAt().get("shell"), "spent for good");
+
+        boss.heal(10_000);
+        pass(110);
+        boss.takeDamage(1000, vel.getId());
+        assertEquals(List.of(), casts(boss, 200).stream().filter(c -> c.endsWith("shell")).toList(), "never again");
+    }
+
+    @Test
+    void theFirstSkillThatFitsIsCast() {
+        Unit boss = engine.spawn(tortoise, Unit.NEUTRAL, new Position(15, 10));
+        post(16, 10);
+        boss.takeDamage(900, vel.getId());
+
+        long now = engine.getTick();
+        assertEquals(List.of(at(now, "shell"), at(now + 1, "tail-sweep"), at(now + 2, "bite")), casts(boss, 3),
+                "every one is ready: the shell comes first in the file, then the sweep, then the bite");
+    }
+
+    @Test
+    void aCastIsTheCreaturesWholeTick() {
+        Unit boss = engine.spawn(tortoise, Unit.NEUTRAL, new Position(15, 10));
+        post(16, 10);
+
+        engine.tick();
+
+        assertEquals(1, engine.getEvents().stream().filter(e -> e.kind() == GameEvent.Kind.CAST).count());
+        assertEquals(0, engine.getEvents().stream().filter(e -> e.kind() == GameEvent.Kind.ATTACK).count(),
+                "it doesn't strike in the tick it casts");
+        assertEquals(0, boss.getAttackReadyTick(), "and its strike cooldown is untouched");
+    }
+
+    @Test
+    void aStunnedCreatureCastsNothing() {
+        Unit boss = engine.spawn(wraith, Unit.NEUTRAL, new Position(15, 10));
+        post(17, 10);
+        Unit necromancer = engine.commanderOf(vel);
+        engine.applyStatus(boss, Status.STUNNED, 0, engine.getTick() + 30, necromancer);
+
+        assertEquals(List.of(), casts(boss, 29));
+        assertEquals(1, casts(boss, 5).size(), "it fades once the stun is over");
+    }
+
+    @Test
+    void theShellTakesNoDamageForTenSeconds() {
+        Unit boss = engine.spawn(tortoise, Unit.NEUTRAL, new Position(15, 10));
+        Unit post = post(17, 10);
+        boss.takeDamage(900, vel.getId());
+        engine.tick();
+        assertTrue(boss.has(Status.WARD));
+        assertEquals(100, boss.magnitude(Status.WARD));
+        assertTrue(boss.has(Status.ROOTED), "it pulls into its shell, though it shrugs off others' roots");
+        int hp = boss.getHp();
+        Position at = boss.getPosition();
+        engine.place(post, new Position(20, 10));  // out of its reach, inside its aggro: it would walk to it
+
+        for (int i = 0; i < 98; i++) {
+            boss.takeDamage(50, Element.FIRE, vel.getId());
+            engine.tick();
+        }
+        assertEquals(hp, boss.getHp(), "ten seconds of nothing");
+        assertEquals(at, boss.getPosition(), "and it doesn't move");
+
+        pass(2);
+        assertFalse(boss.has(Status.WARD));
+        boss.takeDamage(50, vel.getId());
+        assertEquals(hp - 50, boss.getHp());
+    }
+
+    @Test
+    void fadeCyclesIntangible() {
+        Unit shade = engine.spawn(wraith, Unit.NEUTRAL, new Position(15, 10));
+        post(17, 10);
+        long start = engine.getTick();
+        List<Boolean> intangible = new ArrayList<>();
+        List<String> casts = new ArrayList<>();
+        for (int i = 0; i < 401; i++) {
+            engine.tick();
+            casts.addAll(castsThisTick(shade));
+            intangible.add(shade.has(Status.INTANGIBLE));
+        }
+
+        assertEquals(List.of(at(start, "fade"), at(start + 200, "fade"), at(start + 400, "fade")), casts,
+                "every 20 s");
+        for (int i = 0; i < 401; i++) {
+            assertEquals(i % 200 < 80, intangible.get(i), "tick " + i + ": immune to physical for 8 s of every 20");
+        }
+    }
+
+    @Test
+    void skillsReplayFromASeedAndASave() {
+        List<String> first = skirmish(11);
+        List<String> second = skirmish(11);
+
+        assertTrue(first.size() > 5, "the boss casts through the fight: " + first);
+        assertEquals(first, second, "two runs from one seed cast the same skills on the same ticks");
+    }
+
+    /** The boss against a small legion that fights back, wounded below half at 15 s, for 40 s; every cast as tick:caster:ability. */
+    private static List<String> skirmish(long seed) {
+        GameEngine world = newEngine(seed);
+        Player player = join(world);
+        Unit boss = world.spawn(tortoise, Unit.NEUTRAL, new Position(15, 10));
+        List<Integer> legion = new ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+            legion.add(world.spawn(UnitType.SKELETON_WARRIOR, player.getId(), new Position(10 + i, 14)).getId());
+        }
+        world.submit(new Command.Attack(player.getId(), legion, boss.getId()));
+        world.spawn(POST, player.getId(), new Position(15, 6));  // keeps it in combat once the legion is bone
+        List<String> casts = new ArrayList<>();
+        for (int i = 0; i < 400; i++) {
+            if (i == 150) boss.takeDamage(900, player.getId());
+            world.tick();
+            for (GameEvent e : world.getEvents()) {
+                if (e.kind() == GameEvent.Kind.CAST) casts.add(world.getTick() - 1 + ":" + e.a() + ":" + e.ability());
+            }
+        }
+        return casts;
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    private Unit post(int x, int y) {
+        return engine.spawn(POST, vel.getId(), new Position(x, y));
+    }
+
+    /** Runs the world on, returning the creature's casts as "tick:ability", the tick being the one cast in. */
+    private List<String> casts(Unit caster, int ticks) {
+        List<String> out = new ArrayList<>();
+        for (int i = 0; i < ticks; i++) {
+            engine.tick();
+            out.addAll(castsThisTick(caster));
+        }
+        return out;
+    }
+
+    private List<String> castsThisTick(Unit caster) {
+        List<String> out = new ArrayList<>();
+        for (GameEvent e : engine.getEvents()) {
+            if (e.kind() == GameEvent.Kind.CAST && e.a() == caster.getId()) out.add(at(engine.getTick() - 1, e.ability()));
+        }
+        return out;
+    }
+
+    private static String at(long tick, String ability) {
+        return tick + ":" + ability;
+    }
+
+    private void pass(int ticks) {
+        for (int i = 0; i < ticks; i++) engine.tick();
+    }
+}

@@ -4,8 +4,10 @@ import com.undyingdominion.world.Position;
 
 import java.util.ArrayDeque;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.EnumMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -64,6 +66,11 @@ public class Unit {
      * with its source, and the engine sets this again from the source when it rebuilds a world.
      */
     private int charmOwner;
+    /**
+     * When each of a creature's skills is next ready, by ability id: absent means ready, and
+     * {@code Long.MAX_VALUE} a {@code once} skill already used. Null until the first cast, as most units never cast.
+     */
+    private Map<String, Long> skillReadyAt;
 
     public Unit(int id, UnitType type, int ownerId, Position position, boolean raised) {
         this.id = id;
@@ -192,6 +199,32 @@ public class Unit {
     public void expire(long tick) {
         if (!statuses.isEmpty()) statuses.values().removeIf(e -> e.untilTick() <= tick);
         if (shield > 0 && shieldUntilTick <= tick) shield = 0;
+    }
+
+    // --- A creature's skills ---
+
+    /** Whether the skill is off cooldown and not spent. */
+    public boolean skillReady(String id, long tick) {
+        if (skillReadyAt == null) return true;
+        Long ready = skillReadyAt.get(id);
+        return ready == null || tick >= ready;
+    }
+
+    /** The skill is next ready at {@code readyTick}; {@code Long.MAX_VALUE} spends it for good. */
+    public void startSkillCooldown(String id, long readyTick) {
+        if (skillReadyAt == null) skillReadyAt = new LinkedHashMap<>();
+        skillReadyAt.put(id, readyTick);
+    }
+
+    /** A reset from a creature's own skill: every other skill still cooling is ready now, spent ones stay spent. */
+    void resetSkillCooldowns(String exceptId, long tick) {
+        if (skillReadyAt == null) return;
+        skillReadyAt.replaceAll((id, ready) -> id.equals(exceptId) || ready == Long.MAX_VALUE ? ready : Math.min(ready, tick));
+    }
+
+    /** Every skill's ready tick, in the order first cast; empty if it never cast. */
+    public Map<String, Long> skillReadyAt() {
+        return skillReadyAt == null ? Map.of() : Collections.unmodifiableMap(skillReadyAt);
     }
 
     /** Drops the unit without crediting anyone, e.g. when its necromancer falls. */
