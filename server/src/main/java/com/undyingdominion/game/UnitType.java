@@ -90,6 +90,8 @@ public final class UnitType {
     public final List<UnitType> variants;
     /** Shrugs off control from another side: stun, charm, root and the rest (docs/design/creature-skills.md §3). */
     public final boolean controlImmune;
+    /** What a creature's mind may cast, in the order it tries them. Empty for every type a player commands. */
+    public final List<Skill> skills;
 
     private UnitType(Builder b) {
         this.name = b.name;
@@ -118,6 +120,7 @@ public final class UnitType {
         this.resist = Collections.unmodifiableSet(b.resist);
         this.variants = List.copyOf(b.variants);
         this.controlImmune = b.controlImmune;
+        this.skills = List.copyOf(b.skills);
     }
 
     private static UnitType builtIn(String name, String label, int maxHp, int damage, int range, int attackCooldown,
@@ -208,6 +211,7 @@ public final class UnitType {
         private final Set<Element> immune = EnumSet.noneOf(Element.class);
         private final Set<Element> resist = EnumSet.noneOf(Element.class);
         private final List<UnitType> variants = new ArrayList<>();
+        private final List<Skill> skills = new ArrayList<>();
 
         private Builder(String name, String label) {
             if (!name.matches("[A-Z][A-Z0-9_]*")) {
@@ -257,6 +261,7 @@ public final class UnitType {
         public Builder resist(Element... elements) { resist.addAll(List.of(elements)); return this; }
         public Builder variants(UnitType... types) { variants.addAll(List.of(types)); return this; }
         public Builder controlImmune(boolean immune) { this.controlImmune = immune; return this; }
+        public Builder skills(List<Skill> skills) { this.skills.addAll(skills); return this; }
 
         public UnitType build() {
             if (stationary) chasesWhenIdle = false;

@@ -1,9 +1,11 @@
 package com.undyingdominion.story;
 
+import com.undyingdominion.game.Ability;
 import com.undyingdominion.game.Commander;
 import com.undyingdominion.game.Element;
 import com.undyingdominion.game.Player;
 import com.undyingdominion.game.Roster;
+import com.undyingdominion.game.Skill;
 import com.undyingdominion.game.UnitType;
 import com.undyingdominion.world.GameMap;
 import com.undyingdominion.world.MapConfig;
@@ -109,7 +111,12 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
 
         JSONObject creatures = json.optJSONObject("creatures", new JSONObject());
         for (String name : creatures.keySet()) {
-            UnitType.register(creature(name, creatures.getJSONObject(name)));
+            UnitType.register(creature(name, creatures.getJSONObject(name), List.of()));
+        }
+        // Skills are read once every creature is known, so a skill's prefer and summon can name any of them.
+        for (String name : creatures.keySet()) {
+            JSONObject c = creatures.getJSONObject(name);
+            if (c.has("skills")) UnitType.register(creature(name, c, skills(name, c)));
         }
 
         List<Chapter> chapters = new ArrayList<>();
@@ -213,7 +220,7 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
 
     // ------------------------------------------------------------------ parsing
 
-    private static UnitType creature(String name, JSONObject c) {
+    private static UnitType creature(String name, JSONObject c, List<Skill> skills) {
         checkElements(name, c);
         return UnitType.builder(name, c.getString("label"))
                 .stats(c.getInt("hp"), c.optInt("damage", 8), c.optInt("range", 1),
@@ -230,7 +237,56 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
                 .element(element(name, c.optString("element", "PHYSICAL")))
                 .immune(elements(name, c.optJSONArray("immune")))
                 .resist(elements(name, c.optJSONArray("resist")))
+                .skills(skills)
                 .build();
+    }
+
+    /**
+     * A creature's {@code skills}: roster.json ability objects, each with an optional {@code use}
+     * (docs/design/creature-skills.md §6). A mistake stops the load, naming the creature and the field.
+     */
+    private static List<Skill> skills(String creature, JSONObject c) {
+        JSONArray list = c.optJSONArray("skills");
+        String at = "campaign.json: creature " + creature + ".skills";
+        if (list == null) throw new IllegalArgumentException(at + ": is not an array");
+        List<Skill> skills = new ArrayList<>();
+        Set<String> ids = new LinkedHashSet<>();
+        for (int i = 0; i < list.length(); i++) {
+            String path = at + "[" + i + "]";
+            JSONObject s = list.optJSONObject(i);
+            if (s == null) throw new IllegalArgumentException(path + ": is not an object");
+            Ability ability = Roster.ability(s, path);
+            if (ability.target() == Ability.Target.CORPSE || ability.target() == Ability.Target.SELECTION) {
+                throw new IllegalArgumentException(path + ": target " + ability.target() + " is the necromancer's only");
+            }
+            if (!ids.add(ability.id())) throw new IllegalArgumentException(path + ": duplicate id " + ability.id());
+            skills.add(use(ability, s.optJSONObject("use", new JSONObject()), path + ".use"));
+        }
+        return List.copyOf(skills);
+    }
+
+    /** When a creature casts a skill: {@code when} READY unless it says otherwise; HP_BELOW needs a percent and is always once. */
+    private static Skill use(Ability ability, JSONObject use, String path) {
+        Skill.When when;
+        try {
+            when = Skill.When.valueOf(use.optString("when", "READY"));
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException(path + ": unknown when " + use.optString("when"));
+        }
+        int percent = use.optInt("percent", 0);
+        if (when == Skill.When.HP_BELOW && (percent < 1 || percent > 99)) {
+            throw new IllegalArgumentException(path + ": HP_BELOW needs a percent from 1 to 99");
+        }
+        List<String> prefer = strings(use.optJSONArray("prefer"));
+        for (String name : prefer) {
+            try {
+                UnitType.valueOf(name);
+            } catch (IllegalArgumentException e) {
+                throw new IllegalArgumentException(path + ".prefer: unknown unit " + name);
+            }
+        }
+        boolean once = when == Skill.When.HP_BELOW || use.optBoolean("once", false);
+        return new Skill(ability, when, percent, once, prefer);
     }
 
     /** An element named in a creature, or the load stops: {@code campaign.json: creature {NAME}: unknown element {value}}. */

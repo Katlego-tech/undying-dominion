@@ -3,7 +3,18 @@
   "creatures": {
     "SHELL_TORTOISE": {
       "label": "Shell Tortoise", "level": 19, "hp": 1600, "damage": 24, "splash": 1, "boss": true,
-      "look": "BEAST", "controlImmune": true
+      "look": "BEAST", "controlImmune": true,
+      "skills": [
+        {"id": "shell", "label": "Shell", "target": "SELF", "cooldown": 0,
+         "use": {"when": "HP_BELOW", "percent": 50},
+         "effects": [{"kind": "status", "status": "WARD", "magnitude": 100, "seconds": 10},
+                     {"kind": "status", "status": "ROOTED", "seconds": 10, "affects": "CASTER"}]},
+        {"id": "tail-sweep", "label": "Tail Sweep", "target": "AROUND_SELF", "cooldown": 12, "radius": 2,
+         "affects": "ENEMIES",
+         "effects": [{"kind": "damage", "amount": 30}, {"kind": "push", "tiles": 2}]},
+        {"id": "bite", "label": "Bite", "target": "ENEMY", "cooldown": 6, "range": 1,
+         "effects": [{"kind": "damage", "amount": 45}]}
+      ]
     },
     "MARSH_IMP": {"label": "Marsh Imp", "level": 4, "hp": 60, "damage": 6, "look": "GOBLIN"}
   },
