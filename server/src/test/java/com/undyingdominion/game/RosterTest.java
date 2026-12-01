@@ -338,8 +338,8 @@ class RosterTest {
     void onlyACampaignCommanderMayLockPartsOfItsKit() throws IOException {
         assertRefused("roster.json: HEXER.locked: only a campaign commander can lock parts of its kit",
                 h -> h.put("locked", new JSONArray().put(h.getJSONArray("abilities").getJSONObject(0).getString("id"))));
-        assertEquals(Set.of("SKELETON_MAGE", "bone-armor"), roster.necromancer().locked(),
-                "the shipped kit locks the Skeleton Mage and Bone Armor");
+        assertEquals(Set.of("SKELETON_MAGE", "bone-armor", "corpse-throw"), roster.necromancer().locked(),
+                "the shipped kit locks the Skeleton Mage, Bone Armor and Corpse Throw");
         roster.pvp().forEach(c -> assertTrue(c.locked().isEmpty(), c.id()));
     }
 

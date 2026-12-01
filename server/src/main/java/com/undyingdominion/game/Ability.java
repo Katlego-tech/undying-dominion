@@ -9,7 +9,7 @@ import java.util.List;
 public record Ability(String id, String label, Slot slot, Target target, int cost, int cooldownTicks,
                       int range, int radius, Affects affects, List<Effect> effects) {
 
-    /** Which key it sits on: R, F and X. */
+    /** Which key it sits on: R, F and X. Null for a passive that is never cast (Corpse Throw). */
     public enum Slot { BASIC, UTILITY, SIGNATURE }
 
     /**

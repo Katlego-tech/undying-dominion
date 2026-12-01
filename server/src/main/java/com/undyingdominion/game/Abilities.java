@@ -25,7 +25,8 @@ final class Abilities {
     void cast(Player player, Command.Cast cast) {
         Ability ability = player.commander().ability(cast.abilityId());
         // The server checks the kit before queueing a cast; a rise as someone else can come between.
-        if (ability == null) return;
+        // A passive with no slot (Corpse Throw) is never cast.
+        if (ability == null || ability.slot() == null) return;
         String label = ability.label();
         if (engine.isLocked(player, ability.id())) {
             player.notice(label + " is not learned yet.");

@@ -79,9 +79,12 @@ public sealed interface Effect {
         }
     }
 
-    /** The necromancer's raise, Corpse Explosion and fuse, which keep their own commands and prices. */
+    /**
+     * The necromancer's raise, Corpse Explosion and fuse, which keep their own commands and prices, and
+     * THROW, Corpse Throw's longer reach for a stored corpse: a passive, never cast.
+     */
     record Native(Kind kind) implements Effect {
-        public enum Kind { RAISE, DETONATE, FUSE }
+        public enum Kind { RAISE, DETONATE, FUSE, THROW }
 
         @Override
         public Ability.Affects affects() {

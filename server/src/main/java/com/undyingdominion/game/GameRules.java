@@ -42,11 +42,16 @@ public final class GameRules {
     private int explodeTargetLevel = 6;
     /** several targets sharing the blast from this one, */
     private int explodeSplitLevel = 9;
-    /** each within this many tiles of the corpse, or of the necromancer for a stored one. */
+    /** each within this many tiles of the corpse; a stored one, of where it was thrown or else the necromancer. */
     private int explodeTargetRange = 10;
     private int explodeTargetPercent = 80;
     private int explodeSplitPercent = 120;
     private int explodeSplitMax = 3;
+    /**
+     * How far from the necromancer a stored corpse may be thrown (docs/design/creature-skills.md §6);
+     * -1 follows {@link #raiseRange}. Learning Corpse Throw lifts it to that ability's range.
+     */
+    private int explodeThrowRange = -1;
     private int maxNeutrals = 14;
     private int neutralSpawnIntervalTicks = 40;
     /** Wild creatures never spawn closer than this to a necromancer. */
@@ -87,6 +92,7 @@ public final class GameRules {
     public int explodeTargetPercent()      { return explodeTargetPercent; }
     public int explodeSplitPercent()       { return explodeSplitPercent; }
     public int explodeSplitMax()           { return explodeSplitMax; }
+    public int explodeThrowRange()         { return explodeThrowRange < 0 ? raiseRange : explodeThrowRange; }
     public int maxNeutrals()               { return maxNeutrals; }
     public int neutralSpawnIntervalTicks() { return neutralSpawnIntervalTicks; }
     public int neutralSpawnClearance()     { return neutralSpawnClearance; }
@@ -97,6 +103,7 @@ public final class GameRules {
     public GameRules startingSoul(int value)       { startingSoul = value; return this; }
     public GameRules soulRegenPerSecond(int value) { soulRegenPerSecond = value; return this; }
     public GameRules raiseRange(int value)         { raiseRange = value; return this; }
+    public GameRules explodeThrowRange(int value)  { explodeThrowRange = value; return this; }
     public GameRules corpseDecayTicks(int value)   { corpseDecayTicks = value; return this; }
     public GameRules maxCorpses(int value)         { maxCorpses = value; return this; }
     public GameRules raisedSeconds(int base, int perLevel) {

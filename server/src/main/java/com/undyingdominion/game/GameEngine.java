@@ -366,10 +366,11 @@ public class GameEngine {
     }
 
     /**
-     * Corpse Explosion. At Burst a corpse (on the field within raising range, or stored and dropped on a
-     * tile within it) hurts every enemy around it. At Directed it strikes one chosen enemy within reach of
-     * the corpse (of the necromancer, for a stored one); at Split it shares a bigger blast between up to
-     * a few. Nothing is spent until the blast is sure to go off.
+     * Corpse Explosion. At Burst a corpse (on the field within raising range, or stored and thrown onto a
+     * tile the player can see within {@link #explodeThrowRange}) hurts every enemy around it. At Directed
+     * it strikes one chosen enemy within reach of the corpse (for a stored one, of the tile it was thrown
+     * to, or of the necromancer); at Split it shares a bigger blast between up to a few. Nothing is spent
+     * until the blast is sure to go off.
      */
     private void explode(Player player, Command.Explode order) {
         if (refusedAsLocked(player, "explode")) return;
@@ -391,13 +392,19 @@ public class GameEngine {
             }
             type = player.ossuary().get(order.stored());
             from = necromancer.getPosition();
-            if (stage == ExplodeStage.BURST) {
+            // Burst needs a spot; once aimed, a corpse thrown to one reaches from there, else from the necromancer.
+            if (stage == ExplodeStage.BURST || order.tile() != null) {
                 if (order.tile() == null || !map.inBounds(order.tile())) {
                     player.notice("Choose where to drop the corpse.");
                     return;
                 }
-                if (from.distanceTo(order.tile()) > rules.raiseRange()) {
-                    player.notice("Too far away. Move within " + rules.raiseRange() + " tiles of the spot.");
+                int reach = explodeThrowRange(player);
+                if (from.distanceTo(order.tile()) > reach) {
+                    player.notice("Too far away. Move within " + reach + " tiles of the spot.");
+                    return;
+                }
+                if (!sightOf(player).sees(order.tile())) {
+                    player.notice("You can't see that spot.");
                     return;
                 }
                 from = order.tile();
@@ -471,6 +478,17 @@ public class GameEngine {
             hit(target, share, Element.PHYSICAL, player.getId());
             events.add(new GameEvent(GameEvent.Kind.CORPSE_STRIKE, player.getId(), target.getId(), from.x(), from.y(), at.x(), at.y()));
         }
+    }
+
+    /**
+     * How far from the necromancer this player may throw a stored corpse: the rule, or Corpse Throw's
+     * range once it's learned (docs/design/creature-skills.md §6 "Throwing a corpse").
+     */
+    public int explodeThrowRange(Player player) {
+        int reach = rules.explodeThrowRange();
+        Ability corpseThrow = player.commander().ability("corpse-throw");
+        if (corpseThrow == null || isLocked(player, corpseThrow.id())) return reach;
+        return Math.max(reach, corpseThrow.range());
     }
 
     /** Takes a corpse within raising range into the ossuary, to detonate later and elsewhere. */

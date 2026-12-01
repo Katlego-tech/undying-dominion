@@ -333,8 +333,6 @@ public final class Roster {
         private Ability ability(JSONObject a, Map<String, UnitType> placeable) {
             String abilityPath = path;
             String id = string(a, "id");
-            Ability.Slot slot = skill && !a.has("slot") ? Ability.Slot.BASIC
-                    : enumValue(Ability.Slot.class, string(a, "slot"), "slot");
             Ability.Target target = enumValue(Ability.Target.class, string(a, "target"), "target");
             Ability.Affects affects = a.has("affects") ? affects(a) : Ability.Affects.TARGET;
             JSONArray list = array(a, "effects", abilityPath);
@@ -345,6 +343,11 @@ public final class Roster {
                 effects.add(effect(object(list, i), placeable));
             }
             at(abilityPath);
+            // A passive that is only ever learned (every effect a throw) sits on no key, so has no slot.
+            boolean passive = effects.stream().allMatch(e -> e instanceof Effect.Native n && n.kind() == Effect.Native.Kind.THROW);
+            Ability.Slot slot = !a.has("slot") && passive ? null
+                    : skill && !a.has("slot") ? Ability.Slot.BASIC
+                    : enumValue(Ability.Slot.class, string(a, "slot"), "slot");
             int cost = skill && !a.has("cost") ? 0 : integer(a, "cost");
             return new Ability(id, string(a, "label"), slot, target, cost, ticks(a, "cooldown"),
                     a.has("range") ? integer(a, "range") : 0, a.has("radius") ? integer(a, "radius") : 0,
@@ -380,6 +383,7 @@ public final class Roster {
                 case "raise" -> new Effect.Native(Effect.Native.Kind.RAISE);
                 case "detonate" -> new Effect.Native(Effect.Native.Kind.DETONATE);
                 case "fuse" -> new Effect.Native(Effect.Native.Kind.FUSE);
+                case "throw" -> new Effect.Native(Effect.Native.Kind.THROW);
                 default -> throw refuse("unknown kind " + kind);
             };
         }

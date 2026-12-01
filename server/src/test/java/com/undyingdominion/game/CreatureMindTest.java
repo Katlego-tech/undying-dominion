@@ -349,6 +349,84 @@ class CreatureMindTest {
     }
 
     @Test
+    void aLearnedThrowReachesFurther() {
+        Ability corpseThrow = Roster.builtIn().necromancer().ability("corpse-throw");
+        assertEquals("Corpse Throw", corpseThrow.label());
+        assertEquals(null, corpseThrow.slot(), "no slot and no key: it is never cast");
+        assertEquals(Ability.Target.SELF, corpseThrow.target());
+        assertEquals(0, corpseThrow.cost());
+        assertEquals(0, corpseThrow.cooldownTicks());
+        assertEquals(List.of(new Effect.Native(Effect.Native.Kind.THROW)), corpseThrow.effects());
+        assertTrue(Roster.builtIn().necromancer().locked().contains("corpse-throw"), "a chapter teaches it");
+
+        // A rift down the middle; posts on the far side are the necromancer's eyes there.
+        GameEngine world = newEngine(7, new GameMap(40, 30, List.of(new Obstacle(10, 0, 12, 29, Terrain.ABYSS))));
+        Player player = join(world);
+        Unit necromancer = world.commanderOf(player);
+        world.place(necromancer, new Position(4, 15));
+        necromancer.orderIdle();
+        world.spawn(POST, player.getId(), new Position(18, 15));
+        world.spawn(POST, player.getId(), new Position(22, 15));
+        player.restoreOssuary(List.of(UnitType.KNIGHT, UnitType.KNIGHT, UnitType.KNIGHT, UnitType.KNIGHT));
+        assertEquals(6, world.getRules().explodeThrowRange(), "by default a corpse is thrown as far as one is raised");
+        assertEquals(6, world.explodeThrowRange(player));
+
+        assertEquals(List.of("Too far away. Move within 6 tiles of the spot."), drop(world, player, 11, 15));
+        assertEquals(List.of(), drop(world, player, 10, 15), "6 tiles, onto the rift's edge");
+        assertEquals(new Position(10, 15), lastExplosion(world));
+        assertEquals(3, player.ossuary().size());
+        Command.Cast cast = new Command.Cast(player.getId(), "corpse-throw", null, null);
+        world.submit(cast);
+        world.tick();
+        assertTrue(world.getEvents().stream().noneMatch(e -> e.kind() == GameEvent.Kind.CAST), "a locked passive is never cast");
+
+        world.learn("corpse-throw", true);
+        assertEquals(List.of("You learned Corpse Throw."), player.takeNotices());
+        assertEquals(14, world.explodeThrowRange(player));
+
+        assertEquals(List.of(), drop(world, player, 18, 15), "14 tiles, across the rift");
+        assertEquals(new Position(18, 15), lastExplosion(world));
+        assertEquals(List.of("Too far away. Move within 14 tiles of the spot."), drop(world, player, 19, 15));
+        assertEquals(List.of("You can't see that spot."), drop(world, player, 17, 3), "within reach but in the dark");
+        assertEquals(2, player.ossuary().size());
+
+        world.submit(cast);
+        world.tick();
+        assertTrue(world.getEvents().stream().noneMatch(e -> e.kind() == GameEvent.Kind.CAST), "learned, it is still never cast");
+
+        // Once the blast is aimed, a stored corpse thrown to a spot reaches from there.
+        player.restoreProgress(6, 0, 0, 0);
+        Unit far = world.spawn(UnitType.WOLF, Unit.NEUTRAL, new Position(26, 15));
+        assertEquals(List.of("Too far from the corpse. Targets must be within 10 tiles of it."),
+                explodeAt(world, player, null, far));
+        assertEquals(List.of(), explodeAt(world, player, new Position(17, 15), far));
+        assertTrue(far.getHp() < UnitType.WOLF.maxHp || !far.isAlive(), "thrown to 17, the wolf at 26 is in reach");
+    }
+
+    /** Drops the first stored corpse on a tile at Burst; the notices it got. */
+    private static List<String> drop(GameEngine world, Player player, int x, int y) {
+        player.takeNotices();
+        player.setSoul(100);
+        world.submit(new Command.Explode(player.getId(), null, 0, new Position(x, y), List.of()));
+        world.tick();
+        return player.takeNotices().stream().filter(n -> !n.startsWith("Corpse Explosion grows")).toList();
+    }
+
+    /** Sends the first stored corpse at one target, thrown to {@code tile} or not; the notices it got. */
+    private static List<String> explodeAt(GameEngine world, Player player, Position tile, Unit target) {
+        player.takeNotices();
+        player.setSoul(100);
+        world.submit(new Command.Explode(player.getId(), null, 0, tile, List.of(target.getId())));
+        world.tick();
+        return player.takeNotices().stream().filter(n -> !n.startsWith("Corpse Explosion grows")).toList();
+    }
+
+    private static Position lastExplosion(GameEngine world) {
+        GameEvent e = world.getEvents().stream().filter(ev -> ev.kind() == GameEvent.Kind.EXPLOSION).reduce((a, b) -> b).orElseThrow();
+        return new Position(e.x(), e.y());
+    }
+
+    @Test
     void skillsReplayFromASeedAndASave() {
         List<String> first = skirmish(11);
         List<String> second = skirmish(11);

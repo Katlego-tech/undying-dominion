@@ -90,8 +90,8 @@ class ChapterRunTest {
         assertEquals(1, engine.getPlayer(fresh).getLevel());
         assertEquals(0, engine.getPlayer(fresh).getXp());
         assertEquals(90 + engine.getRules().soulRegenPerSecond(), engine.getPlayer(fresh).getSoul(), "the chapter's soul and a tick's regen");
-        assertEquals(List.of("SKELETON_MAGE", "bone-armor"), engine.lockedFor(engine.getPlayer(fresh)),
-                "every summon and skill as before, and the Skeleton Mage and Bone Armor wait to be taught");
+        assertEquals(List.of("SKELETON_MAGE", "bone-armor", "corpse-throw"), engine.lockedFor(engine.getPlayer(fresh)),
+                "every summon and skill as before, and the Skeleton Mage, Bone Armor and Corpse Throw wait to be taught");
     }
 
     @Test

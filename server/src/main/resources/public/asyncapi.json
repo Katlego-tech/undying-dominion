@@ -647,7 +647,7 @@
       },
       "explode": {
         "name": "explode",
-        "summary": "Corpse Explosion. It grows with the necromancer's level (you.explodeStage): BURST blasts everything within explodeRadius of the corpse; DIRECTED strikes one chosen enemy within explodeTargetRange of the corpse; SPLIT shares a bigger blast between up to explodeSplitMax enemies. A stored corpse (from you.ossuary) strikes from the necromancer, or at BURST is dropped on x,y within raiseRange.",
+        "summary": "Corpse Explosion. It grows with the necromancer's level (you.explodeStage): BURST blasts everything within explodeRadius of the corpse; DIRECTED strikes one chosen enemy within explodeTargetRange of the corpse; SPLIT shares a bigger blast between up to explodeSplitMax enemies. A stored corpse (from you.ossuary) is thrown onto x,y, a tile you can see within raiseRange of the necromancer (corpse-throw's range once it is learned): at BURST it bursts there, and at DIRECTED or SPLIT its reach is measured from there, or from the necromancer when no x,y is given.",
         "payload": {
           "type": "object",
           "properties": {
@@ -664,7 +664,7 @@
             },
             "x": {
               "type": "integer",
-              "description": "BURST with a stored corpse: where to drop it."
+              "description": "With a stored corpse: where to throw it. Needed at BURST, optional at DIRECTED and SPLIT."
             },
             "y": {
               "type": "integer"
@@ -2448,7 +2448,6 @@
         "required": [
           "id",
           "label",
-          "slot",
           "target",
           "cost",
           "cooldown",
@@ -2468,7 +2467,7 @@
               "UTILITY",
               "SIGNATURE"
             ],
-            "description": "BASIC on R, UTILITY on F, SIGNATURE on X."
+            "description": "BASIC on R, UTILITY on F, SIGNATURE on X. Absent for a passive that is never cast, such as the necromancer's corpse-throw, which sits on no key."
           },
           "target": {
             "type": "string",
@@ -2542,8 +2541,10 @@
               "reveal",
               "raise",
               "detonate",
-              "fuse"
-            ]
+              "fuse",
+              "throw"
+            ],
+            "description": "raise, detonate and fuse are the necromancer's own commands; throw is corpse-throw's passive: once learned, a stored corpse may be thrown out to that ability's range instead of raiseRange."
           },
           "amount": {
             "type": "integer"

@@ -680,7 +680,7 @@ public class GameServer {
     /** Whether the ability is in the kit and the cast names what its target kind needs. */
     private static boolean castable(Commander commander, Command.Cast cast) {
         Ability ability = commander.ability(cast.abilityId());
-        if (ability == null) return false;
+        if (ability == null || ability.slot() == null) return false;  // a passive is never cast
         return switch (ability.target()) {
             case SELF, AROUND_SELF -> true;
             case ENEMY, ENEMY_COMMANDER, ALLY -> cast.targetId() != null;
