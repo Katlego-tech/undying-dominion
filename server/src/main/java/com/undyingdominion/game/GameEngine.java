@@ -1098,7 +1098,8 @@ public class GameEngine {
      * player's commander, or a blow from its own side, calls no one.
      */
     private void callGuards(Unit commander, Unit attacker) {
-        if (rules.guardCount() <= 0 || attacker == null || !attacker.isHostileTo(commander, sides)) return;
+        // A blow that kills the commander calls no one.
+        if (rules.guardCount() <= 0 || attacker == null || !commander.isAlive() || !attacker.isHostileTo(commander, sides)) return;
         Player owner = players.get(commander.getOwnerId());
         if (owner == null || owner.getNecromancerId() == null || owner.getNecromancerId() != commander.getId()) return;
 
@@ -1167,11 +1168,9 @@ public class GameEngine {
             return true;
         }
         Position screen = screenTile(commander.getPosition(), foe, duty.slot());
-        if (distance > screen.distanceTo(foe)) {
-            stepToward(unit, screen, false);
-        } else if (!inRange) {
-            stepToward(unit, foe, true);
-        }
+        // A screen that can't be reached (taken, cut off, or the unit can't move) closes on the attacker instead.
+        if (distance > screen.distanceTo(foe) && stepToward(unit, screen, false)) return true;
+        if (!inRange) stepToward(unit, foe, true);
         return true;  // else hold: in range, waiting on its attack
     }
 

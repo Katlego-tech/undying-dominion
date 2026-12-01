@@ -225,6 +225,32 @@ class BodyguardTest {
         assertFalse(guard.getOrder() == Unit.Order.IDLE, "it follows the order it was given");
     }
 
+    @Test
+    void aGuardWhoseScreenTileIsTakenStillClosesOnTheAttacker() {
+        Unit raider = raider(HOME.x() - 3, HOME.y());
+        Unit blocker = summon(HOME.x() - 1 - 1, HOME.y());  // on slot 0's screen tile, two out towards the raider
+        engine.applyStatus(blocker, Status.STUNNED, 0, engine.getTick() + 600, raider);
+        Unit guard = summon(HOME.x() + 1, HOME.y());
+
+        for (int i = 0; i < 60 && guard.getAttackReadyTick() == 0; i++) {
+            engine.abilityDamage(raider, necromancer, 1, Element.PHYSICAL);
+            engine.tick();
+        }
+
+        assertEquals(0, engine.guardOf(guard.getId()).slot());
+        assertTrue(guard.getAttackReadyTick() > 0, "the blocked guard closed in and struck the attacker");
+        assertTrue(guard.getPosition().distanceTo(raider.getPosition()) <= 1);
+    }
+
+    @Test
+    void aBlowThatKillsTheCommanderCallsNoOne() {
+        Unit raider = raider(HOME.x() - 3, HOME.y());
+        Unit near = summon(HOME.x() + 1, HOME.y());
+        engine.abilityDamage(raider, necromancer, 100_000, Element.PHYSICAL);
+        assertFalse(necromancer.isAlive());
+        assertNull(engine.guardOf(near.getId()), "a skill that kills calls no one");
+    }
+
     private Unit summon(int x, int y) {
         Unit unit = engine.spawn(UnitType.SKELETON_WARRIOR, vesper.getId(), new Position(x, y));
         unit.orderIdle();
