@@ -1,7 +1,7 @@
 // Every order the player can give, used by the keyboard, the mouse and the command bar alike.
 
 import {
-  game, selectedUnits, myNecromancer, corpseNear, isMine, unitAtTile, canTarget, aimedAbility, explodeStage,
+  game, selectedUnits, myNecromancer, corpseNear, isMine, unitNear, canTarget, aimedAbility, explodeStage,
   mySummons, isElite,
 } from './state.js';
 import { notice, showModeHint } from './hud.js';
@@ -229,10 +229,11 @@ export function dropAt(x, y) {
  * The target step: at Directed the enemy here takes the blast at once; at Split it's marked (or
  * unmarked), and the blast goes off when the last mark is placed or on Detonate.
  */
-export function markAt(x, y) {
+export function markAt(x, y, sx, sy) {
   const hand = game.explodeHand;
   if (!hand) return;
-  const unit = unitAtTile(x, y);
+  // Aim assist (controls.md §10): the enemy nearest where the pointer is, drawn or real.
+  const unit = unitNear(sx, sy, (u) => !isMine(u));
   if (!unit || isMine(unit)) {
     notice('Choose who the corpse explodes at.', true);
     return;
@@ -419,8 +420,11 @@ function castAbility(ability) {
   else game.send({ command: 'cast', ability: ability.id });
 }
 
-/** Casts the aimed ability at this tile, or at the unit on it. Returns whether it was cast. */
-export function castAt(tx, ty) {
+/**
+ * Casts the aimed ability at this tile, or at the unit the pointer at screen (sx, sy) catches (controls.md
+ * §10). Returns whether it was cast.
+ */
+export function castAt(tx, ty, sx, sy) {
   const ability = aimedAbility();
   if (!ability) return false;
   if (ability.target === 'TILE') {
@@ -428,7 +432,7 @@ export function castAt(tx, ty) {
     marker(tx, ty, true);
     return true;
   }
-  const unit = unitAtTile(tx, ty);
+  const unit = unitNear(sx, sy, (u) => canTarget(ability, u));
   if (!canTarget(ability, unit)) {
     notice(`${ability.label} needs ${NEEDS[ability.target]}.`, true);
     return false;

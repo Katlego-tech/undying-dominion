@@ -180,11 +180,48 @@ export function renderPos(unit, now) {
   };
 }
 
-export function unitAtTile(tx, ty) {
+/** One tile's side in world pixels; render.js draws with it, and picks measure with it. */
+export const TILE = 28;
+
+/** Aim assist (controls.md §10): the catch radius in screen pixels, with a mouse and on touch. */
+const CATCH_MOUSE = 26;
+const CATCH_TOUCH = 40;
+/** A unit whose server tile changed this recently is moving, and is caught 50 % farther out. */
+const MOVING_MS = 400;
+
+/**
+ * The unit a pointer at screen (sx, sy) picks, among those {@code accept} takes: each is as far as the
+ * nearer of its drawn centre and its server tile's centre (0 inside either square), caught within 26 px
+ * (40 on touch), half as much again while it moves. The nearest wins; ties go to a moving enemy, then
+ * the lower id. Null when none is caught.
+ */
+export function unitNear(sx, sy, accept = () => true, now = performance.now()) {
+  const { x: camX, y: camY, zoom } = game.camera;
+  const half = (TILE / 2) * zoom;
+  const from = (tx, ty) => {
+    const dx = sx - ((tx + 0.5) * TILE - camX) * zoom;
+    const dy = sy - ((ty + 0.5) * TILE - camY) * zoom;
+    return Math.abs(dx) <= half && Math.abs(dy) <= half ? 0 : Math.hypot(dx, dy);
+  };
+  const reach = document.body.classList.contains('touch') ? CATCH_TOUCH : CATCH_MOUSE;
+  let best = null;
+  let bestDistance = Infinity;
+  let bestRank = 0;
   for (const unit of game.units.values()) {
-    if (unit.x === tx && unit.y === ty) return unit;
+    if (!accept(unit)) continue;
+    const drawn = renderPos(unit, now);
+    const distance = Math.min(from(drawn.x, drawn.y), from(unit.x, unit.y));
+    const moving = now - unit.t0 < MOVING_MS && (unit.fromX !== unit.x || unit.fromY !== unit.y);
+    if (distance > reach * (moving ? 1.5 : 1)) continue;
+    const rank = moving && !isMine(unit) ? 1 : 0;
+    if (distance < bestDistance || (distance === bestDistance
+        && (rank > bestRank || (rank === bestRank && unit.id < best.id)))) {
+      best = unit;
+      bestDistance = distance;
+      bestRank = rank;
+    }
   }
-  return null;
+  return best;
 }
 
 /** The corpse on this tile, or failing that the nearest one touching it. */
