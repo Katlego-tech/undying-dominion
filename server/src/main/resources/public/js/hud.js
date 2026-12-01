@@ -4,7 +4,7 @@ import {
 } from './state.js';
 import * as cmd from './commands.js';
 import {
-  SLOTS, SLOT_KEYS, familyOf, statusName, describePassive,
+  SLOTS, SLOT_KEYS, familyOf, statusName, describePassive, describe,
 } from './kits.js';
 import {
   openRiseAs, risingAs, openLobbyPick, closeRiseAs,
@@ -218,11 +218,25 @@ export function updateHud() {
 
 // ---------------------------------------------------------------- a commander's kit
 
-/** The R / F / X tiles and the passive, in the command panel (on touch the Skill button has them). */
+/**
+ * The R / F / X tiles and the passive, in the command panel (on touch the Skill button has them). The
+ * necromancer's tiles are in the ability row instead; its bar lists the learned skills that are never
+ * cast, as Corpse Throw (creature-skills.md §12 decision 5: no slot or key, a passive the HUD lists).
+ */
 function buildKitBar() {
   const bar = $('kit-bar');
   const kit = game.commander;
-  const abilities = playsNecromancer() ? [] : SLOTS.map((slot) => kit.abilities?.find((a) => a.slot === slot)).filter(Boolean);
+  if (playsNecromancer()) {
+    const locked = new Set(lockedNow());
+    const learned = (kit?.abilities ?? []).filter((a) => !a.slot && !locked.has(a.id));
+    bar.hidden = learned.length === 0;
+    bar.setAttribute('aria-label', 'Learned skills');
+    bar.replaceChildren(...learned.map((a) => passiveTile('learned', a.label, describe(a, kit, game.unitTypes))));
+    if (!bar.hidden) $('command').insertBefore(bar, $('summon-buttons'));
+    return;
+  }
+  bar.setAttribute('aria-label', 'Abilities');
+  const abilities = SLOTS.map((slot) => kit.abilities?.find((a) => a.slot === slot)).filter(Boolean);
   bar.hidden = abilities.length === 0;
   if (bar.hidden) return;
   const energy = kit.energy.toLowerCase();
@@ -238,16 +252,20 @@ function buildKitBar() {
     el.addEventListener('click', () => cmd.useAbility(a.slot));
     return el;
   }));
-  if (kit.passive) {
-    const passive = document.createElement('div');
-    passive.className = 'ability passive';
-    passive.title = describePassive(kit.passive);
-    passive.innerHTML = '<span class="slot">passive</span><span class="ability-label"></span><span class="cost"></span>';
-    passive.querySelector('.ability-label').textContent = kit.passive.label;
-    passive.querySelector('.cost').textContent = describePassive(kit.passive);
-    bar.append(passive);
-  }
+  if (kit.passive) bar.append(passiveTile('passive', kit.passive.label, describePassive(kit.passive)));
   $('command').insertBefore(bar, $('summon-buttons'));
+}
+
+/** A dashed tile that is read, not pressed: a kit's passive, or a learned skill that is never cast. */
+function passiveTile(slot, text, line) {
+  const el = document.createElement('div');
+  el.className = 'ability passive';
+  el.title = line;
+  el.innerHTML = '<span class="slot"></span><span class="ability-label"></span><span class="cost"></span>';
+  el.querySelector('.slot').textContent = slot;
+  el.querySelector('.ability-label').textContent = text;
+  el.querySelector('.cost').textContent = line;
+  return el;
 }
 
 /** Each tile: ready, cooling (a shutter the height of the time left), blocked with its reason, or aiming. */

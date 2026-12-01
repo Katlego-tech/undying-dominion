@@ -1,6 +1,6 @@
 import {
   game, loadMap, renderPos, myNecromancer, resetWorld, applyOrientation, lockLandscape, viewport, inApp, APP_FINDER,
-  takesNothingFrom,
+  takesNothingFrom, castAbility, rayEnd,
 } from './state.js';
 import { createRenderer, TILE } from './render.js';
 import { createInput } from './input.js';
@@ -397,9 +397,15 @@ function applyState(message, now) {
       // Corpse Explosion grown: a bolt of bone from the corpse to each target, bursting on it.
       game.effects.push({ kind: 'corpse-strike', x: e.x, y: e.y, x2: e.x2, y2: e.y2, t0: now, duration: 520 });
     } else if (e.kind === 'CAST') {
-      // A short flash at the caster and a ring of the ability's radius where it lands (T085 makes them more).
+      // A short flash at the caster and a ring of the ability's radius where it lands (T085 makes them more);
+      // a creature's cast draws the same (creature-skills.md §6 Protocol: `a` may be a creature).
       game.effects.push({ kind: 'cast-flash', x: e.x, y: e.y, t0: now, duration: 400 });
-      if (e.x2 !== e.x || e.y2 !== e.y || e.radius) {
+      const ability = castAbility(units.get(e.a) ?? before.get(e.a), e.ability);
+      if (ability?.target === 'LINE') {
+        // A LINE is a beam from the caster along its line, out to its range or the first tile that blocks sight.
+        const end = rayEnd({ x: e.x, y: e.y }, { x: e.x2, y: e.y2 }, ability.range ?? 0);
+        if (end) game.effects.push({ kind: 'ray', x: e.x, y: e.y, x2: end.x, y2: end.y, t0: now, duration: 700 });
+      } else if (e.x2 !== e.x || e.y2 !== e.y || e.radius) {
         game.effects.push({ kind: 'cast-ring', x: e.x2, y: e.y2, radius: e.radius ?? 0, t0: now, duration: 600 });
       }
     } else if (e.kind === 'LEVEL_UP') {

@@ -17,7 +17,7 @@ export const roleOf = (id) => ROLES.find((r) => r.id === id) ?? ROLES[0];
 export const SLOT_KEYS = { BASIC: 'R', UTILITY: 'F', SIGNATURE: 'X' };
 export const SLOTS = ['BASIC', 'UTILITY', 'SIGNATURE'];
 
-const CONTROL = new Set(['SLOW', 'WEAKENED', 'EXPOSED', 'ROOTED', 'SILENCED', 'SEALED', 'TAUNTED']);
+const CONTROL = new Set(['SLOW', 'WEAKENED', 'EXPOSED', 'ROOTED', 'SILENCED', 'SEALED', 'TAUNTED', 'STUNNED', 'CHARMED']);
 
 /**
  * buff (gold), control (violet), damage over time (blood), stealth (a dashed outline, no pip) or
@@ -35,7 +35,7 @@ const STATUS_NAMES = {
   MIGHT: 'Might', WARD: 'Ward', HASTE: 'Haste', SLOW: 'Slow', WEAKENED: 'Weakened', EXPOSED: 'Exposed',
   ROOTED: 'Rooted', SILENCED: 'Silenced', SEALED: 'Sealed', STEALTHED: 'Stealth', TAUNTED: 'Taunted',
   UNSTOPPABLE: 'Unstoppable', EMPOWERED: 'Empowered', REGEN: 'Regen', BURNING: 'Burning',
-  CLEAVING: 'Cleaving', EVADING: 'Evading', INTANGIBLE: 'Intangible',
+  CLEAVING: 'Cleaving', EVADING: 'Evading', INTANGIBLE: 'Intangible', STUNNED: 'Stunned', CHARMED: 'Charmed',
 };
 export const statusName = (id) => STATUS_NAMES[id.toUpperCase()] ?? id;
 
@@ -59,6 +59,8 @@ function statusPhrase(status, m) {
     case 'BURNING': return `burn ${m} hp/s`;
     case 'CLEAVING': return 'strikes cleave';
     case 'EVADING': return `evade ${m} % of strikes`;
+    case 'STUNNED': return 'stunned';
+    case 'CHARMED': return 'charmed';
     default: return status.toLowerCase();
   }
 }
@@ -133,6 +135,8 @@ export function describe(ability, kit, types = {}) {
       lead.push(`Call ${e.count} ${e.count === 1 ? name : name.replace(/([^aeiou])y$/, '$1ie') + 's'} for ${e.seconds} s`);
     } else if (e.kind === 'resetCooldowns') {
       lead.push('Reset your other cooldowns');
+    } else if (e.kind === 'throw') {
+      lead.push(`Drop a stored corpse up to ${plural(ability.range, 'tile')} away, on any tile you can see`);
     } else {
       const who = recipient(ability, e, Boolean(dash));
       if (!groups.has(who)) groups.set(who, []);

@@ -93,6 +93,19 @@ class SnapshotWriterTest {
     }
 
     @Test
+    void youSaysHowFarAStoredCorpseCanBeThrown() {
+        GameEngine engine = new GameEngine(MAP, GameRules.defaults().maxNeutrals(0), new Random(3));
+        Player rook = join(engine, "Rook");
+
+        JSONObject you = new JSONObject(SnapshotWriter.state(engine, rook, new JSONArray())).getJSONObject("you");
+        assertEquals(GameRules.defaults().raiseRange(), you.getInt("throwRange"), "raise range while corpse-throw is locked");
+
+        engine.learn("corpse-throw", false);
+        you = new JSONObject(SnapshotWriter.state(engine, rook, new JSONArray())).getJSONObject("you");
+        assertEquals(14, you.getInt("throwRange"), "Corpse Throw's range once learned");
+    }
+
+    @Test
     void unitTypesDescribeElements() throws Exception {
         Campaign.load(Path.of(SnapshotWriterTest.class.getResource("/campaigns/elements/campaign.json").toURI()).getParent());
 

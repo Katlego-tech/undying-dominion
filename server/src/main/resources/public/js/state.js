@@ -93,6 +93,53 @@ export function kitOf(unit) {
   return game.kits[unit.type] ?? null;
 }
 
+/**
+ * What a CAST event's caster cast: a creature's skill (welcome.unitTypes[type].skills) or a commander's kit
+ * ability. A cast is sent when either end is in sight, so the caster may be under the fog and never seen:
+ * then the skill of that id on any unit type.
+ */
+export function castAbility(unit, id) {
+  if (!unit) {
+    for (const type of Object.values(game.unitTypes)) {
+      const skill = type.skills?.find((s) => s.id === id);
+      if (skill) return skill;
+    }
+    return null;
+  }
+  return game.unitTypes[unit.type]?.skills?.find((s) => s.id === id)
+    ?? kitOf(unit)?.abilities?.find((a) => a.id === id) ?? null;
+}
+
+/** Whether a tile stops sight, as Terrain.blocksSight: ruins (walls too) and forest, and anything off the map. */
+const blocksSight = (x, y) => {
+  const t = terrainAt(x, y);
+  return t === TERRAIN.RUINS || t === TERRAIN.FOREST;
+};
+
+/**
+ * Where a LINE skill's ray ends, walked as the server's Abilities.ray walks it: from the caster through the
+ * tile aimed at, out to {@code range} tiles, stopping before the map's edge or the first tile that blocks
+ * sight. Null when the ray has no tile at all.
+ */
+export function rayEnd(from, through, range) {
+  const dx = through.x - from.x, dy = through.y - from.y;
+  const step = Math.max(Math.abs(dx), Math.abs(dy));
+  if (step === 0) return null;
+  const times = Math.ceil(range / step);
+  const bx = from.x + dx * times, by = from.y + dy * times;
+  const ax = Math.abs(bx - from.x), ay = -Math.abs(by - from.y);
+  const sx = from.x < bx ? 1 : -1, sy = from.y < by ? 1 : -1;
+  let err = ax + ay, x = from.x, y = from.y, end = null;
+  while (x !== bx || y !== by) {
+    const e2 = 2 * err;
+    if (e2 >= ay) { err += ay; x += sx; }
+    if (e2 <= ax) { err += ax; y += sy; }
+    if (Math.max(Math.abs(x - from.x), Math.abs(y - from.y)) > range || blocksSight(x, y)) break;
+    end = { x, y };
+  }
+  return end;
+}
+
 /** The ability the player is aiming, while in a cast mode. */
 export function aimedAbility() {
   if (!game.mode?.startsWith('cast:')) return null;

@@ -281,6 +281,8 @@ public final class SnapshotWriter {
             you.put("ossuary", ossuary)
                     .put("ossuaryCap", player.ossuaryCap())
                     .put("explodeStage", engine.explodeStage(player).name())
+                    // How far a stored corpse may be dropped: raise range, or Corpse Throw's once learned (creature-skills.md §6).
+                    .put("throwRange", engine.explodeThrowRange(player))
                     // What the campaign hasn't taught yet; the client leaves it out (docs/design/chapter-start.md §6).
                     .put("locked", new JSONArray(engine.lockedFor(player)));
         }
