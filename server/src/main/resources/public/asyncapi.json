@@ -1366,6 +1366,10 @@
                   ],
                   "description": "Necromancer only: how far Corpse Explosion has grown."
                 },
+                "throwRange": {
+                  "type": "integer",
+                  "description": "Necromancer only: how far from the necromancer, in tiles (Chebyshev), a stored corpse may be dropped at Burst; Directed and Split reach from a stored corpse is measured from there too. rules.raiseRange until the kit's corpse-throw is learned, then that ability's range (14)."
+                },
                 "locked": {
                   "type": "array",
                   "items": {

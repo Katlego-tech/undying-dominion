@@ -904,9 +904,12 @@ export function createRenderer(canvas, minimap) {
     }
   }
 
-  /** Burst with a stored corpse: where it can be dropped, and the blast around the tile under the pointer. */
+  /**
+   * Burst with a stored corpse: where it can be dropped (state.you.throwRange: raise range, or Corpse
+   * Throw's once learned), and the blast around the tile under the pointer.
+   */
   function drawExplodeDrop(necromancer, now) {
-    drawRaiseRange(necromancer, now, EMBER);
+    drawRaiseRange(necromancer, now, EMBER, game.you?.throwRange ?? game.rules.raiseRange);
     const { tx, ty, inside } = game.pointer;
     if (!inside) return;
     const r = game.rules.explodeRadius ?? 2;
@@ -1049,6 +1052,21 @@ export function createRenderer(canvas, minimap) {
           ctx.arc(x, y, TILE * (0.3 + 0.4 * k), 0, TAU);
           ctx.fill();
           break;
+        case 'ray': {
+          // A LINE skill: a beam out from the caster to the ray's last tile, shot out fast and then fading.
+          const x2 = (e.x2 + 0.5) * TILE, y2 = (e.y2 + 0.5) * TILE;
+          const reach = Math.min(1, k / 0.2);
+          const fade = k < 0.2 ? 1 : 1 - (k - 0.2) / 0.8;
+          const bx = x + (x2 - x) * reach, by = y + (y2 - y) * reach;
+          line(x, y, bx, by, `rgba(167, 139, 250, ${0.28 * fade})`, TILE * 0.55);
+          line(x, y, bx, by, `rgba(167, 139, 250, ${0.75 * fade})`, TILE * 0.22);
+          line(x, y, bx, by, `rgba(232, 226, 208, ${0.95 * fade})`, 2);
+          ctx.fillStyle = `rgba(232, 226, 208, ${0.9 * fade})`;
+          ctx.beginPath();
+          ctx.arc(bx, by, 3 + 2 * fade, 0, TAU);
+          ctx.fill();
+          break;
+        }
         case 'cast-ring': {
           const half = (e.radius + 0.5) * TILE;
           ctx.strokeStyle = `rgba(167, 139, 250, ${1 - k})`;
@@ -1359,10 +1377,15 @@ export function createRenderer(canvas, minimap) {
         for (const s of unit.statuses ?? []) parts.push(`${statusName(s.id.toUpperCase())} ${Math.ceil(s.for)}s`);
         if (owner && !isMine(unit)) parts.push(owner);
         text = parts.join(' · ');
-        // What it takes nothing or half from (elements.md §6); a row with nothing in it is left out.
+        // What it takes nothing or half from (elements.md §6), and what it can do (creature-skills.md §6
+        // Protocol: the skills' labels); a row with nothing in it is left out.
         const type = game.unitTypes[unit.type];
-        rows = [['Immune', type?.immune ?? [], 'takes none'], ['Resists', type?.resist ?? [], 'takes half']]
-          .filter(([, list]) => list.length > 0);
+        const elements = (list) => list.map((el) => ({ text: el.toLowerCase(), color: ELEMENT_COLORS[el] ?? BONE }));
+        rows = [
+          ['Immune', elements(type?.immune ?? []), 'takes none'],
+          ['Resists', elements(type?.resist ?? []), 'takes half'],
+          ['Skills', (type?.skills ?? []).map((sk) => ({ text: sk.label, color: BONE })), ''],
+        ].filter(([, list]) => list.length > 0);
         break;
       }
     }
@@ -1383,7 +1406,7 @@ export function createRenderer(canvas, minimap) {
     let w = ctx.measureText(text).width + 16;
     ctx.font = chipFont;
     for (const [, list, note] of rows) {
-      const chips = list.reduce((sum, el) => sum + ctx.measureText(el.toLowerCase()).width + 22, 0);
+      const chips = list.reduce((sum, chip) => sum + ctx.measureText(chip.text).width + 22, 0);
       w = Math.max(w, 66 + chips + ctx.measureText(note).width + 8);
     }
     const h = 24 + rows.length * 22 + (rows.length ? 2 : 0);
@@ -1408,10 +1431,8 @@ export function createRenderer(canvas, minimap) {
       ctx.fillText(name.toUpperCase(), x + 8, ry + 13);
       ctx.font = chipFont;
       let cx = x + 66;
-      for (const el of list) {
-        const word = el.toLowerCase();
+      for (const { text: word, color } of list) {
         const cw = ctx.measureText(word).width + 18;
-        const color = ELEMENT_COLORS[el] ?? BONE;
         ctx.fillStyle = rgba(color, 0.12);
         ctx.strokeStyle = rgba(color, 0.75);
         ctx.beginPath();
