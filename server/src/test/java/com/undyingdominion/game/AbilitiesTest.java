@@ -22,6 +22,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class AbilitiesTest {
 
+    /** A wild creature that stands still and never strikes, so it stays where a curse's radius is measured. */
+    private static final UnitType CURSE_POST = UnitType.register(UnitType.builder("ABILITIES_TEST_POST", "Training Post")
+            .stats(500, 0, 0, 10, 4).senses(0, 4).stationary(true).build());
+    private static final UnitType CURSE_WARDED_POST = UnitType.register(UnitType.builder("ABILITIES_TEST_WARDED_POST", "Warded Post")
+            .stats(500, 0, 0, 10, 4).senses(0, 4).stationary(true).controlImmune(true).build());
+
     private final Roster roster = Roster.builtIn();
     private GameEngine engine;
 
@@ -596,6 +602,57 @@ class AbilitiesTest {
 
         assertEquals(List.of("Bone Ray needs a tile away from you."), vel.takeNotices());
         assertEquals(0, vel.cooldownLeft("bone-ray", engine.getTick()), "nothing is spent");
+    }
+
+    // ------------------------------------------------------------------ the Slow Curse
+
+    @Test
+    void theSlowCurseSlowsAnArea() {
+        Player vel = join("Vel", "NECROMANCER", 5, 5);
+        engine.learn("slow-curse", false);
+        Position centre = new Position(10, 5);
+        Unit atCentre = engine.spawn(CURSE_POST, Unit.NEUTRAL, centre);
+        Unit atEdge = engine.spawn(CURSE_POST, Unit.NEUTRAL, new Position(13, 7));
+        Unit beyond = engine.spawn(CURSE_POST, Unit.NEUTRAL, new Position(14, 5));
+        Player pell = join("Pell", "SEER", 8, 3);
+        int soul = vel.getSoul();
+
+        cast(vel, "slow-curse", null, centre);
+
+        for (Unit slowed : List.of(atCentre, atEdge, unit(pell))) {
+            assertEquals(50, slowed.magnitude(Status.SLOW), "every hostile within 3 tiles, 50 % slower");
+        }
+        assertFalse(beyond.has(Status.SLOW), "4 tiles out is beyond the curse");
+        assertEquals(soul - 30, vel.getSoul());
+        assertEquals(199, vel.cooldownLeft("slow-curse", engine.getTick()), "20 s from the cast, a tick ago");
+
+        cast(vel, "slow-curse", null, centre);
+        assertTrue(vel.takeNotices().contains("Slow Curse is ready in 20s."));
+        assertEquals(soul - 30, vel.getSoul(), "a refused cast costs nothing");
+
+        pass(57);
+        assertTrue(atCentre.has(Status.SLOW), "still slowed just before 6 s");
+        pass(3);
+        assertFalse(atCentre.has(Status.SLOW), "and free after 6 s");
+    }
+
+    @Test
+    void theSlowCurseSparesTheImmuneAndAllies() {
+        Player vel = join("Vel", "NECROMANCER", 5, 5);
+        engine.learn("slow-curse", false);
+        Player lucan = join("Lucan", "SUNWARD", 11, 6);
+        cast(lucan, "unbreakable-aura");
+        assertTrue(unit(lucan).has(Status.UNSTOPPABLE));
+        Unit warded = engine.spawn(CURSE_WARDED_POST, Unit.NEUTRAL, new Position(9, 4));
+        Unit plain = engine.spawn(CURSE_POST, Unit.NEUTRAL, new Position(10, 6));
+        Unit own = engine.spawn(UnitType.SKELETON_WARRIOR, vel.getId(), new Position(10, 4));
+
+        cast(vel, "slow-curse", null, new Position(10, 5));
+
+        assertTrue(plain.has(Status.SLOW), "the curse landed");
+        assertFalse(unit(lucan).has(Status.SLOW), "UNSTOPPABLE shrugs it off");
+        assertFalse(warded.has(Status.SLOW), "so does a controlImmune creature");
+        assertFalse(own.has(Status.SLOW), "and the caster's own legion");
     }
 
     // ------------------------------------------------------------------ helpers
