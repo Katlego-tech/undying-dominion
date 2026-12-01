@@ -156,11 +156,12 @@ final class Abilities {
         return true;
     }
 
-    private static boolean fits(Ability.Target kind, Unit caster, Unit target) {
+    private boolean fits(Ability.Target kind, Unit caster, Unit target) {
+        Sides sides = engine.sides();
         return switch (kind) {
-            case ALLY -> target.allegiance() == caster.allegiance();
-            case ENEMY -> caster.isHostileTo(target);
-            case ENEMY_COMMANDER -> caster.isHostileTo(target) && target.getType().isCommander();
+            case ALLY -> sides.friendly(caster.allegiance(), target.allegiance());
+            case ENEMY -> caster.isHostileTo(target, sides);
+            case ENEMY_COMMANDER -> caster.isHostileTo(target, sides) && target.getType().isCommander();
             default -> false;
         };
     }
@@ -248,7 +249,7 @@ final class Abilities {
             if (ability.target() == Ability.Target.LINE && (affects == Ability.Affects.TARGET || affects == Ability.Affects.ENEMIES)) {
                 for (Position p : ray(caster.getPosition(), centre, ability.range())) {
                     Unit u = engine.unitAt(p);
-                    if (u != null && u.isAlive() && caster.isHostileTo(u)) out.add(u);
+                    if (u != null && u.isAlive() && caster.isHostileTo(u, engine.sides())) out.add(u);
                 }
                 return out;
             }
@@ -261,7 +262,7 @@ final class Abilities {
                 case ENEMIES, OWN -> {
                     for (Unit u : engine.getUnits()) {
                         if (!u.isAlive() || u.getPosition().distanceTo(centre) > ability.radius()) continue;
-                        if ((affects == Ability.Affects.OWN) == (u.allegiance() == caster.allegiance())) out.add(u);
+                        if ((affects == Ability.Affects.OWN) == engine.sides().friendly(caster.allegiance(), u.allegiance())) out.add(u);
                     }
                 }
             }
@@ -307,7 +308,7 @@ final class Abilities {
             Set<Unit> hit = new LinkedHashSet<>();  // in the order they were passed, so a run repeats exactly
             for (Position p : passed) {
                 for (Unit u : engine.getUnits()) {
-                    if (u.isAlive() && caster.isHostileTo(u) && u.getPosition().distanceTo(p) <= 1) hit.add(u);
+                    if (u.isAlive() && caster.isHostileTo(u, engine.sides()) && u.getPosition().distanceTo(p) <= 1) hit.add(u);
                 }
             }
             for (Unit u : hit) engine.abilityDamage(caster, u, d.damage(), Element.PHYSICAL);

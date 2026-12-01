@@ -112,16 +112,16 @@ class ControlTest {
         Unit charmer = engine.spawn(CHARMER, Unit.NEUTRAL, new Position(28, 28));
         Unit turned = engine.spawn(UnitType.SKELETON_WARRIOR, vel.getId(), new Position(10, 10));
         Unit friend = engine.spawn(UnitType.GRAVE_WARDEN, vel.getId(), new Position(12, 10));
-        assertFalse(turned.isHostileTo(friend));
+        assertFalse(turned.isHostileTo(friend, new Sides()));
 
         engine.applyStatus(turned, Status.CHARMED, 0, engine.getTick() + 60, charmer);
 
         assertTrue(turned.has(Status.CHARMED));
         assertEquals(Unit.NEUTRAL, turned.allegiance(), "it fights for the charmer's side");
         assertEquals(vel.getId(), turned.getOwnerId(), "but it is still the player's");
-        assertTrue(turned.isHostileTo(friend));
-        assertTrue(friend.isHostileTo(turned));
-        assertFalse(turned.isHostileTo(charmer));
+        assertTrue(turned.isHostileTo(friend, new Sides()));
+        assertTrue(friend.isHostileTo(turned, new Sides()));
+        assertFalse(turned.isHostileTo(charmer, new Sides()));
 
         engine.submit(new Command.Move(vel.getId(), List.of(turned.getId()), new Position(2, 20), false));
         int friendHp = friend.getHp();
@@ -132,7 +132,7 @@ class ControlTest {
         pass(30);
         assertFalse(turned.has(Status.CHARMED), "the charm runs out");
         assertEquals(vel.getId(), turned.allegiance());
-        assertFalse(turned.isHostileTo(friend));
+        assertFalse(turned.isHostileTo(friend, new Sides()));
         int after = friend.getHp();
         pass(20);
         assertEquals(after, friend.getHp(), "it leaves its own side alone again");
@@ -306,7 +306,7 @@ class ControlTest {
         assertTrue(back.has(Status.CHARMED));
         assertEquals(Unit.NEUTRAL, back.allegiance(), "it still fights for the charmer");
         assertEquals(vel.getId(), back.getOwnerId());
-        assertTrue(back.isHostileTo(resumed.getUnit(friend.getId())));
+        assertTrue(back.isHostileTo(resumed.getUnit(friend.getId()), new Sides()));
         assertEquals(turned.status(Status.CHARMED), back.status(Status.CHARMED), "until the same tick");
     }
 

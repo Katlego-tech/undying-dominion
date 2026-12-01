@@ -86,9 +86,12 @@ public class Unit {
 
     public boolean isAlive() { return hp > 0; }
 
-    /** Everyone is hostile to everyone of a different allegiance. Wild creatures share one owner. */
-    public boolean isHostileTo(Unit other) {
-        return other.allegiance() != allegiance();
+    /**
+     * Hostile unless the two allegiances are friendly in this world's sides: the same owner, or two
+     * players on one team. Wild creatures share one owner.
+     */
+    public boolean isHostileTo(Unit other, Sides sides) {
+        return !sides.friendly(allegiance(), other.allegiance());
     }
 
     /** The side the unit fights for: its charmer's owner while CHARMED, else its owner. */
