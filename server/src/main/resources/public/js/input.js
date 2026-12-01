@@ -605,11 +605,11 @@ export function createInput(canvas, minimap, renderer) {
   window.addEventListener('blur', stopWalking);
   document.addEventListener('visibilitychange', () => { if (document.hidden) stopWalking(); });
 
-  // On touch the hint is the way back: from Corpse Explosion's target to its picker, or out of a mode.
-  document.getElementById('mode-hint').addEventListener('click', (e) => {
-    if (e.target.closest('.go')) cmd.detonate();
-    else if (e.target.closest('.pick')) cmd.explodeBack();  // the skull: the picker, hand cleared, as Esc
-    else if (game.mode?.startsWith('explode')) cmd.explodeBack();
+  // On touch the hint is the way out of a mode, or from Corpse Explosion's picker. With a corpse in hand
+  // it is only text: the skull and Detonate sit in the corpse dock (corpse-explosion.md §6.3).
+  document.getElementById('mode-hint').addEventListener('click', () => {
+    if (game.mode === 'explode-drop' || game.mode === 'explode-target') return;
+    if (game.mode?.startsWith('explode')) cmd.explodeBack();
     else cmd.setMode(null);
   });
   document.getElementById('camera-hint').addEventListener('click', centerOnNecromancer);

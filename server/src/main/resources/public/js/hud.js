@@ -422,11 +422,13 @@ export function showModeHint(mode) {
   const aimed = aimedAbility();
   hint.textContent = aimed ? castHint(aimed) : (touch() ? TOUCH_MODE_HINTS : MODE_HINTS)[mode] ?? '';
   hint.classList.toggle('ember', !!mode?.startsWith('explode'));
-  hint.classList.remove('has-button');
-  if (mode === 'explode-target' || mode === 'explode-drop') explodeHint(hint, mode);
+  const inHand = mode === 'explode-target' || mode === 'explode-drop';
+  if (inHand) explodeHint(hint, mode);
   $('corpse-picker').hidden = !(mode === 'explode' && game.you?.ossuary?.length);
-  // Just above the command panel, however tall the kit makes it; touch layouts place it themselves.
-  hint.style.bottom = touch() ? '' : `${$('command').offsetHeight + 28}px`;
+  const docked = placeCorpseDock(inHand);
+  // Just above the command panel, however tall the kit makes it, and above the corpse dock while it
+  // shows; touch layouts place it themselves.
+  hint.style.bottom = touch() ? '' : `${$('command').offsetHeight + 28 + (docked ? 44 : 0)}px`;
   for (const el of $('ability-buttons').children) {
     el.classList.toggle('active', inMode(mode, el.dataset.ability));
   }
@@ -477,10 +479,7 @@ function updateOssuary() {
   if (game.mode === 'explode') $('corpse-picker').hidden = you.ossuary.length === 0;
 }
 
-/**
- * The target step's hint: the skull that opens the picker, the corpse in hand, what to do, how many are
- * marked, and the way back.
- */
+/** The target step's hint, one line: the corpse in hand, what to do, how many are marked, and the way back. */
 function explodeHint(hint, mode) {
   const hand = game.explodeHand;
   if (!hand) return;
@@ -488,39 +487,45 @@ function explodeHint(hint, mode) {
   const blast = blastOf(type);
   const what = `${label(type)} corpse · ${blast}`;
   const tap = touch() ? 'tap' : 'click';
-  const back = touch() ? 'tap the skull to choose another' : 'Esc or the skull to choose another';
-  const withSkull = (text) => {
-    hint.textContent = text;
-    const skull = document.createElement('button');
-    skull.type = 'button';
-    skull.className = 'pick';
-    skull.setAttribute('aria-label', 'Choose another corpse');
-    skull.title = 'Choose another corpse';
-    skull.innerHTML = '<i class="ph ph-skull" aria-hidden="true"></i>';
-    hint.prepend(skull);
-  };
+  const back = touch() ? 'the skull chooses another' : 'Esc or the skull to choose another';
   if (mode === 'explode-drop') {
-    withSkull(`${what} · ${tap} a tile inside the dashed square to drop it · ${back}`);
+    hint.textContent = `${what} · ${tap} a tile inside the dashed square to drop it · ${back}`;
     return;
   }
   const reach = game.rules.explodeTargetRange ?? 10;
   if (explodeStage() === 'DIRECTED') {
-    withSkull(`${what} · ${tap} an enemy within ${reach} tiles · ${back}`);
+    hint.textContent = `${what} · ${tap} an enemy within ${reach} tiles · ${back}`;
     return;
   }
   const max = game.rules.explodeSplitMax ?? 3;
   const marked = hand.marks.length;
-  withSkull(marked
+  hint.textContent = marked
     ? `${what} · ${marked} of ${max} marked · ${Math.floor(blast / marked)} each${touch() ? '' : ' · X or Enter'}`
-    : `${what} · ${tap} up to ${max} enemies within ${reach} tiles · ${back}`);
-  if (marked) {
-    const go = document.createElement('button');
-    go.type = 'button';
-    go.className = 'go';
-    go.textContent = 'Detonate';
-    hint.append(go);
-    hint.classList.add('has-button');
+    : `${what} · ${tap} up to ${max} enemies within ${reach} tiles · ${back}`;
+}
+
+/**
+ * The corpse dock (corpse-explosion.md §6.3): shown only while a corpse is in hand, Detonate only at
+ * Split with a mark. On touch it takes the Legion selector's place, left of the action buttons; on
+ * desktop it is a row over the command panel's right end. Returns whether it shows.
+ */
+function placeCorpseDock(inHand) {
+  const dock = $('corpse-dock');
+  dock.hidden = !inHand;
+  document.body.classList.toggle('corpse-in-hand', inHand);
+  $('dock-detonate').hidden = !(inHand && explodeStage() === 'SPLIT' && game.explodeHand?.marks.length > 0);
+  if (!inHand || touch()) {
+    dock.style.right = '';
+    dock.style.bottom = '';
+    return inHand;
   }
+  const command = $('command');
+  if (!command.offsetParent) return true;  // the panel is hidden: the dock keeps its stylesheet place
+  // The panel is centred with translateX(-50%): its right edge is half its width past its offsetLeft.
+  const rightEdge = command.offsetLeft + command.offsetWidth / 2;
+  dock.style.right = `${command.offsetParent.clientWidth - rightEdge}px`;
+  dock.style.bottom = `${command.offsetHeight + 16 + 8}px`;
+  return true;
 }
 
 /** Shows the free-look pill while the camera has stopped following the necromancer. */
@@ -564,6 +569,9 @@ export function initPause() {
   $('paused-x').addEventListener('click', cmd.togglePause);
   // The other popups' X does what their own close or cancel does (controls.md §9.6).
   $('corpse-x').addEventListener('click', cmd.explodeBack);
+  // The corpse dock: the skull opens the picker with the hand cleared, as Esc; Detonate fires, as X or Enter.
+  $('dock-skull').addEventListener('click', cmd.explodeBack);
+  $('dock-detonate').addEventListener('click', cmd.detonate);
   $('rise-x').addEventListener('click', closeRiseAs);
   $('leave-x').addEventListener('click', () => closeLeaveConfirm(true));
   // A thumb lost to another app or tab lets go of its button without firing it (§9.3).
