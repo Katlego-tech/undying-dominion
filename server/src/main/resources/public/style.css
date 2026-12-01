@@ -838,6 +838,24 @@ body.phone.touch .corpse-card .blast { font-size: 17px; }
   color: #1c0a02; font: 700 12px var(--ui); cursor: pointer; pointer-events: auto;
 }
 #mode-hint.has-button { pointer-events: auto; }
+/* The skull at the hint's left end opens the corpse picker (corpse-explosion.md §6.2): 28 px, 44 on touch. */
+#mode-hint .pick {
+  display: inline-grid; place-items: center; vertical-align: middle;
+  width: 28px; height: 28px; margin: -6px 6px -6px -8px; padding: 0;
+  border: 0; border-radius: 99px; background: rgb(255 255 255 / 0.08); color: var(--ember);
+  font-size: 16px; line-height: 1; cursor: pointer; pointer-events: auto;
+}
+#mode-hint .pick:hover, #mode-hint .pick:focus-visible { background: rgb(255 255 255 / 0.18); outline: none; }
+body.touch #mode-hint .pick { width: 44px; height: 44px; margin: -14px 4px -14px -10px; font-size: 20px; color: var(--violet); }
+/* The card X takes first: an ember bar down its left, and the caption under its blast. */
+.corpse-card.default { box-shadow: inset 3px 0 0 var(--ember); }
+.corpse-card.strongest.default { box-shadow: inset 3px 0 0 var(--ember), 0 0 16px rgba(251, 146, 60, 0.18); }
+.corpse-card .blast .first {
+  display: block; font: 500 9px/1.2 var(--ui); letter-spacing: 0.06em; text-transform: uppercase; color: var(--hud-dim);
+}
+body.touch .corpse-card.default { box-shadow: inset 3px 0 0 var(--violet); }
+body.touch .corpse-card.strongest.default { box-shadow: inset 3px 0 0 var(--violet), 0 0 16px rgba(167, 139, 250, 0.18); }
+body.phone.touch .corpse-card .blast .first { font-size: 8px; }
 
 /* ---------------------------------------------------------------- the title screen (docs/design/modes.md) */
 

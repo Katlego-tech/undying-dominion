@@ -1,12 +1,12 @@
 import {
   game, TERRAIN, colorOf, renderPos, isMine, myNecromancer, levelledLabel, label, terrainAt, viewport as pageSize,
-  kitOf, aimedAbility, canTarget, blastOf, isElite,
+  kitOf, aimedAbility, canTarget, blastOf, isElite, unitNear, TILE,
 } from './state.js';
 import {
   roleOf, familyOf, FAMILY_COLORS, statusName,
 } from './kits.js';
 
-export const TILE = 28;
+export { TILE };
 
 const TAU = Math.PI * 2;
 const BONE = '#e8e2d0';
@@ -874,13 +874,14 @@ export function createRenderer(canvas, minimap) {
     const type = hand.stored != null ? game.you?.ossuary?.[hand.stored]?.type : hand.type;
     const blast = type ? blastOf(type) : 0;
     const marks = hand.marks;
-    const { tx, ty, inside } = game.pointer;
+    // The unit a click would take (controls.md §10), its ring drawn bright before the click.
+    const caught = hoverCaught((u) => !isMine(u), now);
     for (const u of game.units.values()) {
       if (isMine(u) || Math.max(Math.abs(u.x - from.x), Math.abs(u.y - from.y)) > reach) continue;
       const p = renderPos(u, now);
       const cx = (p.x + 0.5) * TILE, cy = (p.y + 0.5) * TILE + TILE * 0.2;
       const marked = marks.indexOf(u.id);
-      const hovered = inside && u.x === tx && u.y === ty;
+      const hovered = u === caught;
       ctx.strokeStyle = `rgba(${EMBER}, ${marked >= 0 || hovered ? 0.95 : 0.4})`;
       ctx.lineWidth = marked >= 0 || hovered ? 2 : 1.2;
       ctx.setLineDash(marked >= 0 || hovered ? [] : [3, 3]);
@@ -1333,11 +1334,23 @@ export function createRenderer(canvas, minimap) {
         floorRing(u, now);
       }
     } else {
-      for (const u of game.units.values()) {
-        if (u.x === tx && u.y === ty && canTarget(ability, u)) floorRing(u, now);
+      const caught = hoverCaught((u) => canTarget(ability, u), now);
+      if (caught) {
+        // An enemy caught by aim assist gets the ring drawn brighter (controls.md §10).
+        if (ability.target !== 'ALLY') {
+          ctx.strokeStyle = 'rgba(196, 181, 253, 1)';
+          ctx.lineWidth = 2.4;
+        }
+        floorRing(caught, now);
       }
     }
     ctx.restore();
+  }
+
+  /** The unit a click at the mouse would take: none while the pointer is off the field. */
+  function hoverCaught(accept, now) {
+    const { sx, sy, inside } = game.pointer;
+    return inside ? unitNear(sx, sy, accept, now) : null;
   }
 
   function floorRing(unit, now) {
@@ -1467,8 +1480,8 @@ export function createRenderer(canvas, minimap) {
     ctx.drawImage(terrainCanvas, 0, 0);
 
     const necromancer = myNecromancer();
-    const corpseMode = (game.mode === 'raise' || game.mode === 'explode' || game.mode === 'collect') && necromancer;
-    const modeColor = game.mode === 'explode' ? EMBER : game.mode === 'collect' ? '232, 226, 208' : '94, 234, 212';
+    const corpseMode = (game.mode === 'raise' || game.mode === 'explode') && necromancer;
+    const modeColor = game.mode === 'explode' ? EMBER : '94, 234, 212';
     if (corpseMode) drawRaiseRange(necromancer, now, modeColor);
 
     const newestId = game.corpses.reduce((max, c) => Math.max(max, c.id), 0);
@@ -1487,11 +1500,11 @@ export function createRenderer(canvas, minimap) {
         if (canRaise(corpse, necromancer)) drawCorpseLabel(corpse);
       }
     }
-    // Choosing a corpse to blow up or to carry: each one in reach says what it's worth at your stage.
-    if ((game.mode === 'explode' || game.mode === 'collect') && necromancer) {
+    // Choosing a corpse to blow up: each one in reach says what it's worth at your stage.
+    if (game.mode === 'explode' && necromancer) {
       for (const corpse of game.corpses) {
         if (!withinRaiseRange(corpse, necromancer)) continue;
-        drawCorpseLabel(corpse, `${label(corpse.type)} · ${blastOf(corpse.type)}`, game.mode === 'explode' ? `rgb(${EMBER})` : BONE);
+        drawCorpseLabel(corpse, `${label(corpse.type)} · ${blastOf(corpse.type)}`, `rgb(${EMBER})`);
       }
     }
     if (game.mode === 'explode-target' && necromancer) drawExplodeTarget(necromancer, now);

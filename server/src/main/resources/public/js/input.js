@@ -1,5 +1,5 @@
 import {
-  game, unitAtTile, isMine, myNecromancer, playsNecromancer, renderPos, isWalkable, toLayout, layoutRect,
+  game, unitNear, isMine, myNecromancer, playsNecromancer, renderPos, isWalkable, toLayout, layoutRect,
   mySummons, isElite,
 } from './state.js';
 import { TILE } from './render.js';
@@ -167,19 +167,15 @@ export function createInput(canvas, minimap, renderer) {
         return;
       }
       if (game.mode === 'explode-target') {
-        cmd.markAt(tx, ty);
-        return;
-      }
-      if (game.mode === 'collect') {
-        if (cmd.collectAt(tx, ty) && !e.shiftKey) cmd.setMode(null);
+        cmd.markAt(tx, ty, sx, sy);
         return;
       }
       if (game.mode?.startsWith('cast:')) {
-        if (cmd.castAt(tx, ty) && !e.shiftKey) cmd.setMode(null);
+        if (cmd.castAt(tx, ty, sx, sy) && !e.shiftKey) cmd.setMode(null);
         return;
       }
       if (game.mode === 'squad' || game.mode === 'same-kind') {
-        pickGroup(tx, ty);
+        pickGroup(tx, ty, sx, sy);
         return;
       }
       game.drag = { sx0: sx, sy0: sy, sx1: sx, sy1: sy, additive: e.shiftKey };
@@ -197,8 +193,8 @@ export function createInput(canvas, minimap, renderer) {
         return;
       }
       if (game.selection.size === 0) return;
-      const target = unitAtTile(tx, ty);
-      if (target && !isMine(target)) {
+      const target = unitNear(sx, sy, (u) => !isMine(u));
+      if (target) {
         cmd.attack(target);
       } else {
         cmd.moveTo(tx, ty, false);
@@ -230,7 +226,7 @@ export function createInput(canvas, minimap, renderer) {
 
   canvas.addEventListener('dblclick', (e) => {
     updatePointer(e);
-    selectSameTypeOnScreen(unitAtTile(game.pointer.tx, game.pointer.ty));
+    selectSameTypeOnScreen(unitNear(game.pointer.sx, game.pointer.sy, isMine));
   });
 
   /** Your summons whose tile is on screen. */
@@ -249,9 +245,9 @@ export function createInput(canvas, minimap, renderer) {
    * The summon on the tapped tile, or failing that the nearest one touching it, so a big or walking
    * summon (a Skeleton King) is easy to hit with a thumb.
    */
-  function pickGroup(tx, ty) {
-    let unit = unitAtTile(tx, ty);
-    if (!unit || !isMine(unit) || unit.id === game.you?.necromancerId) {
+  function pickGroup(tx, ty, sx, sy) {
+    let unit = unitNear(sx, sy, (u) => isMine(u) && u.id !== game.you?.necromancerId);
+    if (!unit) {
       unit = mySummons()
         .filter((u) => Math.max(Math.abs(u.x - tx), Math.abs(u.y - ty)) <= 1)
         .sort((a, b) => Math.hypot(a.x - tx, a.y - ty) - Math.hypot(b.x - tx, b.y - ty) || a.id - b.id)[0];
@@ -290,8 +286,8 @@ export function createInput(canvas, minimap, renderer) {
     if (!additive) game.selection.clear();
 
     if (Math.abs(sx1 - sx0) < 5 && Math.abs(sy1 - sy0) < 5) {
-      const unit = unitAtTile(game.pointer.tx, game.pointer.ty);
-      if (unit && isMine(unit)) {
+      const unit = unitNear(game.pointer.sx, game.pointer.sy, isMine);
+      if (unit) {
         if (additive && game.selection.has(unit.id)) game.selection.delete(unit.id);
         else game.selection.add(unit.id);
       }
@@ -479,9 +475,8 @@ export function createInput(canvas, minimap, renderer) {
         finishDrag(performance.now());
       } else {
         game.drag = null;
-        const { tx, ty } = tileAt(was.x0, was.y0);
-        const unit = unitAtTile(tx, ty);
-        if (unit && isMine(unit)) {
+        const unit = unitNear(was.x0, was.y0, isMine);
+        if (unit) {
           game.selectedAs = null;
           if (game.selection.has(unit.id)) game.selection.delete(unit.id);
           else game.selection.add(unit.id);
@@ -498,7 +493,8 @@ export function createInput(canvas, minimap, renderer) {
   function tap(sx, sy) {
     const { tx, ty } = tileAt(sx, sy);
     const now = performance.now();
-    const unit = unitAtTile(tx, ty);
+    // Aim assist (controls.md §10): with nothing selected only your own can be picked; else the nearest of any.
+    const unit = unitNear(sx, sy, game.selection.size ? () => true : isMine);
     const double = lastTap && now - lastTap.at < DOUBLE_TAP_MS && unit && lastTap.unitId === unit.id;
     lastTap = { at: now, unitId: unit?.id ?? null };
 
@@ -520,19 +516,15 @@ export function createInput(canvas, minimap, renderer) {
       return;
     }
     if (game.mode === 'explode-target') {
-      cmd.markAt(tx, ty);
-      return;
-    }
-    if (game.mode === 'collect') {
-      if (cmd.collectAt(tx, ty)) cmd.setMode(null);
+      cmd.markAt(tx, ty, sx, sy);
       return;
     }
     if (game.mode?.startsWith('cast:')) {
-      if (cmd.castAt(tx, ty)) cmd.setMode(null);
+      if (cmd.castAt(tx, ty, sx, sy)) cmd.setMode(null);
       return;
     }
     if (game.mode === 'squad' || game.mode === 'same-kind') {
-      pickGroup(tx, ty);
+      pickGroup(tx, ty, sx, sy);
       return;
     }
     if (unit && isMine(unit)) {
@@ -616,6 +608,7 @@ export function createInput(canvas, minimap, renderer) {
   // On touch the hint is the way back: from Corpse Explosion's target to its picker, or out of a mode.
   document.getElementById('mode-hint').addEventListener('click', (e) => {
     if (e.target.closest('.go')) cmd.detonate();
+    else if (e.target.closest('.pick')) cmd.explodeBack();  // the skull: the picker, hand cleared, as Esc
     else if (game.mode?.startsWith('explode')) cmd.explodeBack();
     else cmd.setMode(null);
   });

@@ -1,7 +1,7 @@
 // Every order the player can give, used by the keyboard, the mouse and the command bar alike.
 
 import {
-  game, selectedUnits, myNecromancer, corpseNear, isMine, unitAtTile, canTarget, aimedAbility, explodeStage,
+  game, selectedUnits, myNecromancer, corpseNear, isMine, unitNear, canTarget, aimedAbility, explodeStage,
   mySummons, isElite,
 } from './state.js';
 import { notice, showModeHint } from './hud.js';
@@ -160,7 +160,11 @@ export function raiseAt(x, y) {
 
 // ---------------------------------------------------------------- Corpse Explosion (docs/design/corpse-explosion.md)
 
-/** X: opens the corpse picker (the stored corpses, and any on the field in reach). X again closes it. */
+/**
+ * X: the weakest stored corpse in hand, straight to its target step; with an empty ossuary, the step of
+ * picking a corpse on the field. The skull or Esc opens the picker for any other (corpse-explosion.md §6.2).
+ * X again closes it.
+ */
 export function beginExplode() {
   if (!myNecromancer()) {
     notice('The dead cannot detonate the dead.', true);
@@ -171,7 +175,21 @@ export function beginExplode() {
     return;
   }
   game.explodeHand = null;
-  setMode(game.mode?.startsWith('explode') ? null : 'explode');
+  if (game.mode?.startsWith('explode')) {
+    setMode(null);
+    return;
+  }
+  const weakest = weakestStored();
+  if (weakest < 0) setMode('explode');
+  else pickStored(weakest);
+}
+
+/** The ossuary index X takes first: the lowest blast, ties to the lowest index; -1 when it is empty. */
+export function weakestStored() {
+  const ossuary = game.you?.ossuary ?? [];
+  let weakest = -1;
+  ossuary.forEach((c, i) => { if (weakest < 0 || c.blast < ossuary[weakest].blast) weakest = i; });
+  return weakest;
 }
 
 /** A stored corpse chosen in the picker: at Burst it's dropped on a tile; later, it strikes from you. */
@@ -211,10 +229,11 @@ export function dropAt(x, y) {
  * The target step: at Directed the enemy here takes the blast at once; at Split it's marked (or
  * unmarked), and the blast goes off when the last mark is placed or on Detonate.
  */
-export function markAt(x, y) {
+export function markAt(x, y, sx, sy) {
   const hand = game.explodeHand;
   if (!hand) return;
-  const unit = unitAtTile(x, y);
+  // Aim assist (controls.md §10): the enemy nearest where the pointer is, drawn or real.
+  const unit = unitNear(sx, sy, (u) => !isMine(u));
   if (!unit || isMine(unit)) {
     notice('Choose who the corpse explodes at.', true);
     return;
@@ -255,24 +274,16 @@ export function explodeBack() {
   }
 }
 
-/** B: then a corpse within raising range goes into the ossuary. */
+/**
+ * B: one press. The server takes the strongest corpse within raising range, and with the ossuary full
+ * throws out the weakest held for it (corpse-explosion.md §6.1).
+ */
 export function beginCollect() {
   if (!myNecromancer()) {
     notice('The dead cannot carry the dead.', true);
     return;
   }
-  setMode(game.mode === 'collect' ? null : 'collect');
-}
-
-/** Collects the corpse on or next to this tile. Returns whether there was one. */
-export function collectAt(x, y) {
-  const corpse = corpseNear(x, y);
-  if (!corpse) {
-    notice('There is no corpse there.', true);
-    return false;
-  }
-  game.send({ command: 'collect', corpse: corpse.id });
-  return true;
+  game.send({ command: 'collect' });
 }
 
 export function beginAttackMove() {
@@ -409,8 +420,11 @@ function castAbility(ability) {
   else game.send({ command: 'cast', ability: ability.id });
 }
 
-/** Casts the aimed ability at this tile, or at the unit on it. Returns whether it was cast. */
-export function castAt(tx, ty) {
+/**
+ * Casts the aimed ability at this tile, or at the unit the pointer at screen (sx, sy) catches (controls.md
+ * §10). Returns whether it was cast.
+ */
+export function castAt(tx, ty, sx, sy) {
   const ability = aimedAbility();
   if (!ability) return false;
   if (ability.target === 'TILE') {
@@ -418,7 +432,7 @@ export function castAt(tx, ty) {
     marker(tx, ty, true);
     return true;
   }
-  const unit = unitAtTile(tx, ty);
+  const unit = unitNear(sx, sy, (u) => canTarget(ability, u));
   if (!canTarget(ability, unit)) {
     notice(`${ability.label} needs ${NEEDS[ability.target]}.`, true);
     return false;
