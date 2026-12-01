@@ -385,10 +385,11 @@ function applyState(message, now) {
       });
       // Elements (elements.md §6): ice and wind land as a small area; a strike the target can't take says so.
       const element = game.unitTypes[attacker?.type]?.element ?? 'PHYSICAL';
-      if (distance > 1 && (element === 'ICE' || element === 'WIND')) {
+      // The server splashes radius 1 at any range, so an adjacent strike shows it too.
+      if (element === 'ICE' || element === 'WIND') {
         game.effects.push({ kind: 'splash', x: e.x2, y: e.y2, element, attackerType: attacker?.type, t0: now + travel * 0.8, duration: 520 });
       }
-      const target = [...units.values()].find((u) => u.x === e.x2 && u.y === e.y2);
+      const target = units.get(e.b) ?? before.get(e.b);
       if (target && takesNothingFrom(target, element)) {
         game.effects.push({ kind: 'immune', x: e.x2, y: e.y2, element, t0: now + travel * 0.8, duration: 1100 });
       }

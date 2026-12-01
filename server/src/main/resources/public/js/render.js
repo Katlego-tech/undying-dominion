@@ -763,7 +763,9 @@ export function createRenderer(canvas, minimap) {
    * instead; INTANGIBLE is a hollow bone ring, on every unit (elements.md §6).
    */
   function drawPips(unit, cx, y) {
-    const pips = (unit.statuses ?? []).filter((s) => s.id !== 'stealthed').slice(0, 5);
+    // INTANGIBLE first, so the cut to five pips never hides it (elements.md: it shows on every unit).
+    const pips = (unit.statuses ?? []).filter((s) => s.id !== 'stealthed')
+      .sort((p, q) => (q.id === 'intangible') - (p.id === 'intangible')).slice(0, 5);
     pips.forEach((s, i) => {
       const px = cx - ((pips.length - 1) * 6) / 2 + i * 6;
       ctx.fillStyle = 'rgba(0, 0, 0, 0.8)';
