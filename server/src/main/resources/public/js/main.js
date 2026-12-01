@@ -4,7 +4,7 @@ import {
 import { createRenderer, TILE } from './render.js';
 import { createInput } from './input.js';
 import {
-  initHud, updateHud, notice, saveReply, showStory, initStory, initPause, initRiseAs, initMatch, matchNotice, lobbyError, offerLeave,
+  initHud, updateHud, notice, saveReply, showStory, initStory, initFinale, initPause, initRiseAs, initMatch, matchNotice, lobbyError, offerLeave,
 } from './hud.js';
 import {
   initPicker, showPicker, chosenKit, closeRiseAs, risingAs,
@@ -295,6 +295,7 @@ function welcome(message) {
   initHud();
   if (!nextChapter) {
     initStory();
+    initFinale(leaveToTitle);
     initPause();
     initRiseAs();
     initMatch(leaveToTitle);

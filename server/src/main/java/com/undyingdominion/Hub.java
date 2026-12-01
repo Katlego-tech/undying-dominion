@@ -128,7 +128,7 @@ public final class Hub implements Gateway.Router {
             } catch (IllegalArgumentException e) {
                 throw new ProtocolException(e.getMessage());
             }
-            if (!resumed.save().campaignTitle().equals(campaign.title())) {
+            if (arcTitled(resumed.save().campaignTitle()) == null) {
                 throw new ProtocolException("\"" + save + "\" is from another campaign.");
             }
             story = resumed.director();
@@ -257,10 +257,12 @@ public final class Hub implements Gateway.Router {
         } else {
             JSONArray saves = new JSONArray();
             for (SaveSummary s : dao.list()) {
-                if (!s.campaignTitle().equals(campaign.title())) continue;
-                int chapter = Math.max(1, Math.min(s.chapter(), campaign.chapters().size()));
-                saves.put(new JSONObject().put("name", s.name()).put("chapter", s.chapter())
-                        .put("chapterTitle", campaign.chapters().get(chapter - 1).title())
+                // A save from a later arc this campaign moved on to is listed too, named from its own arc.
+                Campaign arc = arcTitled(s.campaignTitle());
+                if (arc == null) continue;
+                int chapter = Math.max(1, Math.min(s.chapter(), arc.chapters().size()));
+                saves.put(new JSONObject().put("name", s.name()).put("campaign", arc.title()).put("chapter", s.chapter())
+                        .put("chapterTitle", arc.chapters().get(chapter - 1).title())
                         .put("savedAt", s.savedAt().toString()));
             }
             modes.put(new JSONObject().put("id", "campaign").put("open", true).put("title", campaign.title())
@@ -269,6 +271,14 @@ public final class Hub implements Gateway.Router {
         modes.put(match == null ? new JSONObject().put("id", "match").put("open", false).put("reason", MATCHES_OFF)
                 : match.modeEntry());
         return new JSONObject().put("modes", modes);
+    }
+
+    /** This server's campaign or one of the arcs after it, by title; null when none is called that. */
+    private Campaign arcTitled(String title) {
+        for (Campaign arc = campaign; arc != null; arc = arc.next()) {
+            if (arc.title().equals(title)) return arc;
+        }
+        return null;
     }
 
     public void close() {

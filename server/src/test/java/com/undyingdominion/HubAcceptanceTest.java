@@ -344,7 +344,52 @@ class HubAcceptanceTest {
         assertEquals(1, dominion.hub().worlds().size(), "the free-for-all alone");
     }
 
+    @Test
+    void aSaveMadeInTheNextArcIsListedAndContinuesInTheNextArc() throws Exception {
+        Path arcs = copyTheArcs();
+        dominion = raise("-p", "0", "--no-wild", "--no-beacon", "--grace", "0", "--db", dir.resolve("saves.db").toString(),
+                "--campaign-folder", arcs.resolve("first").toString());
+        TestSocket lin = join(new JSONObject().put("command", "join").put("name", "Lin").put("mode", "campaign"));
+        lin.awaitState(m -> m.has("story") && !m.getJSONObject("you").isNull("necromancerId"));
+        com.undyingdominion.net.GameServer world = dominion.hub().campaignWorlds().get(0);
+        com.undyingdominion.story.StoryDirector story = dominion.hub().storyOf(world);
+        world.runOnLoop(() -> story.jumpTo(2));
+        lin.awaitState(m -> m.getJSONObject("story").getInt("chapter") == 2);
+        world.runOnLoop(() -> world.engine().getUnits().stream()
+                .filter(u -> u.getType().name().equals("ARC_WARDEN"))
+                .forEach(u -> u.takeDamage(10_000, com.undyingdominion.game.Unit.NEUTRAL + 1)));
+        lin.awaitType("story", m -> m.getString("kind").equals("finale"));
+
+        lin.send(new JSONObject().put("command", "next-arc"));
+        lin.awaitNotice("Autosaved: chapter 1, The Road.");
+        lin.send(new JSONObject().put("command", "leave"));
+        await("the world closed", () -> dominion.hub().campaignWorlds().isEmpty());
+
+        JSONObject mode = campaignMode();
+        assertEquals("A First Arc", mode.getString("title"), "a new campaign still starts at the first arc");
+        JSONObject save = mode.getJSONArray("saves").getJSONObject(0);
+        assertEquals("Lin-auto", save.getString("name"));
+        assertEquals("A Second Arc", save.getString("campaign"), "the save is the next arc's");
+        assertEquals("The Road", save.getString("chapterTitle"), "its chapter, named from the next arc");
+
+        TestSocket back = join(new JSONObject().put("command", "join").put("name", "Lin").put("mode", "campaign").put("save", "Lin-auto"));
+        back.awaitNotice("Resumed \"Lin-auto\": chapter 1, The Road. You are Lin. Press P to carry on.");
+        assertEquals("A Second Arc", back.awaitState(m -> m.has("story")).getJSONObject("story").getString("campaign"));
+    }
+
     // --- helpers ---
+
+    /** Both arcs of the {@code campaigns/arcs} fixture, side by side in {@code dir/arcs}. */
+    private Path copyTheArcs() throws Exception {
+        Path source = Path.of(getClass().getResource("/campaigns/arcs/first/campaign.json").toURI()).getParent().getParent();
+        Path arcs = dir.resolve("arcs");
+        for (String file : List.of("first/campaign.json", "first/maps/yard.properties",
+                "second/campaign.json", "second/maps/yard.properties", "second/maps/hall.properties")) {
+            Files.createDirectories(arcs.resolve(file).getParent());
+            Files.copy(source.resolve(file), arcs.resolve(file));
+        }
+        return arcs;
+    }
 
     private Dominion hub(String... extra) throws Exception {
         List<String> args = new ArrayList<>(List.of("-p", "0", "--no-wild", "--no-beacon", "--grace", "0",

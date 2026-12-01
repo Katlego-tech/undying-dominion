@@ -534,7 +534,6 @@ export function saveReply(text) {
 const STORY_KICKERS = {
   briefing: (m) => `${m.campaign} · Chapter ${m.chapter} of ${m.chapters}`,
   victory: (m) => `Chapter ${m.chapter} complete · the story continues in a moment`,
-  finale: () => 'The end of the arc',
   defeat: (m) => `Chapter ${m.chapter} · failed`,
 };
 
@@ -555,6 +554,10 @@ export function showStory(message) {
     box.hidden = false;
     clearTimeout(sayTimer);
     sayTimer = setTimeout(() => { box.hidden = true; }, 5500 + message.lines.join(' ').length * 35);
+    return;
+  }
+  if (message.kind === 'finale') {
+    showFinale(message);
     return;
   }
   $('story-kicker').textContent = (STORY_KICKERS[message.kind] ?? (() => ''))(message);
@@ -589,7 +592,8 @@ export function initStory() {
   $('t-intro').addEventListener('click', foldIntro);
   $('t-tracker').addEventListener('click', () => {
     const story = game.story;
-    if (story) announce(goalProgress(story), { lead: story.outcome === 'WON' ? 'Chapter complete' : story.objective });
+    if (story?.arcWon) reopenFinale();
+    else if (story) announce(goalProgress(story), { lead: story.outcome === 'WON' ? 'Chapter complete' : story.objective });
   });
   window.addEventListener('keydown', (e) => {
     if (!$('story').hidden && (e.key === 'Enter' || e.key === 'Escape' || e.key === ' ')) {
@@ -599,12 +603,95 @@ export function initStory() {
   });
 }
 
+// ---------------------------------------------------------------- the finale (modes.md §12)
+
+/** "Arc 2" out of "…, Arc 2: Summer Capital"; a title that names no arc number is shown whole. */
+function arcName(title) {
+  return title.match(/\bArc \d+/)?.[0] ?? title;
+}
+
+/** The last finale shown, so the card can open again; and whether this page has shown one yet. */
+let lastFinale = null;
+let finaleShown = false;
+
+/**
+ * Opens the finale card again while the arc stands won: the last one shown, or, after a reload or a
+ * reconnect, one built from the story status (its victory lines are not in the status).
+ */
+function reopenFinale() {
+  const story = game.story;
+  if (!story?.arcWon || !$('finale').hidden) return;
+  const same = lastFinale && lastFinale.campaign === story.campaign;
+  showFinale(same ? lastFinale : {
+    campaign: story.campaign, chapters: story.chapters, lines: [], next: story.next ?? null,
+  });
+}
+
+/** Shows the arc's end: its last victory lines, then the next arc and the way on, when there is one. */
+function showFinale(message) {
+  lastFinale = message;
+  finaleShown = true;
+  const next = message.next ?? null;
+  $('finale-kicker').textContent = `${arcName(message.campaign)} complete · ${message.chapters} of ${message.chapters} chapters`;
+  $('finale-lines').replaceChildren(...message.lines.map((line) => {
+    const p = document.createElement('p');
+    p.textContent = line;
+    return p;
+  }));
+  $('finale-next').hidden = !next;
+  $('finale-go').hidden = !next;
+  if (next) {
+    const about = [`${next.chapters} chapter${next.chapters === 1 ? '' : 's'}`];
+    if (next.startLevel) about.unshift(`Starts at level ${next.startLevel}`);
+    $('finale-next-title').textContent = arcName(next.title);
+    $('finale-next-title').title = next.title;
+    $('finale-next-about').textContent = about.join(' · ');
+    $('finale-go-label').textContent = `Continue to ${arcName(next.title)}`;
+  }
+  // Only a hub has a title screen to go back to (modes.md §11.6).
+  $('finale-leave').hidden = !leaveOffered;
+  $('finale').hidden = false;
+  storyKind = 'finale';
+  document.body.classList.add('reading');
+  game.send({ command: 'reading', open: true });
+  (next ? $('finale-go') : $('finale-x')).focus({ preventScroll: true });
+}
+
+/** Closes the finale: the X leaves the player in the won world, where pause still has Leave to title. */
+function closeFinale() {
+  if ($('finale').hidden) return;
+  $('finale').hidden = true;
+  document.body.classList.remove('reading');
+  game.send({ command: 'reading', open: false });
+}
+
+/** {@code onLeave} is Back to title, as Leave to title in the pause menu. */
+export function initFinale(onLeave) {
+  $('finale-x').addEventListener('click', closeFinale);
+  $('objective-next').addEventListener('click', reopenFinale);
+  $('finale-go').addEventListener('click', () => {
+    // The next arc's first chapter opens with its own briefing.
+    cmd.nextArc();
+    closeFinale();
+  });
+  $('finale-leave').addEventListener('click', onLeave);
+  window.addEventListener('keydown', (e) => {
+    if (!$('finale').hidden && e.key === 'Escape') {
+      e.preventDefault();
+      closeFinale();
+    }
+  });
+}
+
 function updateObjective() {
   const story = game.story;
   $('objective').hidden = !story;
   if (!story) return;
   $('objective-chapter').textContent = `Chapter ${story.chapter}/${story.chapters} · ${story.title}`;
-  $('objective-text').textContent = story.outcome === 'WON' ? 'Chapter complete' : story.objective;
+  $('objective-text').textContent = story.arcWon ? 'Arc complete' : story.outcome === 'WON' ? 'Chapter complete' : story.objective;
+  $('objective-next').hidden = !story.arcWon;
+  // A won arc found on arrival (a reload, a reconnect) opens its finale once, as winning it did.
+  if (story.arcWon && !finaleShown && $('story').hidden) reopenFinale();
   const marked = story.stragglers?.length ? ' · marked on the minimap' : '';
   $('objective-progress').textContent = story.progress + marked;
 }
@@ -704,7 +791,7 @@ function updateTracker() {
   $('t-ring').style.setProperty('--pct', `${goal.of ? Math.min(100, (goal.done / goal.of) * 100) : 0}%`);
   const frac = $('t-frac');
   if (won) {
-    frac.textContent = 'Chapter complete';
+    frac.textContent = story.arcWon ? 'Arc complete' : 'Chapter complete';
   } else if (survive) {
     frac.textContent = '';
   } else {
@@ -715,7 +802,7 @@ function updateTracker() {
   const time = won ? null : survive ? goal.of - goal.done : story.timeLeft;
   $('t-clock').hidden = time == null;
   $('t-clock').textContent = time == null ? '' : clock(Math.max(0, time));
-  tracker.setAttribute('aria-label', won ? 'Chapter complete'
+  tracker.setAttribute('aria-label', story.arcWon ? 'Arc complete. Tap to see what comes next.' : won ? 'Chapter complete'
     : `Objective: ${goalProgress(story)}. Tap to read it again.`);
 }
 
@@ -1221,6 +1308,7 @@ let leaveOffered = false;
 /** Offers the match bar's Leave (on a hub), shown while the match runs or is in sudden death. */
 export function offerLeave(offered) {
   leaveOffered = offered;
+  $('finale-leave').hidden = !offered;
   const phase = game.match?.phase;
   $('mb-leave').hidden = !offered || !(phase === 'running' || phase === 'sudden-death');
 }

@@ -83,6 +83,10 @@ public class GameServer {
     private volatile JSONObject pause;
     private static final int HOST = -1;
     private volatile SaveHandler saveHandler;
+    /** A campaign's move on to its next arc: null when it moved on, else the refusal. Null outside a campaign. */
+    private volatile Supplier<String> nextArcHandler;
+    /** The refusal of {@code next-arc} in a world with no story to continue (docs/design/modes.md §12.2). */
+    static final String NO_NEXT_ARC = "There is no next arc";
     /** True while a resumed game waits for its first join. */
     private volatile boolean held;
     /** What the last engine swap queued for each player, for a second swap before it lands. Under the seats lock. */
@@ -256,6 +260,11 @@ public class GameServer {
     /** Who answers players' save requests. Without one, save is an unsupported command. */
     public void setSaveHandler(SaveHandler handler) {
         this.saveHandler = handler;
+    }
+
+    /** Who answers a player's {@code next-arc}, on the loop: null when it moved on, else the refusal. */
+    public void setNextArcHandler(Supplier<String> handler) {
+        this.nextArcHandler = handler;
     }
 
     /** Story progress included in every player's state, or null outside a campaign. */
@@ -514,6 +523,16 @@ public class GameServer {
                 String name = message.optString("name", null);
                 boolean force = message.optBoolean("force", false);
                 afterStepTasks.add(() -> handler.save(playerId, name, force));
+            } else if ("next-arc".equals(command)) {
+                Supplier<String> handler = nextArcHandler;
+                if (handler == null) throw new ProtocolException(NO_NEXT_ARC);
+                runOnLoop(() -> {
+                    String refusal = handler.get();
+                    if (refusal != null) {
+                        refused(connection, command, refusal);
+                        connection.send(SnapshotWriter.error(refusal));
+                    }
+                });
             } else if ("leave".equals(command)) {
                 // Leave to title: the seat goes now, not after the rejoin grace (docs/design/modes.md).
                 if (seats.remove(playerId)) log.info("{} left for the title screen", connection.getName());

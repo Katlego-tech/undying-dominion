@@ -12,7 +12,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
@@ -30,8 +32,11 @@ public final class SaveService {
     private final GameServer server;
     private final StoryDirector story;
     private final SaveDao dao;
-    /** Of the files this game was loaded from, so a save can tell if they change before it is resumed. */
-    private final String fingerprint;
+    /**
+     * Of the files each arc of this game was loaded from, so a save can tell if they change before it is
+     * resumed: the arc started with and every arc after it, any of which the game may move on to.
+     */
+    private final Map<Campaign, String> fingerprints = new IdentityHashMap<>();
     /** The saves being written right now, each on its own thread. */
     private final Set<Thread> writing = ConcurrentHashMap.newKeySet();
 
@@ -41,7 +46,9 @@ public final class SaveService {
         this.story = story;
         this.dao = dao;
         try {
-            this.fingerprint = story == null ? null : CampaignFingerprint.of(story.campaign());
+            for (Campaign arc = story == null ? null : story.campaign(); arc != null; arc = arc.next()) {
+                fingerprints.put(arc, CampaignFingerprint.of(arc));
+            }
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
@@ -70,8 +77,10 @@ public final class SaveService {
 
     /** Loop thread, rules already checked: captures the world and writes it off the loop. */
     private void write(String name, boolean force, Consumer<String> reply) {
+        // The arc being played now, which after a move on to the next arc is that one (modes.md §12.2).
+        Campaign campaign = story.campaign();
         SaveGame save = new SaveGame(SaveGame.FORMAT, name, Instant.now(),
-                story.campaign().folder().toAbsolutePath().toString(), story.campaign().title(), fingerprint,
+                campaign.folder().toAbsolutePath().toString(), campaign.title(), fingerprints.get(campaign),
                 RandomState.of(story.random()), story.capture(), server.engine().capture());
         String saved = "Saved \"" + name + "\": chapter " + story.chapterNumber() + ", " + story.current().title() + ".";
 

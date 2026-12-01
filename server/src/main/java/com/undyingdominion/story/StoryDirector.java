@@ -21,7 +21,9 @@ import java.util.function.IntConsumer;
 /**
  * Plays a campaign on a server: one chapter at a time, telling the story as it goes. Briefs players as
  * they arrive, passes on what the chapter's triggers say, and when a chapter is won, moves everyone
- * on to the next map. A chapter that is lost starts again.
+ * on to the next map. A chapter that is lost starts again. When the last chapter is won and the campaign
+ * names a next arc, a player's {@code next-arc} swaps that arc in and begins its first chapter
+ * (docs/design/modes.md §12).
  */
 public class StoryDirector {
 
@@ -29,7 +31,12 @@ public class StoryDirector {
     private int secondsBetweenChapters = 10;
     private static final int SECONDS_BEFORE_RETRY = 6;
 
-    private final Campaign campaign;
+    /** Refusals of {@code next-arc}, as the player reads them (docs/design/modes.md §12.2). */
+    public static final String NO_NEXT_ARC = "There is no next arc";
+    public static final String ARC_NOT_FINISHED = "The arc isn't finished";
+
+    /** The arc being played: the one started with, until {@link #nextArc} moves on. Written on the loop thread. */
+    private volatile Campaign campaign;
     private final Random random;
     private GameServer server;
 
@@ -80,7 +87,12 @@ public class StoryDirector {
     public void attach(GameServer server) {
         this.server = server;
         server.addTickListener(engine -> update());
-        server.addJoinListener(playerId -> server.sendTo(playerId, message("briefing", current().briefing())));
+        server.addJoinListener(playerId -> {
+            server.sendTo(playerId, message("briefing", current().briefing()));
+            // A won arc, resumed or joined late, still offers its way on.
+            if (arcWon()) server.sendTo(playerId, message("finale", current().victory()));
+        });
+        server.setNextArcHandler(this::nextArc);
         publishStatus();
         log.info(openingLine());
     }
@@ -125,7 +137,7 @@ public class StoryDirector {
         if (!lines.isEmpty()) server.broadcast(message("say", lines));
 
         if (before == ChapterRun.Outcome.PLAYING && now == ChapterRun.Outcome.WON) {
-            boolean last = index == campaign.chapters().size() - 1;
+            boolean last = isLastChapter();
             log.info("Chapter {} won: {}", chapterNumber(), current().title());
             server.broadcast(message(last ? "finale" : "victory", current().victory()));
             if (!last) {
@@ -139,6 +151,30 @@ public class StoryDirector {
             moveOnAtTick = engine.getTick() + (long) SECONDS_BEFORE_RETRY * engine.getRules().ticksPerSecond();
         }
         publishStatus();
+    }
+
+    /**
+     * A player's Continue on the finale: swaps in the next arc and begins its first chapter, which sets
+     * its start level and locks as any chapter start does. Returns null when it moved on, or the refusal.
+     * Game loop thread.
+     */
+    public String nextArc() {
+        Campaign next = campaign.next();
+        if (next == null) return NO_NEXT_ARC;
+        if (!arcWon()) return ARC_NOT_FINISHED;
+        log.info("Campaign \"{}\" won; on to \"{}\"", campaign.title(), next.title());
+        campaign = next;
+        begin(0);
+        return null;
+    }
+
+    private boolean isLastChapter() {
+        return index == campaign.chapters().size() - 1;
+    }
+
+    /** The last chapter is won: the finale is showing. */
+    private boolean arcWon() {
+        return isLastChapter() && run != null && run.outcome() == ChapterRun.Outcome.WON;
     }
 
     private void begin(int chapterIndex) {
@@ -177,7 +213,7 @@ public class StoryDirector {
     }
 
     private void publishStatus() {
-        server.setStory(putGoal(new JSONObject(), run)
+        server.setStory(putFinale(putGoal(new JSONObject(), run)
                 .put("campaign", campaign.title())
                 .put("chapter", chapterNumber())
                 .put("chapters", campaign.chapters().size())
@@ -186,7 +222,16 @@ public class StoryDirector {
                 .put("objective", current().objective().text())
                 .put("progress", run.progress())
                 .put("outcome", run.outcome().name())
-                .put("stragglers", stragglers()));
+                .put("stragglers", stragglers())));
+    }
+
+    /**
+     * The status's finale part: {@code arcWon} and the next arc, while the last chapter stands won, so a
+     * player who closed the finale card, reloaded or reconnected can open it again (modes.md §12.2).
+     */
+    private JSONObject putFinale(JSONObject story) {
+        if (!arcWon()) return story;
+        return story.put("arcWon", true).putOpt("next", nextArcJson(campaign));
     }
 
     /**
@@ -210,7 +255,7 @@ public class StoryDirector {
 
     private String message(String kind, List<String> lines) {
         Chapter chapter = current();
-        return new JSONObject()
+        JSONObject message = new JSONObject()
                 .put("type", "story")
                 .put("kind", kind)
                 .put("campaign", campaign.title())
@@ -219,8 +264,21 @@ public class StoryDirector {
                 .put("title", chapter.title())
                 .put("source", chapter.source())
                 .put("objective", chapter.objective().text())
-                .put("lines", new JSONArray(lines))
-                .toString();
+                .put("lines", new JSONArray(lines));
+        JSONObject next = nextArcJson(campaign);
+        if (kind.equals("finale") && next != null) message.put("next", next);
+        return message.toString();
+    }
+
+    /** The arc after {@code arc} as the finale shows it, {@code {title, chapters, startLevel?}}; null when none. */
+    private static JSONObject nextArcJson(Campaign arc) {
+        Campaign next = arc.next();
+        if (next == null) return null;
+        JSONObject json = new JSONObject().put("title", next.title()).put("chapters", next.chapters().size());
+        int startLevel = next.chapters().get(0).startLevel();
+        // Resolved forward from 1, so a first chapter that names no level reads 1: no start level to show.
+        if (startLevel > 1) json.put("startLevel", startLevel);
+        return json;
     }
 
     /** Jumps straight to a chapter, counting from 1. Must run on the game loop thread. */
