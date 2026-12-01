@@ -1,7 +1,10 @@
 package com.undyingdominion.game;
 
+import com.undyingdominion.net.SnapshotWriter;
 import com.undyingdominion.world.GameMap;
 import com.undyingdominion.world.Position;
+import org.json.JSONArray;
+import org.json.JSONObject;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -245,6 +248,66 @@ class SidesTest {
         assertTrue(engine.getTraps().isEmpty());
     }
 
+    // #7
+    @Test
+    void teamMatesShareSight() {
+        Player vel = join("Vel", "SEER", TEAM, 3, 3);
+        Player umbra = join("Umbra", "SHADE", TEAM, 25, 25);
+        Player cato = join("Cato", "SHADE", 0, 25, 3);
+
+        // A team-mate's units are your eyes: Vel sees round Umbra, across the map; Cato, alone, doesn't.
+        Position byUmbra = new Position(24, 24);
+        assertTrue(engine.sightOf(vel).sees(byUmbra), "a team-mate's units uncover tiles for you");
+        assertFalse(engine.sightOf(cato).sees(byUmbra), "not for an enemy");
+
+        // Vel's Foresight is Umbra's too.
+        Position foreseen = new Position(13, 13);
+        assertFalse(engine.sightOf(umbra).sees(foreseen), "nobody on the team sees it yet");
+        cast(vel, "foresight", null, foreseen);
+        assertTrue(engine.sightOf(umbra).sees(foreseen), "a team-mate's reveal uncovers tiles for you");
+        assertFalse(engine.sightOf(cato).sees(foreseen));
+
+        // A stealthed team-mate stays on your screen; an enemy beside it but not next to it loses it.
+        Unit catoSkeleton = engine.spawn(UnitType.SKELETON_WARRIOR, cato.getId(), new Position(21, 25));
+        cast(umbra, "stealth");
+        assertTrue(unit(umbra).has(Status.STEALTHED));
+        assertTrue(engine.sightOf(cato).sees(unit(umbra).getPosition()), "Cato's skeleton sees the tile");
+        assertFalse(engine.sightOf(cato).shows(unit(umbra)), "stealth hides Umbra from the enemy");
+        assertTrue(engine.sightOf(vel).shows(unit(umbra)), "and never from a team-mate");
+        engine.place(catoSkeleton, new Position(2, 27));
+
+        // Umbra's Shadow Sight (radius 4) uncovers a stealthed enemy for Vel, whose Seer can't see through stealth.
+        engine.place(unit(cato), new Position(25, 22));
+        cast(cato, "stealth");
+        assertTrue(unit(cato).has(Status.STEALTHED));
+        assertTrue(engine.sightOf(umbra).shows(unit(cato)), "Umbra's Shadow Sight finds Cato");
+        assertTrue(engine.sightOf(vel).shows(unit(cato)), "and finds him for the whole team");
+    }
+
+    // #8
+    @Test
+    void teamMatesSeeEachOthersTrapsAndStatuses() {
+        Player vel = join("Vel", "SEER", TEAM, 2, 2);
+        Player bryn = join("Bryn", "SEER", TEAM, 2, 27);
+        Player cato = join("Cato", "SEER", 0, 27, 2);
+        Unit warden = engine.spawn(UnitType.GRAVE_WARDEN, bryn.getId(), new Position(15, 15));
+        engine.submit(new Command.SetTrap(bryn.getId(), List.of(warden.getId())));
+        pass(engine.getRules().trapSetTicks() + 2);
+        assertEquals(1, engine.getTraps().size());
+        Trap trap = engine.getTraps().iterator().next();
+        engine.place(warden, new Position(20, 25));
+        Unit catoEye = engine.spawn(UnitType.SKELETON_WARRIOR, cato.getId(), new Position(20, 21));
+        engine.applyStatus(warden, Status.REGEN, 5, engine.getTick() + 100, warden);
+
+        JSONObject velState = state(vel);
+        JSONObject catoState = state(cato);
+        assertTrue(traps(velState).contains(trap.id()), "a team-mate's trap is known to you");
+        assertFalse(traps(catoState).contains(trap.id()), "not to an enemy who hasn't found it");
+        assertTrue(statusesOf(velState, warden).contains("regen"), "you see a team-mate's Regen");
+        assertTrue(catoEye.isAlive());
+        assertEquals(List.of(), statusesOf(catoState, warden), "an enemy sees the unit but not its Regen");
+    }
+
     // #9
     @Test
     void teamMatesCantCommandEachOther() {
@@ -296,6 +359,27 @@ class SidesTest {
     private void cast(Player player, String ability, Unit target, Position tile) {
         engine.submit(new Command.Cast(player.getId(), ability, target == null ? null : target.getId(), tile));
         engine.tick();
+    }
+
+    private JSONObject state(Player player) {
+        return new JSONObject(SnapshotWriter.state(engine, player, SnapshotWriter.scoreboard(engine)));
+    }
+
+    private static List<Integer> traps(JSONObject state) {
+        JSONArray traps = state.getJSONArray("traps");
+        return java.util.stream.IntStream.range(0, traps.length()).mapToObj(i -> traps.getJSONObject(i).getInt("id")).toList();
+    }
+
+    /** The status ids listed on {@code unit} in this state; fails when the unit isn't listed at all. */
+    private static List<String> statusesOf(JSONObject state, Unit unit) {
+        JSONArray units = state.getJSONArray("units");
+        for (int i = 0; i < units.length(); i++) {
+            JSONObject json = units.getJSONObject(i);
+            if (json.getInt("id") != unit.getId()) continue;
+            JSONArray statuses = json.getJSONArray("statuses");
+            return java.util.stream.IntStream.range(0, statuses.length()).mapToObj(j -> statuses.getJSONObject(j).getString("id")).toList();
+        }
+        throw new AssertionError("unit " + unit.getId() + " is not in the state");
     }
 
     private void pass(int ticks) {

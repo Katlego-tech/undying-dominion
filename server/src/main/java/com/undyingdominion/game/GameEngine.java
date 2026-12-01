@@ -810,11 +810,17 @@ public class GameEngine {
         return owner != null && sightThisTick.computeIfAbsent(owner.getId(), id -> sightOf(owner)).shows(other);
     }
 
-    /** What a player can see this tick, stealth and reveals included. */
+    /** What a player can see this tick, stealth and reveals included, shared with their team-mates. */
     public Visibility sightOf(Player player) {
-        Passive passive = player.commander().passive();
-        int seesStealth = passive.kind() == Passive.Kind.SEES_STEALTH ? passive.radius() : 0;
-        return Visibility.of(map, units.values(), player.getId(), seesStealth, reveals);
+        return Visibility.of(map, units.values(), player.getId(), sides, this::seesStealthRadius, reveals);
+    }
+
+    /** How far an owner's commander sees through stealth: its SEES_STEALTH passive's radius, else 0. */
+    private int seesStealthRadius(int ownerId) {
+        Player owner = players.get(ownerId);
+        if (owner == null) return 0;
+        Passive passive = owner.commander().passive();
+        return passive.kind() == Passive.Kind.SEES_STEALTH ? passive.radius() : 0;
     }
 
     /** Removes everything that died this tick, pays out for kills and leaves corpses behind. */

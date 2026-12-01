@@ -183,7 +183,7 @@ public final class SnapshotWriter {
 
         JSONArray units = new JSONArray();
         for (Unit u : engine.getUnits()) {
-            boolean own = u.getOwnerId() == player.getId();
+            boolean own = engine.sides().friendly(player.getId(), u.getOwnerId());
             if (!seesAll && !sight.shows(u)) continue;
             JSONObject json = new JSONObject()
                     .put("id", u.getId())
