@@ -111,6 +111,29 @@ class ProtocolSpecTest {
     }
 
     @Test
+    void theFinaleAndTheNextArcAreDocumented() throws Exception {
+        Path first = Path.of(getClass().getResource("/campaigns/arcs/first/campaign.json").toURI()).getParent();
+        dominion = Dominion.raise(ServerOptions.parse(new String[] {
+                "-p", "0", "--db", db(), "--seed", "4", "--campaign", first.toString()}));
+        TestSocket player = socket(example("join"));
+        player.awaitState(m -> m.has("story") && !m.getJSONObject("you").isNull("necromancerId"));
+        player.send(example("next-arc"));
+        assertEquals("The arc isn't finished", player.awaitType("error").getString("message"));
+        runOnLoop(() -> dominion.story().jumpTo(2));
+        player.awaitState(m -> m.getJSONObject("story").getInt("chapter") == 2);
+        runOnLoop(() -> dominion.engine().getUnits().stream()
+                .filter(u -> u.getType().name().equals("ARC_WARDEN"))
+                .forEach(u -> u.takeDamage(10_000, Unit.NEUTRAL + 1)));
+        assertTrue(player.awaitType("story", m -> m.getString("kind").equals("finale")).has("next"));
+        player.send(example("next-arc"));
+        player.awaitState(m -> m.getJSONObject("story").getString("campaign").equals("A Second Arc"));
+        player.collect(300);
+
+        checkAll(player.history());
+        assertTrue(undocumented.isEmpty(), "sent by the server but not in asyncapi.json: " + undocumented);
+    }
+
+    @Test
     void everythingAMatchSendsIsDocumented() throws Exception {
         dominion = Dominion.raise(ServerOptions.parse(new String[] {
                 "-p", "0", "--db", db(), "--seed", "4", "-m", "classpath:/maps/arena.properties", "--match", "1"}));

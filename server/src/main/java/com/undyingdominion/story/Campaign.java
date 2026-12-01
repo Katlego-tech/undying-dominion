@@ -8,6 +8,8 @@ import com.undyingdominion.world.GameMap;
 import com.undyingdominion.world.MapConfig;
 import org.json.JSONArray;
 import org.json.JSONObject;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -20,9 +22,17 @@ import java.util.Set;
 /**
  * A story told as a sequence of chapters, each a map with its own creatures, waves, events and goal.
  * Loaded from a folder holding {@code campaign.json} and the map files it names. See the README for
- * the format.
+ * the format. {@code next} is the arc that follows the last chapter (docs/design/modes.md §12.1), loaded
+ * with it, or null when it names none or the one it names won't load.
  */
-public record Campaign(String title, List<Chapter> chapters, Path folder) {
+public record Campaign(String title, List<Chapter> chapters, Path folder, Campaign next) {
+
+    private static final Logger log = LoggerFactory.getLogger(Campaign.class);
+
+    /** A campaign with no arc after it. */
+    public Campaign(String title, List<Chapter> chapters, Path folder) {
+        this(title, chapters, folder, null);
+    }
 
     /**
      * One playable chapter of the story. {@code startLevel} and {@code unlocked} are resolved forward as
@@ -87,6 +97,12 @@ public record Campaign(String title, List<Chapter> chapters, Path folder) {
 
     /** Loads a campaign whose {@code unlock} names are checked against {@code roster}'s campaign commanders. */
     public static Campaign load(Path folder, Roster roster) throws IOException {
+        return load(folder, roster, new LinkedHashSet<>());
+    }
+
+    /** {@code earlier} holds the folders of the arcs that lead here, so a {@code next} pointing back is cut off. */
+    private static Campaign load(Path folder, Roster roster, Set<Path> earlier) throws IOException {
+        earlier.add(folder.toAbsolutePath().normalize());
         Path file = folder.resolve("campaign.json");
         JSONObject json = new JSONObject(Files.readString(file));
 
@@ -103,7 +119,31 @@ public record Campaign(String title, List<Chapter> chapters, Path folder) {
         chapters = resolveStartState(chapters, lockable(roster));
         Campaign campaign = new Campaign(json.getString("title"), List.copyOf(chapters), folder);
         campaign.validate();
-        return campaign;
+        String next = json.optString("next", "");
+        return next.isBlank() ? campaign
+                : new Campaign(campaign.title(), campaign.chapters(), folder, nextArc(folder, next, roster, earlier));
+    }
+
+    /**
+     * The arc {@code next} names, relative to {@code folder}; or null, with one warning, when it isn't
+     * there, won't load, or leads back to an arc before it. A broken next never stops this arc loading.
+     */
+    private static Campaign nextArc(Path folder, String next, Roster roster, Set<Path> earlier) {
+        Path target = folder.resolve(next).normalize();
+        if (earlier.contains(target.toAbsolutePath().normalize())) {
+            log.warn("{}: the next arc {} leads back to an earlier arc; this arc ends the story", folder, next);
+            return null;
+        }
+        if (!Files.isRegularFile(target.resolve("campaign.json"))) {
+            log.warn("{}: the next arc {} has no campaign.json; this arc ends the story", folder, next);
+            return null;
+        }
+        try {
+            return load(target, roster, earlier);
+        } catch (IOException | RuntimeException e) {
+            log.warn("{}: the next arc {} would not load ({}); this arc ends the story", folder, next, e.getMessage());
+            return null;
+        }
     }
 
     public GameMap loadMap(Chapter chapter) throws IOException {

@@ -164,6 +164,24 @@
     </article>
   </div>
 
+  <!-- After the last chapter (docs/design/modes.md §12): the arc's end, and the way on. hud.js fills it. -->
+  <div class="overlay finale" id="finale" hidden>
+    <section class="finale-sheet" role="dialog" aria-modal="true" aria-labelledby="finale-title">
+      <button type="button" class="t-x" id="finale-x" aria-label="Stay and look around"><i class="ph ph-x" aria-hidden="true"></i></button>
+      <p class="ch" id="finale-kicker"></p>
+      <h3 id="finale-title">The last chapter is won</h3>
+      <div class="why" id="finale-lines"></div>
+      <div class="next" id="finale-next" hidden>
+        <i class="ph-fill ph-arrow-circle-right" aria-hidden="true"></i>
+        <div><b id="finale-next-title"></b><small id="finale-next-about"></small></div>
+      </div>
+      <div class="row">
+        <button type="button" class="go" id="finale-go" hidden><i class="ph-fill ph-play" aria-hidden="true"></i><span id="finale-go-label"></span></button>
+        <button type="button" class="quiet" id="finale-leave" hidden><i class="ph ph-sign-out" aria-hidden="true"></i>Back to title</button>
+      </div>
+    </section>
+  </div>
+
   <div class="overlay" id="paused" hidden>
     <div class="fallen-box">
       <button type="button" class="t-x touch-hud" id="paused-x" aria-label="Resume"><i class="ph ph-x" aria-hidden="true"></i></button>

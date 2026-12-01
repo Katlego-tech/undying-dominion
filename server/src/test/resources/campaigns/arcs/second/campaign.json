@@ -1,0 +1,23 @@
+{
+  "title": "A Second Arc",
+  "creatures": {
+    "ARC_HOUND": {"label": "Arc Hound", "level": 6, "hp": 40, "damage": 4, "look": "BEAST", "aggro": 0, "xp": 12}
+  },
+  "chapters": [
+    {
+      "id": "road", "title": "The Road", "source": "A test", "map": "maps/hall.properties",
+      "start": {"area": [1, 1, 2, 2], "soul": 120, "level": 4},
+      "briefing": ["Walk the road."],
+      "objective": {"kind": "SURVIVE", "seconds": 600, "text": "Hold for ten minutes"},
+      "victory": ["The road is walked."]
+    },
+    {
+      "id": "town", "title": "The Town", "source": "A test", "map": "maps/yard.properties",
+      "start": {"area": [1, 1, 3, 3]},
+      "briefing": ["Reach the town."],
+      "objective": {"kind": "SURVIVE", "seconds": 600, "text": "Hold for ten minutes"},
+      "spawns": [{"unit": "ARC_HOUND", "at": [[18, 10]]}],
+      "victory": ["The town is reached."]
+    }
+  ]
+}

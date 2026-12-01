@@ -92,6 +92,11 @@ export function saveGame(name, force) {
   game.send({ command: 'save', name, force });
 }
 
+/** On the finale: carry on into the arc that follows (docs/design/modes.md §12.2). */
+export function nextArc() {
+  game.send({ command: 'next-arc' });
+}
+
 export function fuse() {
   const units = selectedUnits().filter((u) => u.type === 'SKELETON_WARRIOR').map((u) => u.id);
   if (units.length < game.rules.fuseCount) {

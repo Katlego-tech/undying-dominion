@@ -95,6 +95,9 @@
         "leave": {
           "$ref": "#/components/messages/leave"
         },
+        "next-arc": {
+          "$ref": "#/components/messages/next-arc"
+        },
         "ready": {
           "$ref": "#/components/messages/ready"
         }
@@ -363,6 +366,17 @@
       "messages": [
         {
           "$ref": "#/channels/dominion/messages/leave"
+        }
+      ]
+    },
+    "sendNextArc": {
+      "action": "send",
+      "channel": {
+        "$ref": "#/channels/dominion"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/dominion/messages/next-arc"
         }
       ]
     },
@@ -1871,7 +1885,7 @@
       },
       "story": {
         "name": "story",
-        "summary": "In a campaign: a chapter's briefing, a line said mid-chapter, victory, defeat or the finale.",
+        "summary": "In a campaign: a chapter's briefing, a line said mid-chapter, victory, defeat or the finale. The finale, sent when the last chapter is won (and again to a player who joins a won arc), carries next when an arc follows.",
         "payload": {
           "type": "object",
           "properties": {
@@ -1911,6 +1925,28 @@
               "items": {
                 "type": "string"
               }
+            },
+            "next": {
+              "type": "object",
+              "description": "Only on the finale, and only when the campaign names a next arc that loads: the arc the player can carry on into with next-arc.",
+              "properties": {
+                "title": {
+                  "type": "string",
+                  "description": "The next arc's title."
+                },
+                "chapters": {
+                  "type": "integer",
+                  "description": "How many chapters it has."
+                },
+                "startLevel": {
+                  "type": "integer",
+                  "description": "The level its first chapter starts the necromancer at; omitted when it sets none."
+                }
+              },
+              "required": [
+                "title",
+                "chapters"
+              ]
             }
           },
           "required": [
@@ -1933,6 +1969,27 @@
               "lines": [
                 "Clear the yard."
               ]
+            }
+          },
+          {
+            "payload": {
+              "type": "story",
+              "kind": "finale",
+              "campaign": "A First Arc",
+              "chapter": 2,
+              "chapters": 2,
+              "title": "The Keep",
+              "source": "A test",
+              "objective": "Defeat the warden",
+              "lines": [
+                "The keep is ours.",
+                "The first arc is over."
+              ],
+              "next": {
+                "title": "A Second Arc",
+                "chapters": 2,
+                "startLevel": 4
+              }
             }
           }
         ]
@@ -2125,6 +2182,28 @@
           {
             "payload": {
               "command": "leave"
+            }
+          }
+        ]
+      },
+      "next-arc": {
+        "name": "next-arc",
+        "summary": "On the finale of a campaign's last chapter, carry on into the arc that follows (the finale's next). The world becomes that arc: its first chapter begins with a briefing, as any chapter start, and the necromancer, legion and soul carry over. Refused with an error, There is no next arc (nothing follows, or this is not a campaign) or The arc isn't finished (the last chapter isn't won yet).",
+        "payload": {
+          "type": "object",
+          "properties": {
+            "command": {
+              "const": "next-arc"
+            }
+          },
+          "required": [
+            "command"
+          ]
+        },
+        "examples": [
+          {
+            "payload": {
+              "command": "next-arc"
             }
           }
         ]
