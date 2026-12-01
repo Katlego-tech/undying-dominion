@@ -98,7 +98,10 @@ public class Pathfinder {
                 int nextIdx = index(next);
                 if (closed[nextIdx]) continue;
                 int stepCost = movement == Movement.FLIES ? 1 : map.terrainAt(next).moveCostMultiplier;
-                int nextCost = cost[idx] + stepCost + extraCost.applyAsInt(next);
+                int extra = extraCost.applyAsInt(next);
+                // A negative cost would break A*'s estimate and let a route loop (structures-and-flight.md: never negative).
+                if (extra < 0) throw new IllegalArgumentException("extra cost at " + next + " is negative: " + extra);
+                int nextCost = cost[idx] + stepCost + extra;
                 if (nextCost < cost[nextIdx]) {
                     cost[nextIdx] = nextCost;
                     parent[nextIdx] = idx;
