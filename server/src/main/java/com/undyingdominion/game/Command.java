@@ -79,8 +79,11 @@ public sealed interface Command {
         }
     }
 
-    /** Takes a corpse within raising range into the necromancer's ossuary. */
-    record Collect(int playerId, int corpseId) implements Command {}
+    /**
+     * Takes a corpse within raising range into the necromancer's ossuary: the given one, or with none
+     * given the strongest in reach. A full ossuary throws out its weakest for a stronger one.
+     */
+    record Collect(int playerId, Integer corpseId) implements Command {}
 
     /** Fuse skeleton warriors standing together into a Skeleton King. */
     record Fuse(int playerId, List<Integer> unitIds) implements Command {}

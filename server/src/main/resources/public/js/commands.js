@@ -255,24 +255,16 @@ export function explodeBack() {
   }
 }
 
-/** B: then a corpse within raising range goes into the ossuary. */
+/**
+ * B: one press. The server takes the strongest corpse within raising range, and with the ossuary full
+ * throws out the weakest held for it (corpse-explosion.md §6.1).
+ */
 export function beginCollect() {
   if (!myNecromancer()) {
     notice('The dead cannot carry the dead.', true);
     return;
   }
-  setMode(game.mode === 'collect' ? null : 'collect');
-}
-
-/** Collects the corpse on or next to this tile. Returns whether there was one. */
-export function collectAt(x, y) {
-  const corpse = corpseNear(x, y);
-  if (!corpse) {
-    notice('There is no corpse there.', true);
-    return false;
-  }
-  game.send({ command: 'collect', corpse: corpse.id });
-  return true;
+  game.send({ command: 'collect' });
 }
 
 export function beginAttackMove() {

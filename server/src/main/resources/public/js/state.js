@@ -32,7 +32,7 @@ export const game = {
   selection: new Set(),
   /** How the selection was last chosen as a group, for the phone's who line: {kind, ids}, or null. */
   selectedAs: null,
-  mode: null,           // null | 'attack-move' | 'raise' | 'collect' | 'explode' | 'explode-drop' | 'explode-target' | 'cast:<ability id>' | 'squad' | 'same-kind'
+  mode: null,           // null | 'attack-move' | 'raise' | 'explode' | 'explode-drop' | 'explode-target' | 'cast:<ability id>' | 'squad' | 'same-kind'
   /** The corpse in hand while Corpse Explosion picks its target: {corpse | stored, type, from, marks}. */
   explodeHand: null,
   story: null,          // the campaign's progress, from the latest state

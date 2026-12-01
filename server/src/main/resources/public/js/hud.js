@@ -17,13 +17,11 @@ const MODE_HINTS = {
   'attack-move': 'Attack-move: click where to march. Right-click or Esc cancels.',
   raise: 'Raise the dead: click a corpse inside the dashed square. Shift-click to keep raising.',
   explode: 'Corpse Explosion: click a corpse inside the dashed square. Esc cancels.',
-  collect: 'Collect: click a corpse inside the dashed square to carry it. Esc cancels.',
 };
 const TOUCH_MODE_HINTS = {
   'attack-move': 'Attack-move: tap where to march. Tap here to cancel.',
   raise: 'Raise the dead: tap a corpse inside the dashed square. Tap here to cancel.',
   explode: 'Corpse Explosion: tap a corpse inside the dashed square. Tap here to cancel.',
-  collect: 'Collect: tap a corpse inside the dashed square to carry it. Tap here to cancel.',
   squad: 'Squad: tap a summon. Tap here to cancel.',
   'same-kind': 'Same kind: tap a summon. Tap here to cancel.',
 };
@@ -173,7 +171,7 @@ export function updateHud() {
     'attack-move': selected.length > 0,
     raise: alive,
     explode: alive && you.soul >= game.rules.explodeSoulCost,
-    collect: alive && (you.ossuary?.length ?? 0) < (you.ossuaryCap ?? 0),
+    collect: alive,
     fuse: warriors >= game.rules.fuseCount && you.soul >= game.rules.fuseSoulCost,
     mend: selected.some((u) => u.modeEndsIn == null && u.hp < game.unitTypes[u.type].maxHp),
     trap: selected.some((u) => game.unitTypes[u.type].laysTraps && u.modeEndsIn == null),
@@ -1040,7 +1038,7 @@ function touchButtons() {
       up: knows('explode') ? { label: 'Corpse Explosion', icon: 'ph-fire', cost: `${game.rules.explodeSoulCost} soul`,
         mode: 'explode', act: cmd.beginExplode } : null,
       // Collect only serves Corpse Explosion, so it goes with it.
-      left: knows('explode') ? { label: 'Collect', icon: 'ph-hand-grabbing', mode: 'collect', act: cmd.beginCollect } : null,
+      left: knows('explode') ? { label: 'Collect', icon: 'ph-hand-grabbing', act: cmd.beginCollect } : null,
       right: knows('fuse') ? { label: 'Fuse king', icon: 'ph-crown-simple', cost: `${game.rules.fuseSoulCost} soul`,
         act: cmd.fuse } : null,
       down: null },

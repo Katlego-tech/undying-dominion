@@ -52,7 +52,7 @@ public final class ProtocolParser {
                 case "stop" -> new Command.Stop(playerId, unitIds(message));
                 case "raise" -> new Command.Raise(playerId, message.getInt("corpse"));
                 case "explode" -> explode(playerId, message);
-                case "collect" -> new Command.Collect(playerId, message.getInt("corpse"));
+                case "collect" -> new Command.Collect(playerId, message.has("corpse") ? Integer.valueOf(message.getInt("corpse")) : null);
                 case "fuse" -> new Command.Fuse(playerId, unitIds(message));
                 case "mend" -> new Command.Mend(playerId, unitIds(message));
                 case "trap" -> new Command.SetTrap(playerId, unitIds(message));

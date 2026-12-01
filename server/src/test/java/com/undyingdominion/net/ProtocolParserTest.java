@@ -41,6 +41,7 @@ class ProtocolParserTest {
         assertEquals(new Command.Explode(3, null, 1, new Position(21, 9), List.of()),
                 parse("{\"command\":\"explode\",\"stored\":1,\"x\":21,\"y\":9}"));
         assertEquals(new Command.Collect(3, 12), parse("{\"command\":\"collect\",\"corpse\":12}"));
+        assertEquals(new Command.Collect(3, null), parse("{\"command\":\"collect\"}"), "the server chooses the corpse");
         assertThrows(ProtocolException.class, () -> parse("{\"command\":\"explode\"}"), "neither a corpse nor a stored one");
         assertThrows(ProtocolException.class, () -> parse("{\"command\":\"explode\",\"corpse\":1,\"stored\":0}"), "not both");
     }

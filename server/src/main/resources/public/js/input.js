@@ -170,10 +170,6 @@ export function createInput(canvas, minimap, renderer) {
         cmd.markAt(tx, ty);
         return;
       }
-      if (game.mode === 'collect') {
-        if (cmd.collectAt(tx, ty) && !e.shiftKey) cmd.setMode(null);
-        return;
-      }
       if (game.mode?.startsWith('cast:')) {
         if (cmd.castAt(tx, ty) && !e.shiftKey) cmd.setMode(null);
         return;
@@ -521,10 +517,6 @@ export function createInput(canvas, minimap, renderer) {
     }
     if (game.mode === 'explode-target') {
       cmd.markAt(tx, ty);
-      return;
-    }
-    if (game.mode === 'collect') {
-      if (cmd.collectAt(tx, ty)) cmd.setMode(null);
       return;
     }
     if (game.mode?.startsWith('cast:')) {

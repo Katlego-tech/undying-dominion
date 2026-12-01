@@ -493,12 +493,17 @@ public class GameEngine {
         return Math.max(reach, corpseThrow.range());
     }
 
-    /** Takes a corpse within raising range into the ossuary, to detonate later and elsewhere. */
-    /** Collecting only serves Corpse Explosion, so the explode lock covers it. */
-    private void collect(Player player, int corpseId) {
+    /**
+     * Takes a corpse within raising range into the ossuary, to detonate later and elsewhere: the one given,
+     * or with none given the strongest in reach (highest max HP; ties: the nearest, then the lowest id). A
+     * full ossuary throws out its weakest for a stronger one, which falls on the necromancer's tile as a
+     * fresh corpse (docs/design/corpse-explosion.md §6.1). Collecting only serves Corpse Explosion, so the
+     * explode lock covers it.
+     */
+    private void collect(Player player, Integer corpseId) {
         if (refusedAsLocked(player, "explode")) return;
-        Corpse corpse = corpses.get(corpseId);
-        if (corpse == null) {
+        Corpse corpse = corpseId == null ? null : corpses.get(corpseId);
+        if (corpseId != null && corpse == null) {
             player.notice("That corpse has already gone.");
             return;
         }
@@ -508,16 +513,38 @@ public class GameEngine {
             return;
         }
         if (refusedAsStunned(player)) return;
-        if (necromancer.getPosition().distanceTo(corpse.position()) > rules.raiseRange()) {
+        Position at = necromancer.getPosition();
+        if (corpse == null) {
+            corpse = corpses.values().stream()
+                    .filter(c -> c.position().distanceTo(at) <= rules.raiseRange())
+                    .min(Comparator.<Corpse>comparingInt(c -> -c.type().maxHp)
+                            .thenComparingInt(c -> c.position().distanceTo(at))
+                            .thenComparingInt(Corpse::id))
+                    .orElse(null);
+            if (corpse == null) {
+                player.notice("There is no corpse within " + rules.raiseRange() + " tiles.");
+                return;
+            }
+        } else if (at.distanceTo(corpse.position()) > rules.raiseRange()) {
             player.notice("Too far away. Move within " + rules.raiseRange() + " tiles of the corpse.");
             return;
         }
-        if (!player.store(corpse.type())) {
-            player.notice("Your ossuary is full (" + player.ossuaryCap() + "). Detonate one first.");
+        UnitType type = corpse.type();
+        String collected = "Collected: " + type.label + ". Its blast: " + blastOf(player, type) + ".";
+        if (player.store(type)) {
+            corpses.remove(corpse.id());
+            player.notice(collected);
             return;
         }
-        corpses.remove(corpseId);
-        player.notice("Collected: " + corpse.type().label + ". Its blast: " + blastOf(player, corpse.type()) + ".");
+        UnitType weakest = player.ossuary().get(player.weakestStored());
+        if (type.maxHp <= weakest.maxHp) {
+            player.notice("Nothing here is stronger than your weakest corpse, " + weakest.label + " (" + blastOf(player, weakest) + ").");
+            return;
+        }
+        corpses.remove(corpse.id());
+        player.swapWeakest(type);
+        layCorpse(weakest, at);
+        player.notice(collected + " Dropped: " + weakest.label + ".");
     }
 
     /**
@@ -918,8 +945,13 @@ public class GameEngine {
 
     /** The dead stay until raised or exploded. Past the cap the oldest crumble, the map keeping the newest. */
     private void leaveCorpse(Unit unit) {
+        layCorpse(unit.getType(), unit.getPosition());
+    }
+
+    /** Lays a fresh corpse on the field, with a full decay timer. */
+    private void layCorpse(UnitType type, Position at) {
         long decaysAt = rules.corpseDecayTicks() > 0 ? tick + rules.corpseDecayTicks() : Corpse.NEVER;
-        Corpse corpse = new Corpse(nextCorpseId++, unit.getType(), unit.getPosition(), decaysAt);
+        Corpse corpse = new Corpse(nextCorpseId++, type, at, decaysAt);
         corpses.put(corpse.id(), corpse);
         while (corpses.size() > rules.maxCorpses()) {
             corpses.remove(corpses.keySet().iterator().next());  // insertion order: the oldest first

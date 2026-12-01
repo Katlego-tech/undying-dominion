@@ -2221,7 +2221,7 @@
       },
       "collect": {
         "name": "collect",
-        "summary": "Take a corpse within raiseRange into the necromancer's ossuary (up to you.ossuaryCap), to detonate later and elsewhere.",
+        "summary": "Take a corpse within raiseRange into the necromancer's ossuary (up to you.ossuaryCap), to detonate later and elsewhere. Without a corpse the server takes the strongest within raiseRange (highest max HP; ties: the nearest, then the lowest id). With the ossuary full, a stronger corpse replaces the weakest held (lowest max HP; ties: the one collected first), which is dropped as a field corpse on the necromancer's tile; a corpse that is not stronger changes nothing.",
         "payload": {
           "type": "object",
           "properties": {
@@ -2229,15 +2229,20 @@
               "const": "collect"
             },
             "corpse": {
-              "type": "integer"
+              "type": "integer",
+              "description": "Optional: the field corpse to take. The live client leaves it out and lets the server choose."
             }
           },
           "required": [
-            "command",
-            "corpse"
+            "command"
           ]
         },
         "examples": [
+          {
+            "payload": {
+              "command": "collect"
+            }
+          },
           {
             "payload": {
               "command": "collect",

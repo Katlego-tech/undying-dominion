@@ -123,6 +123,22 @@ public class Player {
         return true;
     }
 
+    /** The index of the weakest corpse held (lowest max HP; ties: the one collected first), or -1 when empty. */
+    public int weakestStored() {
+        int weakest = -1;
+        for (int i = 0; i < ossuary.size(); i++) {
+            if (weakest < 0 || ossuary.get(i).maxHp < ossuary.get(weakest).maxHp) weakest = i;
+        }
+        return weakest;
+    }
+
+    /** Throws out the weakest corpse held and appends this one at the end; returns the one thrown out. */
+    public UnitType swapWeakest(UnitType corpse) {
+        UnitType thrown = takeStored(weakestStored());
+        ossuary.add(corpse);
+        return thrown;
+    }
+
     public UnitType takeStored(int index) {
         return index >= 0 && index < ossuary.size() ? ossuary.remove(index) : null;
     }

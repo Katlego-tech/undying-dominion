@@ -83,7 +83,7 @@ docker run -p 5050:5050 -v dominion-data:/data undying-dominion
 | `F` | Fuse five selected Skeleton Warriors standing together into a Skeleton King |
 | `X` | Corpse Explosion: choose a corpse (a stored one, or one near your necromancer), then its target. It grows with your level: up to 5 it bursts, hurting every enemy around it; from 6 you pick the one enemy it strikes; from 9, up to three that share a bigger blast. Stronger corpses hit harder |
 | `V` | Bone Armor, once a campaign teaches it: an 80 shield on your necromancer for 12 s, for 25 soul, then 30 s to cool. Its tile shows the seconds left |
-| `B` then click | Collect a corpse into your ossuary (3 at level 1, up to 7), to detonate later and elsewhere |
+| `B` | Collect the strongest corpse within reach into your ossuary (3 at level 1, up to 7), to detonate later and elsewhere; when it is full, the weakest held is thrown out for a stronger one |
 | `M` | Mend: the selected units stand still until they are whole again |
 | `T` | Grave Wardens lay a hidden bone trap and step forward off it |
 | `G` | Gather the selected units to your necromancer, or the whole legion when none are selected. Hold to keep them following |

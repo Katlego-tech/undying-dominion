@@ -718,7 +718,8 @@ class GameEngineTest {
         List<String> notices = vesper.takeNotices();
         assertTrue(notices.contains("Collected: " + UnitType.WOLF.label + ". Its blast: "
                 + Math.max(10, UnitType.WOLF.maxHp * engine.getRules().explodeDamagePercent() / 100) + "."), notices.toString());
-        assertTrue(notices.contains("Your ossuary is full (" + cap + "). Detonate one first."), notices.toString());
+        assertTrue(notices.contains("Nothing here is stronger than your weakest corpse, " + UnitType.WOLF.label + " ("
+                + engine.blastOf(vesper, UnitType.WOLF) + ")."), notices.toString());
 
         Position spot = necromancerOf(vesper).getPosition().offset(3, 0);
         Unit near = engine.spawn(UnitType.KNIGHT, Unit.NEUTRAL, spot.offset(1, 0));
@@ -729,6 +730,115 @@ class GameEngineTest {
         int blast = UnitType.WOLF.maxHp * engine.getRules().explodeDamagePercent() / 100;
         assertTrue(near.getHp() <= UnitType.KNIGHT.maxHp - blast, "a stored corpse bursts where it's dropped");
         assertEquals(cap - 1, vesper.ossuary().size());
+    }
+
+    // ------------------------------------------------------------------ one-press collect (corpse-explosion.md §6.1)
+
+    @Test
+    void collectWithNoCorpseGivenTakesTheStrongestInReach() {
+        corpseOf(UnitType.WOLF, 1, 0);
+        Corpse knight = corpseOf(UnitType.KNIGHT, 4, 0);
+        corpseOf(UnitType.SKELETON_KING, engine.getRules().raiseRange() + 2, 0);
+        vesper.takeNotices();
+
+        engine.submit(new Command.Collect(vesper.getId(), null));
+        engine.tick();
+
+        assertEquals(List.of(UnitType.KNIGHT), vesper.ossuary());
+        assertFalse(engine.getCorpses().contains(knight));
+        assertEquals(2, engine.getCorpses().size());
+        assertEquals(List.of("Collected: " + UnitType.KNIGHT.label + ". Its blast: "
+                + engine.blastOf(vesper, UnitType.KNIGHT) + "."), vesper.takeNotices());
+    }
+
+    @Test
+    void amongEqualCorpsesCollectTakesTheNearestThenTheLowestId() {
+        Corpse far = corpseOf(UnitType.KNIGHT, 4, 0);
+        Corpse near = corpseOf(UnitType.KNIGHT, 2, 0);
+        engine.submit(new Command.Collect(vesper.getId(), null));
+        engine.tick();
+        assertFalse(engine.getCorpses().contains(near), "the nearest of two equals");
+        assertTrue(engine.getCorpses().contains(far));
+
+        Corpse second = corpseOf(UnitType.KNIGHT, 4, 2);
+        assertTrue(far.id() < second.id());
+        engine.submit(new Command.Collect(vesper.getId(), null));
+        engine.tick();
+        assertFalse(engine.getCorpses().contains(far), "at the same distance, the lower id");
+        assertTrue(engine.getCorpses().contains(second));
+    }
+
+    @Test
+    void aFullOssuaryThrowsOutItsWeakestForAStrongerCorpse() {
+        engine.getRules().corpseDecayTicks(200);
+        vesper.restoreOssuary(List.of(UnitType.WOLF, UnitType.KNIGHT, UnitType.WOLF));
+        Corpse knight = corpseOf(UnitType.KNIGHT, 2, 0);
+        vesper.takeNotices();
+
+        engine.submit(new Command.Collect(vesper.getId(), null));
+        engine.tick();
+
+        assertEquals(List.of(UnitType.KNIGHT, UnitType.WOLF, UnitType.KNIGHT), vesper.ossuary(),
+                "the first-collected of the two weakest goes; the new one is appended");
+        assertFalse(engine.getCorpses().contains(knight));
+        assertEquals(1, engine.getCorpses().size());
+        Corpse dropped = engine.getCorpses().iterator().next();
+        assertEquals(UnitType.WOLF, dropped.type());
+        assertEquals(necromancerOf(vesper).getPosition(), dropped.position(), "it lands on the necromancer's tile");
+        assertEquals(engine.getTick() - 1 + 200, dropped.decaysAtTick(), "with a full decay timer, as a fresh death");
+        assertEquals(List.of("Collected: " + UnitType.KNIGHT.label + ". Its blast: " + engine.blastOf(vesper, UnitType.KNIGHT)
+                + ". Dropped: " + UnitType.WOLF.label + "."), vesper.takeNotices());
+    }
+
+    @Test
+    void aFullOssuaryKeepsItsCorpsesWhenNothingInReachIsStronger() {
+        vesper.restoreOssuary(List.of(UnitType.KNIGHT, UnitType.KNIGHT, UnitType.KNIGHT));
+        Corpse knight = corpseOf(UnitType.KNIGHT, 2, 0);
+        vesper.takeNotices();
+
+        engine.submit(new Command.Collect(vesper.getId(), null));
+        engine.tick();
+
+        assertEquals(List.of(UnitType.KNIGHT, UnitType.KNIGHT, UnitType.KNIGHT), vesper.ossuary());
+        assertEquals(List.of(knight), List.copyOf(engine.getCorpses()), "equal counts as not stronger");
+        assertEquals(List.of("Nothing here is stronger than your weakest corpse, " + UnitType.KNIGHT.label + " ("
+                + engine.blastOf(vesper, UnitType.KNIGHT) + ")."), vesper.takeNotices());
+    }
+
+    @Test
+    void aGivenCorpseIsTheOneTakenUnderTheSameFullOssuaryRule() {
+        Corpse wolf = corpseOf(UnitType.WOLF, 3, 0);
+        Corpse knight = corpseOf(UnitType.KNIGHT, 2, 0);
+        engine.submit(new Command.Collect(vesper.getId(), wolf.id()));
+        engine.tick();
+        assertEquals(List.of(UnitType.WOLF), vesper.ossuary(), "the given one, though a stronger lies nearer");
+
+        vesper.restoreOssuary(List.of(UnitType.KNIGHT, UnitType.WOLF, UnitType.KNIGHT));
+        Corpse another = corpseOf(UnitType.WOLF, 3, 2);
+        vesper.takeNotices();
+        engine.submit(new Command.Collect(vesper.getId(), another.id()));
+        engine.tick();
+        assertEquals(List.of(UnitType.KNIGHT, UnitType.WOLF, UnitType.KNIGHT), vesper.ossuary());
+        assertEquals(List.of("Nothing here is stronger than your weakest corpse, " + UnitType.WOLF.label + " ("
+                + engine.blastOf(vesper, UnitType.WOLF) + ")."), vesper.takeNotices());
+
+        engine.submit(new Command.Collect(vesper.getId(), knight.id()));
+        engine.tick();
+        assertEquals(List.of(UnitType.KNIGHT, UnitType.KNIGHT, UnitType.KNIGHT), vesper.ossuary());
+        assertTrue(engine.getCorpses().stream().anyMatch(c -> c.type() == UnitType.WOLF
+                && c.position().equals(necromancerOf(vesper).getPosition())), "the wolf thrown out lies at her feet");
+    }
+
+    @Test
+    void collectWithNoCorpseInReachSaysSo() {
+        corpseOf(UnitType.KNIGHT, engine.getRules().raiseRange() + 2, 0);
+        vesper.takeNotices();
+
+        engine.submit(new Command.Collect(vesper.getId(), null));
+        engine.tick();
+
+        assertTrue(vesper.ossuary().isEmpty());
+        assertEquals(List.of("There is no corpse within " + engine.getRules().raiseRange() + " tiles."), vesper.takeNotices());
     }
 
     @Test
@@ -910,6 +1020,16 @@ class GameEngineTest {
             if (!taken && engine.getMap().inBounds(p)) return engine.spawn(type, owner, p);
         }
         throw new IllegalStateException("No room near " + origin);
+    }
+
+    /** Fells a wild unit of this type at an offset from the necromancer and returns its new corpse. */
+    private Corpse corpseOf(UnitType type, int dx, int dy) {
+        java.util.Set<Integer> before = new java.util.HashSet<>();
+        engine.getCorpses().forEach(c -> before.add(c.id()));
+        Unit unit = spawnNear(type, Unit.NEUTRAL, necromancerOf(vesper).getPosition(), dx, dy);
+        unit.takeDamage(10_000, vesper.getId());
+        engine.tick();
+        return engine.getCorpses().stream().filter(c -> !before.contains(c.id())).findFirst().orElseThrow();
     }
 
     private Corpse corpseOfWolfAt(int distance) {

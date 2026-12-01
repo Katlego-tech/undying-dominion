@@ -1467,8 +1467,8 @@ export function createRenderer(canvas, minimap) {
     ctx.drawImage(terrainCanvas, 0, 0);
 
     const necromancer = myNecromancer();
-    const corpseMode = (game.mode === 'raise' || game.mode === 'explode' || game.mode === 'collect') && necromancer;
-    const modeColor = game.mode === 'explode' ? EMBER : game.mode === 'collect' ? '232, 226, 208' : '94, 234, 212';
+    const corpseMode = (game.mode === 'raise' || game.mode === 'explode') && necromancer;
+    const modeColor = game.mode === 'explode' ? EMBER : '94, 234, 212';
     if (corpseMode) drawRaiseRange(necromancer, now, modeColor);
 
     const newestId = game.corpses.reduce((max, c) => Math.max(max, c.id), 0);
@@ -1487,11 +1487,11 @@ export function createRenderer(canvas, minimap) {
         if (canRaise(corpse, necromancer)) drawCorpseLabel(corpse);
       }
     }
-    // Choosing a corpse to blow up or to carry: each one in reach says what it's worth at your stage.
-    if ((game.mode === 'explode' || game.mode === 'collect') && necromancer) {
+    // Choosing a corpse to blow up: each one in reach says what it's worth at your stage.
+    if (game.mode === 'explode' && necromancer) {
       for (const corpse of game.corpses) {
         if (!withinRaiseRange(corpse, necromancer)) continue;
-        drawCorpseLabel(corpse, `${label(corpse.type)} · ${blastOf(corpse.type)}`, game.mode === 'explode' ? `rgb(${EMBER})` : BONE);
+        drawCorpseLabel(corpse, `${label(corpse.type)} · ${blastOf(corpse.type)}`, `rgb(${EMBER})`);
       }
     }
     if (game.mode === 'explode-target' && necromancer) drawExplodeTarget(necromancer, now);
