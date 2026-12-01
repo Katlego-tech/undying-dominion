@@ -96,15 +96,14 @@ export function kitOf(unit) {
 /**
  * What a CAST event's caster cast: a creature's skill (welcome.unitTypes[type].skills) or a commander's kit
  * ability. A cast is sent when either end is in sight, so the caster may be under the fog and never seen:
- * then the skill of that id on any unit type.
+ * then the skill of that id on any unit type, if every type with that id casts it the same way (else null: flash only).
  */
 export function castAbility(unit, id) {
   if (!unit) {
-    for (const type of Object.values(game.unitTypes)) {
-      const skill = type.skills?.find((s) => s.id === id);
-      if (skill) return skill;
-    }
-    return null;
+    // Skill ids are unique only within one creature: trust a match only when every type with that id agrees on its shape.
+    const matches = Object.values(game.unitTypes).flatMap((type) => type.skills?.filter((s) => s.id === id) ?? []);
+    const same = (a, b) => a.target === b.target && a.range === b.range && a.radius === b.radius;
+    return matches.length > 0 && matches.every((m) => same(m, matches[0])) ? matches[0] : null;
   }
   return game.unitTypes[unit.type]?.skills?.find((s) => s.id === id)
     ?? kitOf(unit)?.abilities?.find((a) => a.id === id) ?? null;
