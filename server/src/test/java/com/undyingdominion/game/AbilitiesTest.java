@@ -578,6 +578,26 @@ class AbilitiesTest {
         assertEquals(0, pell.cooldownLeft("stealth", engine.getTick()));
     }
 
+    @Test
+    void aLineAimedAtTheCastersOwnTileIsRefused() {
+        org.json.JSONObject kit = com.undyingdominion.story.KitFixture.builtInNecromancer();
+        kit.getJSONArray("abilities").put(new org.json.JSONObject("""
+                {"id": "bone-ray", "label": "Bone Ray", "slot": "BASIC", "target": "LINE", "cost": 0, "cooldown": 5,
+                 "range": 8, "effects": [{"kind": "damage", "amount": 20}]}"""));
+        Commander ray = com.undyingdominion.story.KitFixture.load(new org.json.JSONArray().put(kit)).necromancer();
+        int id = engine.allocatePlayerId();
+        engine.submit(new Command.Join(id, "Vel", ray));
+        engine.tick();
+        Player vel = engine.getPlayer(id);
+        vel.takeNotices();
+        Position at = unit(vel).getPosition();
+
+        cast(vel, "bone-ray", null, at);
+
+        assertEquals(List.of("Bone Ray needs a tile away from you."), vel.takeNotices());
+        assertEquals(0, vel.cooldownLeft("bone-ray", engine.getTick()), "nothing is spent");
+    }
+
     // ------------------------------------------------------------------ helpers
 
     private Player join(String name, String commander, int x, int y) {

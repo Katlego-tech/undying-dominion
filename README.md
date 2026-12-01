@@ -576,6 +576,26 @@ The folder holds a `campaign.json` and the map files it names:
   `HOLY`), `immune` (elements it takes nothing from) and `resist` (elements it takes half from), e.g.
   `"element": "FIRE", "immune": ["FIRE"], "raise": -1` for a fire sprite that leaves no corpse. An
   element can't be in both lists; an unknown one, or one in both, stops the campaign loading.
+  `controlImmune: true` makes stuns and charms slide off it (a boss, say).
+- **Creature skills:** a creature's optional `skills` list holds abilities in `roster.json`'s format
+  (`id`, `label`, `target`, `cooldown` in seconds, `range`, `radius`, `affects`, `effects`; `slot`
+  and `cost` may be left out, as a creature has no key or energy). The creature casts them by itself,
+  trying them in file order and casting the first that is ready, whose condition holds and that finds
+  a target, at most one a tick and only while an enemy is within its `aggro`. `use` sets the
+  condition: `when` is `READY` (the default: off cooldown), `HP_BELOW` with a `percent` from 1 to 99
+  (fires once), or `NO_SHIELD` (no shield up; cast out of combat too); `once: true` spends any skill
+  for good; `prefer` lists unit types it aims at first (`SKELETON_MAGE` matches every mage). A
+  target may be `SELF`, `AROUND_SELF`, `ALLY` (its most wounded), `ENEMY`, `ENEMY_COMMANDER`, `TILE`
+  (with a `radius`, on the thickest cluster) or `LINE` (from the creature through its target out to
+  `range`, stopping at ruins and hitting everyone on it), never `CORPSE` or `SELECTION`. Two effects
+  are made for creatures: `{"kind": "scatterCorpses", "radius": 0}` clears the field's corpses
+  within `radius` (0: all of them; an ossuary keeps its own), and a `shield` with `"breaks": "ICE"`
+  stops every other element whole while only ice wears it down, so four `NO_SHIELD` rings with
+  `once` go up one after another as each breaks. Statuses `STUNNED` and `CHARMED` work in any
+  `status` effect. A bad skill stops the campaign loading with a message naming the creature and the
+  field. e.g.
+  `"skills": [{"id": "bite", "label": "Bite", "target": "ENEMY", "cooldown": 6, "range": 1,
+  "effects": [{"kind": "damage", "amount": 45}]}]`.
 - **Objectives:** `CLEAR_ALL` (once five or fewer creatures remain and no timed wave is still to
   come, the last few are marked on the minimap, so the end of a clear is about speed, not search),
   `KILL_BOSS` (`unit` may list several types: `"A,B,C"`), `KILL_COUNT`
@@ -593,8 +613,9 @@ The folder holds a `campaign.json` and the map files it names:
   that is lost and started again has to fire it again. Until then the summon or skill is left out
   of the command panel, and using it anyway says `{label} is not learned yet.`. What can be locked
   is the campaign commander's `locked` list in `commanders/roster.json`, which names parts of its
-  own kit; the shipped necromancer locks the Skeleton Mage (`SKELETON_MAGE`) and Bone Armor
-  (`bone-armor`). Nothing about it is saved: a resumed save is
+  own kit; the shipped necromancer locks the Skeleton Mage (`SKELETON_MAGE`), Bone Armor
+  (`bone-armor`) and Corpse Throw (`corpse-throw`, a passive on no key: once learned, a stored corpse
+  can be thrown 14 tiles instead of the raise range). Nothing about it is saved: a resumed save is
   taught again from the campaign and the triggers it had fired.
 - **Spawns** are scattered across an `area` (kept clear of the start) or placed `at` exact tiles.
   Loading fails on a creature placed inside a wall, a `level` outside 1 to 10, or an `unlock`

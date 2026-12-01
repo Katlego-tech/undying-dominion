@@ -4,7 +4,11 @@ import com.undyingdominion.Dominion;
 import com.undyingdominion.ServerOptions;
 import com.undyingdominion.TestSocket;
 import com.undyingdominion.game.GameEngine;
+import com.undyingdominion.game.Status;
+import com.undyingdominion.game.StatusEffect;
 import com.undyingdominion.game.Unit;
+import com.undyingdominion.game.UnitType;
+import com.undyingdominion.world.Position;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.jupiter.api.AfterEach;
@@ -104,6 +108,46 @@ class ProtocolSpecTest {
         TestSocket player = socket(example("join"));
         player.awaitType("story");
         player.awaitState(m -> m.has("story"));
+        player.collect(300);
+
+        checkAll(player.history());
+        assertTrue(undocumented.isEmpty(), "sent by the server but not in asyncapi.json: " + undocumented);
+    }
+
+    @Test
+    void creatureSkillsAndControlAreDocumented() throws Exception {
+        dominion = Dominion.raise(ServerOptions.parse(new String[] {
+                "-p", "0", "--db", db(), "--seed", "4", "--campaign", skillsCampaign().toString()}));
+        TestSocket player = socket(example("join"));
+        JSONObject welcome = player.awaitType("welcome");
+        JSONObject tortoise = welcome.getJSONObject("unitTypes").getJSONObject("SHELL_TORTOISE");
+        assertTrue(tortoise.getBoolean("controlImmune"));
+        assertEquals(3, tortoise.getJSONArray("skills").length());
+        player.awaitState(m -> m.has("story") && !m.getJSONObject("you").isNull("necromancerId"));
+
+        int[] boss = new int[1];
+        runOnLoop(() -> {
+            GameEngine engine = dominion.engine();
+            int owner = player.playerId();
+            Unit shell = engine.getUnits().stream().filter(u -> u.getType().name().equals("SHELL_TORTOISE")).findFirst().orElseThrow();
+            boss[0] = shell.getId();
+            Position at = shell.getPosition();
+            engine.spawn(UnitType.SKELETON_WARRIOR, owner, at.offset(1, 0));
+            Unit dazed = engine.spawn(UnitType.SKELETON_WARRIOR, owner, at.offset(-4, 3));
+            Unit turned = engine.spawn(UnitType.SKELETON_WARRIOR, owner, at.offset(-4, 4));
+            long tick = engine.getTick();
+            dazed.apply(new StatusEffect(Status.STUNNED, 0, tick + 600, shell.getId()));
+            turned.apply(new StatusEffect(Status.CHARMED, 0, tick + 600, shell.getId()));
+        });
+        player.awaitState(m -> {
+            for (Object e : m.getJSONArray("events")) {
+                JSONObject event = (JSONObject) e;
+                if (event.getString("kind").equals("CAST") && event.getInt("a") == boss[0]) return true;
+            }
+            return false;
+        });
+        JSONObject state = player.awaitState(m -> m.getJSONArray("units").toString().contains("\"charmed\""));
+        assertTrue(state.getJSONArray("units").toString().contains("\"stunned\""));
         player.collect(300);
 
         checkAll(player.history());
@@ -307,6 +351,16 @@ class ProtocolSpecTest {
 
     private String db() {
         return dir.resolve("saves.db").toString();
+    }
+
+    private Path skillsCampaign() throws Exception {
+        Path source = Path.of(getClass().getResource("/campaigns/skills/campaign.json").toURI()).getParent();
+        Path campaign = dir.resolve("skills");
+        Files.createDirectories(campaign.resolve("maps"));
+        for (String file : List.of("campaign.json", "maps/den.properties")) {
+            Files.copy(source.resolve(file), campaign.resolve(file));
+        }
+        return campaign;
     }
 
     private Path trialCampaign() throws Exception {

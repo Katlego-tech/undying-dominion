@@ -121,6 +121,10 @@ public final class DuelBrain {
                 if (!hostile && self.getPosition().distanceTo(nearest.getPosition()) > FIGHTING) yield null;
                 yield cast(ability, null, at);
             }
+            case LINE -> {
+                Unit target = nearestInRange(enemies, self, ability.range());
+                yield target == null ? null : cast(ability, null, target.getPosition());
+            }
             case SELF, AROUND_SELF -> {
                 int reach = ability.target() == Ability.Target.AROUND_SELF && hostile ? ability.radius() : FIGHTING;
                 int near = countNear(enemies, self.getPosition(), reach);

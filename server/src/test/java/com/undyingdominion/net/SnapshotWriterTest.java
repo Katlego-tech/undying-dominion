@@ -82,7 +82,7 @@ class SnapshotWriterTest {
 
         JSONObject you = new JSONObject(SnapshotWriter.state(engine, vesper, new JSONArray())).getJSONObject("you");
         assertEquals(List.of("LICH", KitFixture.SKILL), you.getJSONArray("locked").toList(), "roster order");
-        assertEquals(List.of("SKELETON_MAGE", "bone-armor"), new JSONObject(SnapshotWriter.state(engine, rook, new JSONArray()))
+        assertEquals(List.of("SKELETON_MAGE", "bone-armor", "corpse-throw"), new JSONObject(SnapshotWriter.state(engine, rook, new JSONArray()))
                 .getJSONObject("you").getJSONArray("locked").toList(), "the shipped necromancer locks only what Arc 2 teaches");
 
         engine.learn("LICH", true);
@@ -155,6 +155,47 @@ class SnapshotWriterTest {
             if (units.getJSONObject(i).getInt("id") == id) return units.getJSONObject(i);
         }
         throw new AssertionError("unit " + id + " not in the snapshot");
+    }
+
+    @Test
+    void creatureSkillsAreDescribed() throws Exception {
+        Campaign.load(Path.of(SnapshotWriterTest.class.getResource("/campaigns/skills/campaign.json").toURI()).getParent());
+
+        JSONObject types = SnapshotWriter.unitTypes();
+        JSONObject tortoise = types.getJSONObject("SHELL_TORTOISE");
+        assertTrue(tortoise.getBoolean("controlImmune"));
+        JSONArray skills = tortoise.getJSONArray("skills");
+        assertEquals(3, skills.length());
+        assertEquals(new JSONObject().put("id", "shell").put("label", "Shell").put("target", "SELF").put("range", 0).put("radius", 0)
+                .toMap(), skills.getJSONObject(0).toMap());
+        assertEquals(new JSONObject().put("id", "tail-sweep").put("label", "Tail Sweep").put("target", "AROUND_SELF")
+                .put("range", 0).put("radius", 2).toMap(), skills.getJSONObject(1).toMap());
+        assertEquals(new JSONObject().put("id", "bite").put("label", "Bite").put("target", "ENEMY").put("range", 1).put("radius", 0)
+                .toMap(), skills.getJSONObject(2).toMap(), "cooldowns and numbers stay on the server");
+        assertEquals("LINE", types.getJSONObject("RIFT_EYE").getJSONArray("skills").getJSONObject(0).getString("target"));
+        assertFalse(types.getJSONObject("MARSH_IMP").getBoolean("controlImmune"));
+        assertEquals(0, types.getJSONObject("MARSH_IMP").getJSONArray("skills").length());
+        assertFalse(types.getJSONObject("SKELETON_WARRIOR").getBoolean("controlImmune"));
+
+        // Stunned and charmed show on anyone's units, to everyone who sees them.
+        GameEngine engine = new GameEngine(MAP, GameRules.defaults().maxNeutrals(0), new Random(3));
+        Player vesper = join(engine, "Vesper");
+        Player corvin = join(engine, "Corvin");
+        Position near = engine.getUnit(corvin.getNecromancerId()).getPosition();
+        Unit stunned = engine.spawn(UnitType.SKELETON_WARRIOR, vesper.getId(), near.offset(1, 0));
+        Unit charmed = engine.spawn(UnitType.SKELETON_WARRIOR, vesper.getId(), near.offset(0, 1));
+        long tick = engine.getTick();
+        stunned.apply(new StatusEffect(Status.STUNNED, 0, tick + 30, corvin.getNecromancerId()));
+        charmed.apply(new StatusEffect(Status.CHARMED, 0, tick + 60, corvin.getNecromancerId()));
+
+        JSONArray units = new JSONObject(SnapshotWriter.state(engine, corvin, new JSONArray())).getJSONArray("units");
+        List<String> seen = new java.util.ArrayList<>();
+        for (int i = 0; i < units.length(); i++) {
+            JSONObject u = units.getJSONObject(i);
+            if (u.getInt("id") != stunned.getId() && u.getInt("id") != charmed.getId()) continue;
+            for (Object st : u.getJSONArray("statuses")) seen.add(((JSONObject) st).getString("id"));
+        }
+        assertEquals(List.of("stunned", "charmed"), seen);
     }
 
     private static Player join(GameEngine engine, String name) {

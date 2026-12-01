@@ -4,8 +4,10 @@ import com.undyingdominion.world.Position;
 
 import java.util.ArrayDeque;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.EnumMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -59,6 +61,18 @@ public class Unit {
     private final Map<Status, StatusEffect> statuses = new EnumMap<>(Status.class);
     private int shield;
     private long shieldUntilTick;
+    /** The one element that wears the shield away; any other is stopped whole. Null for a plain shield. */
+    private Element shieldBreaks;
+    /**
+     * The owner of the unit that charmed this one, read while CHARMED is on it. Not saved: the status is,
+     * with its source, and the engine sets this again from the source when it rebuilds a world.
+     */
+    private int charmOwner;
+    /**
+     * When each of a creature's skills is next ready, by ability id: absent means ready, and
+     * {@code Long.MAX_VALUE} a {@code once} skill already used. Null until the first cast, as most units never cast.
+     */
+    private Map<String, Long> skillReadyAt;
 
     public Unit(int id, UnitType type, int ownerId, Position position, boolean raised) {
         this.id = id;
@@ -67,27 +81,41 @@ public class Unit {
         this.position = position;
         this.raised = raised;
         this.hp = type.maxHp;
+        this.charmOwner = ownerId;
     }
 
     public boolean isAlive() { return hp > 0; }
 
-    /** Everyone is hostile to everyone with a different owner. Wild creatures share one owner. */
+    /** Everyone is hostile to everyone of a different allegiance. Wild creatures share one owner. */
     public boolean isHostileTo(Unit other) {
-        return other.ownerId != ownerId;
+        return other.allegiance() != allegiance();
+    }
+
+    /** The side the unit fights for: its charmer's owner while CHARMED, else its owner. */
+    public int allegiance() {
+        return has(Status.CHARMED) ? charmOwner : ownerId;
+    }
+
+    /** Whose side a charm turns the unit to; the engine sets it whenever it applies CHARMED. */
+    void charmedBy(int owner) {
+        charmOwner = owner;
     }
 
     /**
      * Takes damage and remembers who dealt it, so the kill can be credited. The element comes first: an
      * immune unit takes nothing and a resistant one half, rounded down. A unit setting a trap has its
      * guard down and takes double, as a robot's shields drop while it sets a mine. WARD and EXPOSED
-     * change the amount, then a shield soaks up what it can.
+     * change the amount, then a shield soaks up what it can. A shield that only one element breaks stops
+     * every other whole.
      */
     public void takeDamage(int amount, Element element, int attackerOwner) {
         int dealt = amount * percentTaken(element) / 100;
         dealt = order == Order.SET_TRAP ? dealt * 2 : dealt;
         dealt = dealt * (100 - magnitude(Status.WARD) + magnitude(Status.EXPOSED)) / 100;
+        if (shield > 0 && shieldBreaks != null && element != shieldBreaks) dealt = 0;
         int absorbed = Math.min(shield, Math.max(0, dealt));
         shield -= absorbed;
+        if (shield == 0) shieldBreaks = null;
         hp = Math.max(0, hp - Math.max(0, dealt - absorbed));
         lastHitByOwner = attackerOwner;
         hasBeenHit = true;
@@ -165,17 +193,55 @@ public class Unit {
 
     /** Absorbs the next {@code amount} damage until {@code untilTick}. A smaller shield is replaced, a larger one kept. */
     public void shield(int amount, long untilTick) {
+        shield(amount, untilTick, null);
+    }
+
+    /** As {@link #shield(int, long)}; with {@code breaks}, only that element wears it and every other is stopped whole. */
+    public void shield(int amount, long untilTick, Element breaks) {
         if (amount < shield) return;
         shield = amount;
         shieldUntilTick = untilTick;
+        shieldBreaks = amount > 0 ? breaks : null;
     }
 
     public int getShield() { return shield; }
 
+    /** The element that breaks the shield standing now, or null for none or a plain one. */
+    public Element getShieldBreaks() { return shieldBreaks; }
+
     /** Lets statuses and the shield run out. */
     public void expire(long tick) {
         if (!statuses.isEmpty()) statuses.values().removeIf(e -> e.untilTick() <= tick);
-        if (shield > 0 && shieldUntilTick <= tick) shield = 0;
+        if (shield > 0 && shieldUntilTick <= tick) {
+            shield = 0;
+            shieldBreaks = null;
+        }
+    }
+
+    // --- A creature's skills ---
+
+    /** Whether the skill is off cooldown and not spent. */
+    public boolean skillReady(String id, long tick) {
+        if (skillReadyAt == null) return true;
+        Long ready = skillReadyAt.get(id);
+        return ready == null || tick >= ready;
+    }
+
+    /** The skill is next ready at {@code readyTick}; {@code Long.MAX_VALUE} spends it for good. */
+    public void startSkillCooldown(String id, long readyTick) {
+        if (skillReadyAt == null) skillReadyAt = new LinkedHashMap<>();
+        skillReadyAt.put(id, readyTick);
+    }
+
+    /** A reset from a creature's own skill: every other skill still cooling is ready now, spent ones stay spent. */
+    void resetSkillCooldowns(String exceptId, long tick) {
+        if (skillReadyAt == null) return;
+        skillReadyAt.replaceAll((id, ready) -> id.equals(exceptId) || ready == Long.MAX_VALUE ? ready : Math.min(ready, tick));
+    }
+
+    /** Every skill's ready tick, in the order first cast; empty if it never cast. */
+    public Map<String, Long> skillReadyAt() {
+        return skillReadyAt == null ? Map.of() : Collections.unmodifiableMap(skillReadyAt);
     }
 
     /** Drops the unit without crediting anyone, e.g. when its necromancer falls. */
@@ -272,7 +338,8 @@ public class Unit {
         return new UnitState(id, type.name(), ownerId, raised, position, facingX, facingY, hp, order, destination,
                 targetId, autoTarget, modeEndsTick, List.copyOf(path), pathGoal, pathComputedTick, blockedTicks,
                 moveReadyTick, attackReadyTick, nextWanderTick, lastHitByOwner, hasBeenHit, expiresAtTick,
-                List.copyOf(statuses.values()), shield, shieldUntilTick);
+                List.copyOf(statuses.values()), shield, shieldUntilTick, skillReadyAt(),
+                shieldBreaks == null ? null : shieldBreaks.name());
     }
 
     static Unit restore(UnitState state) {
@@ -298,6 +365,8 @@ public class Unit {
         for (StatusEffect effect : state.statuses()) unit.statuses.put(effect.status(), effect);
         unit.shield = state.shield();
         unit.shieldUntilTick = state.shieldUntilTick();
+        if (!state.skillReadyAt().isEmpty()) unit.skillReadyAt = new LinkedHashMap<>(state.skillReadyAt());
+        unit.shieldBreaks = state.shieldBreaks() == null ? null : Element.valueOf(state.shieldBreaks());
         return unit;
     }
 

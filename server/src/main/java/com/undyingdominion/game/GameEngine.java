@@ -61,6 +61,8 @@ public class GameEngine {
     /** Statuses an ability applies some time after it's cast, such as Berserk's weakness. */
     private final List<Scheduled> scheduled = new ArrayList<>();
     private final Abilities abilities = new Abilities(this);
+    /** Chooses and casts the skills of creatures no player commands (docs/design/creature-skills.md §3). */
+    private final CreatureMind mind = new CreatureMind(this, abilities);
     /** Each player's sight, worked out at most once a tick, for units deciding whether they notice a stealthed enemy. */
     private final Map<Integer, Visibility> sightThisTick = new HashMap<>();
     /**
@@ -325,6 +327,7 @@ public class GameEngine {
             player.notice("The dead cannot raise the dead.");
             return;
         }
+        if (refusedAsStunned(player)) return;
         if (necromancer.getPosition().distanceTo(corpse.position()) > rules.raiseRange()) {
             player.notice("Too far away to raise. Move within " + rules.raiseRange() + " tiles.");
             return;
@@ -364,10 +367,11 @@ public class GameEngine {
     }
 
     /**
-     * Corpse Explosion. At Burst a corpse (on the field within raising range, or stored and dropped on a
-     * tile within it) hurts every enemy around it. At Directed it strikes one chosen enemy within reach of
-     * the corpse (of the necromancer, for a stored one); at Split it shares a bigger blast between up to
-     * a few. Nothing is spent until the blast is sure to go off.
+     * Corpse Explosion. At Burst a corpse (on the field within raising range, or stored and thrown onto a
+     * tile the player can see within {@link #explodeThrowRange}) hurts every enemy around it. At Directed
+     * it strikes one chosen enemy within reach of the corpse (for a stored one, of the tile it was thrown
+     * to, or of the necromancer); at Split it shares a bigger blast between up to a few. Nothing is spent
+     * until the blast is sure to go off.
      */
     private void explode(Player player, Command.Explode order) {
         if (refusedAsLocked(player, "explode")) return;
@@ -376,6 +380,7 @@ public class GameEngine {
             player.notice("The dead cannot detonate the dead.");
             return;
         }
+        if (refusedAsStunned(player)) return;
         ExplodeStage stage = explodeStage(player);
         Corpse corpse = null;
         UnitType type;
@@ -389,13 +394,19 @@ public class GameEngine {
             }
             type = player.ossuary().get(order.stored());
             from = necromancer.getPosition();
-            if (stage == ExplodeStage.BURST) {
+            // Burst needs a spot; once aimed, a corpse thrown to one reaches from there, else from the necromancer.
+            if (stage == ExplodeStage.BURST || order.tile() != null) {
                 if (order.tile() == null || !map.inBounds(order.tile())) {
                     player.notice("Choose where to drop the corpse.");
                     return;
                 }
-                if (from.distanceTo(order.tile()) > rules.raiseRange()) {
-                    player.notice("Too far away. Move within " + rules.raiseRange() + " tiles of the spot.");
+                int reach = explodeThrowRange(player);
+                if (from.distanceTo(order.tile()) > reach) {
+                    player.notice("Too far away. Move within " + reach + " tiles of the spot.");
+                    return;
+                }
+                if (!sightOf(player).sees(order.tile())) {
+                    player.notice("You can't see that spot.");
                     return;
                 }
                 from = order.tile();
@@ -429,7 +440,7 @@ public class GameEngine {
             Visibility sight = sightOf(player);
             for (int id : ids.stream().distinct().toList()) {
                 Unit target = units.get(id);
-                if (target == null || !target.isAlive() || target.getOwnerId() == player.getId()) {
+                if (target == null || !target.isAlive() || !necromancer.isHostileTo(target)) {
                     player.notice("That target is gone.");
                     return;
                 }
@@ -454,7 +465,7 @@ public class GameEngine {
         int blast = blastOf(player, type);
         if (stage == ExplodeStage.BURST) {
             for (Unit unit : units.values()) {
-                if (unit.isAlive() && unit.getOwnerId() != player.getId()
+                if (unit.isAlive() && necromancer.isHostileTo(unit)
                         && unit.getPosition().distanceTo(from) <= rules.explodeRadius()) {
                     hit(unit, blast, Element.PHYSICAL, player.getId());
                 }
@@ -471,6 +482,17 @@ public class GameEngine {
         }
     }
 
+    /**
+     * How far from the necromancer this player may throw a stored corpse: the rule, or Corpse Throw's
+     * range once it's learned (docs/design/creature-skills.md §6 "Throwing a corpse").
+     */
+    public int explodeThrowRange(Player player) {
+        int reach = rules.explodeThrowRange();
+        Ability corpseThrow = player.commander().ability("corpse-throw");
+        if (corpseThrow == null || isLocked(player, corpseThrow.id())) return reach;
+        return Math.max(reach, corpseThrow.range());
+    }
+
     /** Takes a corpse within raising range into the ossuary, to detonate later and elsewhere. */
     /** Collecting only serves Corpse Explosion, so the explode lock covers it. */
     private void collect(Player player, int corpseId) {
@@ -485,6 +507,7 @@ public class GameEngine {
             player.notice("The dead cannot carry the dead.");
             return;
         }
+        if (refusedAsStunned(player)) return;
         if (necromancer.getPosition().distanceTo(corpse.position()) > rules.raiseRange()) {
             player.notice("Too far away. Move within " + rules.raiseRange() + " tiles of the corpse.");
             return;
@@ -504,7 +527,8 @@ public class GameEngine {
      */
     private void fuse(Player player, List<Integer> unitIds) {
         if (refusedAsLocked(player, "fuse")) return;
-        List<Unit> selected = ownedUnits(player, unitIds).stream()
+        if (refusedAsStunned(player)) return;
+        List<Unit> selected = loyalUnits(player, unitIds).stream()
                 .filter(u -> u.getType() == UnitType.SKELETON_WARRIOR && !u.isRooted())
                 .toList();
         List<Unit> warriors = selected.stream().filter(u -> !u.isRaised()).toList();
@@ -539,7 +563,7 @@ public class GameEngine {
     }
 
     private void mend(Player player, List<Integer> unitIds) {
-        for (Unit unit : ownedUnits(player, unitIds)) {
+        for (Unit unit : loyalUnits(player, unitIds)) {
             if (unit.isRooted() || unit.getHp() >= unit.getType().maxHp) continue;
             unit.orderMode(Order.MEND, tick + rules.mendTicks());
         }
@@ -547,7 +571,7 @@ public class GameEngine {
 
     private void setTrap(Player player, List<Integer> unitIds) {
         boolean anyWarden = false;
-        for (Unit unit : ownedUnits(player, unitIds)) {
+        for (Unit unit : loyalUnits(player, unitIds)) {
             if (!unit.getType().laysTraps() || unit.isRooted()) continue;
             anyWarden = true;
             if (traps.containsKey(unit.getPosition())) {
@@ -566,7 +590,7 @@ public class GameEngine {
      */
     private void dismiss(Player player, List<Integer> unitIds) {
         int dismissed = 0;
-        for (Unit unit : ownedUnits(player, unitIds)) {
+        for (Unit unit : loyalUnits(player, unitIds)) {
             if (unit.getType().isCommander()) continue;
             events.add(GameEvent.at(GameEvent.Kind.DEATH, unit));
             removeUnit(unit);
@@ -636,7 +660,13 @@ public class GameEngine {
      */
     private void tickStatuses() {
         reveals.removeIf(r -> r.untilTick() <= tick);
-        for (Unit unit : units.values()) unit.expire(tick);
+        for (Unit unit : units.values()) {
+            unit.expire(tick);
+            if (unit.has(Status.CHARMED)) {
+                Unit charmer = units.get(unit.status(Status.CHARMED).sourceUnitId());
+                if (charmer == null || !charmer.isAlive()) unit.remove(Status.CHARMED);  // the charm dies with its caster
+            }
+        }
         if (!scheduled.isEmpty()) {
             List<Scheduled> due = scheduled.stream().filter(s -> s.atTick() <= tick).toList();
             scheduled.removeAll(due);
@@ -679,23 +709,42 @@ public class GameEngine {
     }
 
     /**
-     * Puts a status on a unit, unless it's control from another side on an UNSTOPPABLE unit, or the
-     * unit's commander passive makes it immune. UNSTOPPABLE also strips such control already there.
+     * Puts a status on a unit, unless it's control from another side on an UNSTOPPABLE unit or a
+     * {@code controlImmune} type, a charm on a commander, or the unit's commander passive makes it immune.
+     * UNSTOPPABLE also strips such control already there. A charm turns the unit to its charmer's side
+     * and drops what it was doing (docs/design/creature-skills.md §3).
      */
     void applyStatus(Unit unit, Status status, int magnitude, long untilTick, Unit source) {
         int sourceId = source == null ? 0 : source.getId();
-        if (status.isControl() && unit.has(Status.UNSTOPPABLE) && fromAnotherSide(unit, sourceId)) return;
+        if (status.isControl() && (unit.has(Status.UNSTOPPABLE) || unit.getType().controlImmune)
+                && fromAnotherSide(unit, sourceId)) {
+            return;
+        }
+        if (status == Status.CHARMED && (unit.getType().isCommander() || source == null)) return;
         if (unit.getType().isCommander()) {
             Player owner = players.get(unit.getOwnerId());
             Passive passive = owner == null ? null : owner.commander().passive();
             if (passive != null && passive.kind() == Passive.Kind.IMMUNE && passive.status() == status) return;
         }
         unit.apply(new StatusEffect(status, magnitude, untilTick, sourceId));
+        if (status == Status.CHARMED) charm(unit);
         if (status == Status.UNSTOPPABLE) {
             for (StatusEffect present : List.copyOf(unit.statuses())) {
                 if (present.status().isControl() && fromAnotherSide(unit, present.sourceUnitId())) unit.remove(present.status());
             }
         }
+    }
+
+    /** Turns a charmed unit to the side of whoever's charm it carries, or ends the charm if they're gone. */
+    private void charm(Unit unit) {
+        Unit charmer = units.get(unit.status(Status.CHARMED).sourceUnitId());
+        if (charmer == null || !charmer.isAlive()) {
+            unit.remove(Status.CHARMED);
+            return;
+        }
+        unit.charmedBy(charmer.allegiance());
+        unit.clearTarget();
+        unit.clearPath();
     }
 
     /** A unit's own side never stops it: Iron Stance roots the Bulwark while he's unstoppable. */
@@ -729,7 +778,7 @@ public class GameEngine {
     }
 
     void abilityDamage(Unit caster, Unit target, int amount, Element element) {
-        hit(target, outgoing(caster, target, amount), element, caster.getOwnerId());
+        hit(target, outgoing(caster, target, amount), element, caster.allegiance());
     }
 
     /** Damage from a player's unit, ability, trap or corpse, and the immunity notice if it couldn't hurt. */
@@ -753,7 +802,7 @@ public class GameEngine {
     }
 
     /** Whether a stealthed unit can be noticed by this one: next to it, or found by its owner's sight. */
-    private boolean senses(Unit unit, Unit other) {
+    boolean senses(Unit unit, Unit other) {
         if (!other.has(Status.STEALTHED) || unit.getPosition().distanceTo(other.getPosition()) <= 1) return true;
         Player owner = players.get(unit.getOwnerId());
         return owner != null && sightThisTick.computeIfAbsent(owner.getId(), id -> sightOf(owner)).shows(other);
@@ -877,6 +926,11 @@ public class GameEngine {
         }
     }
 
+    /** Removes every corpse on the field within {@code radius} tiles of {@code from}, 0 for all of them. Ossuaries are not the field. */
+    void scatterCorpses(Position from, int radius) {
+        corpses.values().removeIf(c -> radius == 0 || c.position().distanceTo(from) <= radius);
+    }
+
     private void decayCorpses() {
         corpses.values().removeIf(c -> c.decaysAtTick() <= tick);
     }
@@ -888,11 +942,14 @@ public class GameEngine {
             if (tick >= unit.getModeEndsTick()) finishMode(unit);
             return;
         }
+        if (unit.has(Status.STUNNED)) return;  // orders are kept, and resume when it ends
+        // ≤ NEUTRAL: the wild, and the allies and rivals of docs/design/allies.md. A cast is the unit's tick.
+        if (unit.getOwnerId() <= Unit.NEUTRAL && mind.consider(unit)) return;
 
         StatusEffect taunt = unit.status(Status.TAUNTED);
         if (taunt != null) {
             Unit taunter = units.get(taunt.sourceUnitId());
-            if (taunter == null || !taunter.isAlive() || !inVision(unit, taunter)) {
+            if (taunter == null || !taunter.isAlive() || !unit.isHostileTo(taunter) || !inVision(unit, taunter)) {
                 unit.remove(Status.TAUNTED);
             } else if (unit.getOrder() != Order.MOVE && unit.getType().canAttack()) {
                 engage(unit, taunter, true);
@@ -901,18 +958,26 @@ public class GameEngine {
         }
 
         Unit target = unit.getTargetId() == null ? null : units.get(unit.getTargetId());
-        if (target != null && (!target.isAlive() || !senses(unit, target))) target = null;
+        // A charm beginning or ending can leave a unit aimed at its own side.
+        if (target != null && (!target.isAlive() || !unit.isHostileTo(target) || !senses(unit, target))) target = null;
         if (target != null && unit.isAutoTarget()
                 && unit.getPosition().distanceTo(target.getPosition()) > unit.getType().aggroRange + 3) {
             target = null;
         }
-        if (target == null && unit.getTargetId() != null) {
+        if (target == null && (unit.getTargetId() != null || unit.getOrder() == Order.ATTACK)) {
             if (unit.getOrder() == Order.ATTACK) {
                 unit.orderIdle();
             } else {
                 unit.clearTarget();
                 unit.clearPath();
             }
+        }
+
+        // A charmed unit ignores its orders and fights as the wild do, keeping its order for after.
+        if (unit.has(Status.CHARMED)) {
+            if (target == null) target = acquire(unit);
+            if (target != null) engage(unit, target, true);
+            return;
         }
 
         switch (unit.getOrder()) {
@@ -1061,14 +1126,15 @@ public class GameEngine {
             attacker.remove(Status.EMPOWERED);
         }
         Element element = type.element;
-        if (target.takeStrike(damage, element, attacker.getOwnerId(), random)) tellImmunity(target, element, attacker.getOwnerId());
+        int side = attacker.allegiance();  // a charmed unit's blows count for its charmer's side
+        if (target.takeStrike(damage, element, side, random)) tellImmunity(target, element, side);
 
         int around = Math.max(type.splashRadius, attacker.has(Status.CLEAVING) ? 1 : 0);
         if (around > 0) {
             for (Unit other : units.values()) {
                 if (other == target || !other.isAlive() || !attacker.isHostileTo(other)) continue;
                 if (other.getPosition().distanceTo(target.getPosition()) <= around) {
-                    other.takeDamage(damage / 2, element, attacker.getOwnerId());
+                    other.takeDamage(damage / 2, element, side);
                 }
             }
         }
@@ -1185,6 +1251,11 @@ public class GameEngine {
         return commander != null && commander.isAlive() ? commander : null;
     }
 
+    /** Whoever stands on the tile, or null. */
+    Unit unitAt(Position p) {
+        return occupancy.get(p);
+    }
+
     void event(GameEvent event) {
         events.add(event);
     }
@@ -1203,7 +1274,12 @@ public class GameEngine {
 
     /** A unit an ability places for no energy: in the legion, and crumbling after {@code ticks} if that's not 0. */
     Unit summonFree(UnitType type, Player player, Position spot, int ticks) {
-        Unit unit = addUnit(placed(type), player.getId(), spot, false);
+        return summonFree(type, player.getId(), spot, ticks);
+    }
+
+    /** As above, for any owner: a creature's skill summons with the creature's. */
+    Unit summonFree(UnitType type, int ownerId, Position spot, int ticks) {
+        Unit unit = addUnit(placed(type), ownerId, spot, false);
         if (ticks > 0) unit.setExpiresAtTick(tick + ticks);
         events.add(GameEvent.at(GameEvent.Kind.SUMMON, unit));
         return unit;
@@ -1244,12 +1320,27 @@ public class GameEngine {
 
     /**
      * Owned units that will take an order. Units that are mending or laying a trap are committed,
-     * as a Robot Worlds robot could not move while it repaired or set a mine.
+     * as a Robot Worlds robot could not move while it repaired or set a mine; a charmed one isn't listening.
      */
     private List<Unit> commandable(Player player, List<Integer> ids) {
-        List<Unit> units = ownedUnits(player, ids);
+        List<Unit> units = loyalUnits(player, ids);
         units.removeIf(Unit::isRooted);
         return units;
+    }
+
+    /** Owned units that still answer to their owner: a charmed one isn't listening, to orders, fusing, mending or dismissal. */
+    private List<Unit> loyalUnits(Player player, List<Integer> ids) {
+        List<Unit> units = ownedUnits(player, ids);
+        units.removeIf(u -> u.has(Status.CHARMED));
+        return units;
+    }
+
+    /** A stunned commander can't raise, detonate, collect or fuse, as it can't cast (creature-skills.md §3). */
+    private boolean refusedAsStunned(Player player) {
+        Unit commander = commanderOf(player);
+        if (commander == null || !commander.has(Status.STUNNED)) return false;
+        player.notice("You are stunned.");
+        return true;
     }
 
     private static Position centroid(List<Unit> group) {
@@ -1399,6 +1490,12 @@ public class GameEngine {
             Unit unit = Unit.restore(saved);
             engine.units.put(unit.getId(), unit);
             engine.occupancy.put(unit.getPosition(), unit);
+        }
+        // The charm's side isn't saved, only its source; nothing else about the unit changes.
+        for (Unit unit : engine.units.values()) {
+            if (!unit.has(Status.CHARMED)) continue;
+            Unit charmer = engine.units.get(unit.status(Status.CHARMED).sourceUnitId());
+            if (charmer != null) unit.charmedBy(charmer.allegiance());
         }
         for (Corpse corpse : state.corpses()) engine.corpses.put(corpse.id(), corpse);
         for (Trap trap : state.traps()) engine.traps.put(trap.position(), trap);

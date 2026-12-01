@@ -11,6 +11,8 @@ import java.util.Set;
  * Casting: the checks a cast must pass, then each of the ability's effects in order. Kept apart from
  * {@link GameEngine} so the engine stays readable; it runs on the loop thread with the engine's state.
  * A cast that fails a check spends nothing, and the player hears why (docs/design/characters.md §6).
+ * A creature's skill goes through {@link #castBy}: the same checks without energy or notices, and the
+ * same resolution, with its cooldown kept on the unit (docs/design/creature-skills.md §3).
  */
 final class Abilities {
 
@@ -23,7 +25,8 @@ final class Abilities {
     void cast(Player player, Command.Cast cast) {
         Ability ability = player.commander().ability(cast.abilityId());
         // The server checks the kit before queueing a cast; a rise as someone else can come between.
-        if (ability == null) return;
+        // A passive with no slot (Corpse Throw) is never cast.
+        if (ability == null || ability.slot() == null) return;
         String label = ability.label();
         if (engine.isLocked(player, ability.id())) {
             player.notice(label + " is not learned yet.");
@@ -32,6 +35,10 @@ final class Abilities {
         Unit caster = engine.commanderOf(player);
         if (caster == null) {
             player.notice("The fallen cannot use " + label + ".");
+            return;
+        }
+        if (caster.has(Status.STUNNED)) {
+            player.notice("You are stunned.");
             return;
         }
         if (caster.has(Status.SILENCED)) {
@@ -59,9 +66,13 @@ final class Abilities {
         Position tile = caster.getPosition();
         switch (ability.target()) {
             case SELF, AROUND_SELF -> { }
-            case TILE -> {
+            case TILE, LINE -> {
                 tile = cast.tile();
                 if (tile == null || !engine.getMap().inBounds(tile)) return;
+                if (ability.target() == Ability.Target.LINE && tile.equals(caster.getPosition())) {
+                    player.notice(label + " needs a tile away from you.");
+                    return;
+                }
                 if (!inRange(player, ability, caster, tile)) return;
             }
             case ENEMY, ENEMY_COMMANDER, ALLY -> {
@@ -105,9 +116,49 @@ final class Abilities {
         for (Effect effect : ability.effects()) r.resolve(effect);
     }
 
+    /**
+     * A cast by a unit no player is steering: the checks without energy or notices, then the same
+     * resolution. The cooldown starts on the unit. Returns false, having spent nothing, when a check fails.
+     */
+    boolean castBy(Unit caster, Ability ability, Unit target, Position tile) {
+        if (!caster.isAlive() || caster.has(Status.STUNNED) || caster.has(Status.SILENCED)) return false;
+        if (caster.has(Status.ROOTED) && ability.effects().stream().anyMatch(e -> e instanceof Effect.Dash)) return false;
+        long tick = engine.getTick();
+        if (!caster.skillReady(ability.id(), tick)) return false;
+        Position from = caster.getPosition();
+        switch (ability.target()) {
+            case SELF, AROUND_SELF -> {
+                target = null;
+                tile = from;
+            }
+            case TILE, LINE -> {
+                target = null;
+                if (tile == null || !engine.getMap().inBounds(tile) || from.distanceTo(tile) > ability.range()) return false;
+                if (ability.target() == Ability.Target.LINE && tile.equals(from)) return false;
+            }
+            case ENEMY, ENEMY_COMMANDER, ALLY -> {
+                if (target == null || !target.isAlive() || !fits(ability.target(), caster, target)) return false;
+                tile = target.getPosition();
+                if (from.distanceTo(tile) > ability.range() || !engine.senses(caster, target)) return false;
+                if (from.distanceTo(tile) > 1 && !engine.getMap().hasLineOfSight(from, tile)) return false;
+            }
+            case CORPSE, SELECTION -> {
+                return false;
+            }
+        }
+
+        caster.startSkillCooldown(ability.id(), tick + ability.cooldownTicks());
+        boolean wasStealthed = caster.has(Status.STEALTHED);
+        caster.remove(Status.STEALTHED);
+        engine.event(GameEvent.cast(caster, ability, target, tile));
+        Resolution r = new Resolution(null, ability, caster, target, tile, wasStealthed);
+        for (Effect effect : ability.effects()) r.resolve(effect);
+        return true;
+    }
+
     private static boolean fits(Ability.Target kind, Unit caster, Unit target) {
         return switch (kind) {
-            case ALLY -> target.getOwnerId() == caster.getOwnerId();
+            case ALLY -> target.allegiance() == caster.allegiance();
             case ENEMY -> caster.isHostileTo(target);
             case ENEMY_COMMANDER -> caster.isHostileTo(target) && target.getType().isCommander();
             default -> false;
@@ -120,7 +171,10 @@ final class Abilities {
         return false;
     }
 
-    /** One cast's effects, in order, sharing where the area is centred and what the cast placed. */
+    /**
+     * One cast's effects, in order, sharing where the area is centred and what the cast placed. The
+     * player is null for a creature's skill: nobody hears a notice, nothing counts against a legion cap.
+     */
     private final class Resolution {
         private final Player player;
         private final Ability ability;
@@ -137,7 +191,8 @@ final class Abilities {
             this.caster = caster;
             this.target = target;
             this.wasStealthed = wasStealthed;
-            this.centre = ability.target() == Ability.Target.TILE || target != null ? tile : caster.getPosition();
+            boolean aimed = ability.target() == Ability.Target.TILE || ability.target() == Ability.Target.LINE;
+            this.centre = aimed || target != null ? tile : caster.getPosition();
         }
 
         void resolve(Effect effect) {
@@ -148,7 +203,7 @@ final class Abilities {
                     for (Unit u : recipients(d)) engine.abilityDamage(caster, u, amount, d.element());
                 }
                 case Effect.Heal h -> recipients(h).forEach(u -> u.heal(h.amount()));
-                case Effect.Shield s -> recipients(s).forEach(u -> u.shield(s.amount(), tick + s.ticks()));
+                case Effect.Shield s -> recipients(s).forEach(u -> u.shield(s.amount(), tick + s.ticks(), s.breaks()));
                 case Effect.Apply a -> {
                     for (Unit u : recipients(a)) {
                         if (a.afterTicks() > 0) {
@@ -167,13 +222,22 @@ final class Abilities {
                 case Effect.Push p -> recipients(p).forEach(u -> push(u, p.tiles()));
                 case Effect.Summon s -> summon(s);
                 case Effect.Cleanse c -> recipients(c).forEach(Unit::cleanse);
+                case Effect.ScatterCorpses sc -> engine.scatterCorpses(caster.getPosition(), sc.radius());
                 case Effect.ResetCooldowns ignored -> {
+                    if (player == null) {
+                        caster.resetSkillCooldowns(ability.id(), tick);
+                        return;
+                    }
                     for (Ability other : player.commander().abilities()) {
                         if (!other.id().equals(ability.id())) player.clearCooldown(other.id());
                     }
                 }
-                case Effect.Reveal r -> engine.addReveal(new Visibility.Reveal(player.getId(), centre, ability.radius(),
-                        tick + r.ticks()));
+                case Effect.Reveal r -> {
+                    // What a reveal shows is a player's sight; a creature has none to share.
+                    if (player != null) {
+                        engine.addReveal(new Visibility.Reveal(player.getId(), centre, ability.radius(), tick + r.ticks()));
+                    }
+                }
                 case Effect.Native ignored -> { }
             }
         }
@@ -181,6 +245,13 @@ final class Abilities {
         private List<Unit> recipients(Effect effect) {
             Ability.Affects affects = effect.affects() != null ? effect.affects() : ability.affects();
             List<Unit> out = new ArrayList<>();
+            if (ability.target() == Ability.Target.LINE && (affects == Ability.Affects.TARGET || affects == Ability.Affects.ENEMIES)) {
+                for (Position p : ray(caster.getPosition(), centre, ability.range())) {
+                    Unit u = engine.unitAt(p);
+                    if (u != null && u.isAlive() && caster.isHostileTo(u)) out.add(u);
+                }
+                return out;
+            }
             switch (affects) {
                 case CASTER -> out.add(caster);
                 case TARGET -> {
@@ -190,7 +261,7 @@ final class Abilities {
                 case ENEMIES, OWN -> {
                     for (Unit u : engine.getUnits()) {
                         if (!u.isAlive() || u.getPosition().distanceTo(centre) > ability.radius()) continue;
-                        if ((affects == Ability.Affects.OWN) == (u.getOwnerId() == caster.getOwnerId())) out.add(u);
+                        if ((affects == Ability.Affects.OWN) == (u.allegiance() == caster.allegiance())) out.add(u);
                     }
                 }
             }
@@ -225,7 +296,7 @@ final class Abilities {
                 if (landing.equals(from) && from.distanceTo(goal) > 1) landing = null;
             }
             if (landing == null) {
-                player.notice("No room to land.");
+                if (player != null) player.notice("No room to land.");
                 return;
             }
             if (!landing.equals(from)) engine.place(caster, landing);
@@ -260,6 +331,10 @@ final class Abilities {
         }
 
         private void summon(Effect.Summon s) {
+            if (player == null) {
+                summonForCreature(s);
+                return;
+            }
             if (caster.has(Status.SEALED)) {
                 player.notice("You are sealed and cannot " + player.commander().verb().toLowerCase() + ".");
                 return;
@@ -275,6 +350,38 @@ final class Abilities {
             int lost = s.count() - placed;
             if (lost > 0) player.notice("Your legion is full: " + lost + " " + s.unit().label + " could not answer.");
         }
+
+        /**
+         * A creature's summon: with the caster's owner, at most {@code count}, no cap; those with no room
+         * are lost, silently. The type is looked up by name so a creature summoned carries its own skills.
+         */
+        private void summonForCreature(Effect.Summon s) {
+            if (caster.has(Status.SEALED)) return;
+            UnitType type = UnitType.valueOf(s.unit().name());
+            for (int i = 0; i < s.count(); i++) {
+                Position spot = engine.freeTileNear(centre, 3);
+                if (spot == null) return;
+                summoned = engine.summonFree(type, caster.getOwnerId(), spot, s.ticks());
+            }
+        }
+    }
+
+    /**
+     * A LINE's tiles: from {@code from} through {@code through} out to {@code range} tiles, walked as
+     * {@code GameMap.hasLineOfSight} walks, stopping at the map's edge or the first tile that blocks sight.
+     * Aimed at a whole multiple of the step, so the walk passes through the tile aimed at.
+     */
+    List<Position> ray(Position from, Position through, int range) {
+        int dx = through.x() - from.x(), dy = through.y() - from.y();
+        int step = Math.max(Math.abs(dx), Math.abs(dy));
+        List<Position> out = new ArrayList<>();
+        if (step == 0) return out;
+        int times = (range + step - 1) / step;
+        for (Position p : line(from, from.offset(dx * times, dy * times))) {
+            if (from.distanceTo(p) > range || !engine.getMap().inBounds(p) || engine.getMap().terrainAt(p).blocksSight) break;
+            out.add(p);
+        }
+        return out;
     }
 
     /** The tiles from {@code a} to {@code b}, excluding {@code a}, one step at a time. */

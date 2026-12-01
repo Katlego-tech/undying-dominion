@@ -9,11 +9,14 @@ import java.util.List;
 public record Ability(String id, String label, Slot slot, Target target, int cost, int cooldownTicks,
                       int range, int radius, Affects affects, List<Effect> effects) {
 
-    /** Which key it sits on: R, F and X. */
+    /** Which key it sits on: R, F and X. Null for a passive that is never cast (Corpse Throw). */
     public enum Slot { BASIC, UTILITY, SIGNATURE }
 
-    /** What the player points it at. CORPSE and SELECTION are the necromancer's own commands. */
-    public enum Target { SELF, AROUND_SELF, ALLY, ENEMY, ENEMY_COMMANDER, TILE, CORPSE, SELECTION }
+    /**
+     * What the player points it at. CORPSE and SELECTION are the necromancer's own commands. LINE runs
+     * from the caster through the tile aimed at, out to the range (docs/design/creature-skills.md §6).
+     */
+    public enum Target { SELF, AROUND_SELF, ALLY, ENEMY, ENEMY_COMMANDER, TILE, LINE, CORPSE, SELECTION }
 
     /** TARGET: the unit aimed at, or the caster for SELF. CASTER: the commander's unit alone. */
     public enum Affects { TARGET, ENEMIES, OWN, CASTER }

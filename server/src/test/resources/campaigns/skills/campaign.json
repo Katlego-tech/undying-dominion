@@ -1,0 +1,82 @@
+{
+  "title": "A Skills Campaign",
+  "creatures": {
+    "SHELL_TORTOISE": {
+      "label": "Shell Tortoise", "level": 19, "hp": 1600, "damage": 24, "splash": 1, "boss": true,
+      "look": "BEAST", "controlImmune": true,
+      "skills": [
+        {"id": "shell", "label": "Shell", "target": "SELF", "cooldown": 0,
+         "use": {"when": "HP_BELOW", "percent": 50},
+         "effects": [{"kind": "status", "status": "WARD", "magnitude": 100, "seconds": 10},
+                     {"kind": "status", "status": "ROOTED", "seconds": 10, "affects": "CASTER"}]},
+        {"id": "tail-sweep", "label": "Tail Sweep", "target": "AROUND_SELF", "cooldown": 12, "radius": 2,
+         "affects": "ENEMIES",
+         "effects": [{"kind": "damage", "amount": 30}, {"kind": "push", "tiles": 2}]},
+        {"id": "bite", "label": "Bite", "target": "ENEMY", "cooldown": 6, "range": 1,
+         "effects": [{"kind": "damage", "amount": 45}]}
+      ]
+    },
+    "MARSH_IMP": {"label": "Marsh Imp", "level": 4, "hp": 60, "damage": 6, "look": "GOBLIN"},
+    "GLOOM_WRAITH": {
+      "label": "Gloom Wraith", "level": 12, "hp": 300, "damage": 12, "aggro": 6, "look": "DEMON",
+      "skills": [
+        {"id": "fade", "label": "Fade", "target": "SELF", "cooldown": 20,
+         "effects": [{"kind": "status", "status": "INTANGIBLE", "seconds": 8}]}
+      ]
+    },
+    "PYRE_WITCH": {
+      "label": "Pyre Witch", "level": 15, "hp": 2000, "damage": 0, "aggro": 8, "vision": 8, "stationary": true,
+      "look": "HUMANOID",
+      "skills": [
+        {"id": "fire-rain", "label": "Fire Rain", "target": "TILE", "cooldown": 15, "range": 7, "radius": 1,
+         "affects": "ENEMIES", "use": {"prefer": ["SKELETON_MAGE"]},
+         "effects": [{"kind": "damage", "amount": 30, "element": "FIRE"}]},
+        {"id": "ember-bolt", "label": "Ember Bolt", "target": "ENEMY", "cooldown": 5, "range": 6,
+         "use": {"prefer": ["SKELETON_MAGE"]},
+         "effects": [{"kind": "damage", "amount": 20, "element": "FIRE"}]}
+      ]
+    },
+    "RIFT_EYE": {
+      "label": "Rift Eye", "level": 30, "hp": 2000, "damage": 0, "aggro": 20, "vision": 20, "stationary": true,
+      "look": "DEMON",
+      "skills": [
+        {"id": "ray", "label": "Ray", "target": "LINE", "cooldown": 8, "range": 20,
+         "effects": [{"kind": "damage", "amount": 120, "element": "FIRE"}]}
+      ]
+    },
+    "GRAVE_WAILER": {
+      "label": "Grave Wailer", "level": 10, "hp": 500, "damage": 8, "aggro": 6, "look": "DEMON",
+      "skills": [
+        {"id": "scream", "label": "Scream", "target": "SELF", "cooldown": 0, "use": {"when": "HP_BELOW", "percent": 60},
+         "effects": [{"kind": "scatterCorpses", "radius": 0}]}
+      ]
+    },
+    "PRISM_WARDEN": {
+      "label": "Prism Warden", "level": 25, "hp": 3000, "damage": 0, "aggro": 6, "stationary": true,
+      "look": "HUMANOID", "controlImmune": true,
+      "skills": [
+        {"id": "fire-ring", "label": "Fire Ring", "target": "SELF", "cooldown": 0, "use": {"when": "NO_SHIELD", "once": true},
+         "effects": [{"kind": "shield", "amount": 400, "seconds": 600, "breaks": "ICE"}]},
+        {"id": "frost-ring", "label": "Frost Ring", "target": "SELF", "cooldown": 0, "use": {"when": "NO_SHIELD", "once": true},
+         "effects": [{"kind": "shield", "amount": 400, "seconds": 600, "breaks": "FIRE"}]},
+        {"id": "storm-ring", "label": "Storm Ring", "target": "SELF", "cooldown": 0, "use": {"when": "NO_SHIELD", "once": true},
+         "effects": [{"kind": "shield", "amount": 400, "seconds": 600, "breaks": "WIND"}]},
+        {"id": "gale-ring", "label": "Gale Ring", "target": "SELF", "cooldown": 0, "use": {"when": "NO_SHIELD", "once": true},
+         "effects": [{"kind": "shield", "amount": 400, "seconds": 600, "breaks": "LIGHTNING"}]}
+      ]
+    }
+  },
+  "chapters": [
+    {
+      "id": "den", "title": "The Den", "source": "A test", "map": "maps/den.properties",
+      "start": {"area": [1, 1, 3, 3], "soul": 200},
+      "briefing": ["Wake the tortoise."],
+      "objective": {"kind": "KILL_BOSS", "unit": "SHELL_TORTOISE", "text": "Crack the shell"},
+      "spawns": [
+        {"unit": "SHELL_TORTOISE", "at": [[15, 10]]},
+        {"unit": "MARSH_IMP", "at": [[10, 15]]}
+      ],
+      "victory": ["The shell is cracked."]
+    }
+  ]
+}

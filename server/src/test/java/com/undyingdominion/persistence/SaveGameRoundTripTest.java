@@ -1,6 +1,7 @@
 package com.undyingdominion.persistence;
 
 import com.undyingdominion.game.Command;
+import com.undyingdominion.game.Element;
 import com.undyingdominion.game.EngineState;
 import com.undyingdominion.game.GameEngine;
 import com.undyingdominion.game.GameRules;
@@ -30,6 +31,7 @@ import java.util.Random;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** The invariants of docs/design/persistence.md §3: what is captured comes back exactly, and plays on identically. */
 class SaveGameRoundTripTest {
@@ -182,6 +184,54 @@ class SaveGameRoundTripTest {
         GameEngine rebuilt = GameEngine.rebuild(engine.getMap(), engine.getRules(), new Random(), old);
         assertEquals(0, rebuilt.getUnit(necromancer.getId()).getShield());
         assertEquals(0, rebuilt.getPlayer(1).cooldownLeft("bone-armor", engine.getTick()));
+    }
+
+    @Test
+    void skillCooldownsRoundTrip() throws Exception {
+        Campaign.load(Path.of(getClass().getResource("/campaigns/skills/campaign.json").toURI()).getParent());
+        long now = engine.getTick();
+        Unit boss = engine.spawn(UnitType.valueOf("SHELL_TORTOISE"), Unit.NEUTRAL, new Position(1, 11));
+        boss.startSkillCooldown("shell", Long.MAX_VALUE);
+        boss.startSkillCooldown("tail-sweep", now + 85);
+        Unit warden = engine.spawn(UnitType.valueOf("PRISM_WARDEN"), Unit.NEUTRAL, new Position(4, 11));
+        warden.startSkillCooldown("fire-ring", Long.MAX_VALUE);
+        warden.shield(400, now + 6000, Element.ICE);
+
+        String json = SaveGameCodec.toJson(save(engine.capture()));
+        assertTrue(json.contains("\"skillReadyAt\":{") && json.contains("\"shieldBreaks\":\"ICE\""), json);
+        SaveGame loaded = SaveGameCodec.fromJson(json);
+        assertEquals(save(engine.capture()), loaded);
+
+        GameEngine rebuilt = GameEngine.rebuild(engine.getMap(), engine.getRules(), new Random(), loaded.engine());
+        Unit back = rebuilt.getUnit(boss.getId());
+        assertEquals(Map.of("shell", Long.MAX_VALUE, "tail-sweep", now + 85), back.skillReadyAt());
+        assertFalse(back.skillReady("shell", now + 100_000), "a spent skill stays spent");
+        assertFalse(back.skillReady("tail-sweep", now + 84));
+        assertTrue(back.skillReady("tail-sweep", now + 85));
+        assertTrue(back.skillReady("bite", now), "one never cast is ready");
+        Unit ring = rebuilt.getUnit(warden.getId());
+        assertEquals(warden.capture(), ring.capture(), "every field, the ring's element included");
+        assertEquals(Element.ICE, ring.getShieldBreaks());
+        assertEquals(400, ring.getShield());
+        int hp = ring.getHp();
+        ring.takeDamage(100, Element.FIRE, 1);
+        assertEquals(400, ring.getShield(), "the ring still stops fire whole");
+        assertEquals(hp, ring.getHp());
+
+        // A save from before skills were kept: nothing had cast, nothing wore a ring.
+        JSONObject old = new JSONObject(json);
+        for (Object u : old.getJSONObject("engine").getJSONArray("units")) {
+            ((JSONObject) u).remove("skillReadyAt");
+            ((JSONObject) u).remove("shieldBreaks");
+        }
+        EngineState before = SaveGameCodec.fromJson(old.toString()).engine();
+        before.units().forEach(u -> {
+            assertEquals(Map.of(), u.skillReadyAt());
+            assertEquals(null, u.shieldBreaks());
+        });
+        Unit fresh = GameEngine.rebuild(engine.getMap(), engine.getRules(), new Random(), before).getUnit(boss.getId());
+        assertTrue(fresh.skillReady("shell", now));
+        assertEquals(Map.of(), fresh.skillReadyAt());
     }
 
     private SaveGame save(EngineState state) {

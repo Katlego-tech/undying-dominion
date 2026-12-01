@@ -1,10 +1,14 @@
 package com.undyingdominion.story;
 
+import com.undyingdominion.game.Ability;
 import com.undyingdominion.game.Command;
+import com.undyingdominion.game.Effect;
 import com.undyingdominion.game.Element;
 import com.undyingdominion.game.GameEngine;
 import com.undyingdominion.game.GameRules;
 import com.undyingdominion.game.Player;
+import com.undyingdominion.game.Skill;
+import com.undyingdominion.game.Status;
 import com.undyingdominion.game.Unit;
 import com.undyingdominion.game.UnitType;
 import com.undyingdominion.story.Campaign.Chapter;
@@ -86,8 +90,8 @@ class ChapterRunTest {
         assertEquals(1, engine.getPlayer(fresh).getLevel());
         assertEquals(0, engine.getPlayer(fresh).getXp());
         assertEquals(90 + engine.getRules().soulRegenPerSecond(), engine.getPlayer(fresh).getSoul(), "the chapter's soul and a tick's regen");
-        assertEquals(List.of("SKELETON_MAGE", "bone-armor"), engine.lockedFor(engine.getPlayer(fresh)),
-                "every summon and skill as before, and the Skeleton Mage and Bone Armor wait to be taught");
+        assertEquals(List.of("SKELETON_MAGE", "bone-armor", "corpse-throw"), engine.lockedFor(engine.getPlayer(fresh)),
+                "every summon and skill as before, and the Skeleton Mage, Bone Armor and Corpse Throw wait to be taught");
     }
 
     @Test
@@ -297,6 +301,112 @@ class ChapterRunTest {
                 """.formatted(fields));
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> Campaign.load(dir));
         assertEquals(message, e.getMessage());
+    }
+
+    // ------------------------------------------------------------------ creature skills (docs/design/creature-skills.md §6)
+
+    static Path skillsFolder() throws URISyntaxException {
+        return Path.of(ChapterRunTest.class.getResource("/campaigns/skills/campaign.json").toURI()).getParent();
+    }
+
+    @Test
+    void creatureSkillsLoad() throws Exception {
+        Campaign.load(skillsFolder());
+
+        UnitType tortoise = UnitType.valueOf("SHELL_TORTOISE");
+        assertTrue(tortoise.controlImmune);
+        assertEquals(List.of("shell", "tail-sweep", "bite"), tortoise.skills.stream().map(s -> s.ability().id()).toList(),
+                "in file order");
+
+        Skill shell = tortoise.skills.get(0);
+        assertEquals(Skill.When.HP_BELOW, shell.when());
+        assertEquals(50, shell.percent());
+        assertTrue(shell.once(), "HP_BELOW is always once");
+        assertEquals(Ability.Target.SELF, shell.ability().target());
+        assertEquals(List.of(new Effect.Apply(Status.WARD, 100, 100, 0, null),
+                        new Effect.Apply(Status.ROOTED, 0, 100, 0, Ability.Affects.CASTER)),
+                shell.ability().effects());
+
+        Skill sweep = tortoise.skills.get(1);
+        assertEquals(Skill.When.READY, sweep.when(), "READY unless it says otherwise");
+        assertFalse(sweep.once());
+        assertEquals(120, sweep.ability().cooldownTicks());
+        assertEquals(2, sweep.ability().radius());
+        assertEquals(Ability.Affects.ENEMIES, sweep.ability().affects());
+        assertEquals(0, sweep.ability().cost(), "a creature pays nothing");
+
+        Skill bite = tortoise.skills.get(2);
+        assertEquals(1, bite.ability().range());
+        assertEquals(List.of(), bite.prefer());
+
+        assertEquals(List.of(), UnitType.valueOf("MARSH_IMP").skills, "a creature with none has none");
+        assertFalse(UnitType.valueOf("MARSH_IMP").controlImmune);
+    }
+
+    @Test
+    void aBadSkillIsRefusedWhenLoading(@org.junit.jupiter.api.io.TempDir Path dir) throws Exception {
+        assertRefusedCreature(dir, """
+                "skills": [{"id": "gnaw", "label": "Gnaw", "target": "ENEMY", "cooldown": 3, "range": 1,
+                            "effects": [{"kind": "damage", "amount": 5}]},
+                           {"id": "feast", "label": "Feast", "target": "CORPSE", "cooldown": 3,
+                            "effects": [{"kind": "heal", "amount": 5}]}]""",
+                "campaign.json: creature BAD_MOTE.skills[1]: target CORPSE is the necromancer's only");
+        assertRefusedCreature(dir, """
+                "skills": [{"id": "pick", "label": "Pick", "target": "SELECTION", "cooldown": 3,
+                            "effects": [{"kind": "heal", "amount": 5}]}]""",
+                "campaign.json: creature BAD_MOTE.skills[0]: target SELECTION is the necromancer's only");
+        assertRefusedCreature(dir, """
+                "skills": [{"id": "flee", "label": "Flee", "target": "SELF", "cooldown": 0, "use": {"when": "HP_BELOW"},
+                            "effects": [{"kind": "heal", "amount": 5}]}]""",
+                "campaign.json: creature BAD_MOTE.skills[0].use: HP_BELOW needs a percent from 1 to 99");
+        assertRefusedCreature(dir, """
+                "skills": [{"id": "flee", "label": "Flee", "target": "SELF", "cooldown": 0,
+                            "use": {"when": "HP_BELOW", "percent": 100},
+                            "effects": [{"kind": "heal", "amount": 5}]}]""",
+                "campaign.json: creature BAD_MOTE.skills[0].use: HP_BELOW needs a percent from 1 to 99");
+        assertRefusedCreature(dir, """
+                "skills": [{"id": "hunt", "label": "Hunt", "target": "ENEMY", "cooldown": 3, "range": 4,
+                            "use": {"prefer": ["SKELETON_MAGE", "BONE_DRAGON"]},
+                            "effects": [{"kind": "damage", "amount": 5}]}]""",
+                "campaign.json: creature BAD_MOTE.skills[0].use.prefer: unknown unit BONE_DRAGON");
+        assertRefusedCreature(dir, """
+                "skills": [{"id": "hex", "label": "Hex", "target": "ENEMY", "cooldown": 3, "range": 4,
+                            "effects": [{"kind": "damage", "amount": 5}, {"kind": "status", "status": "SEAL", "seconds": 2}]}]""",
+                "campaign.json: creature BAD_MOTE.skills[0].effects[1]: unknown status SEAL");
+        assertRefusedCreature(dir, """
+                "skills": [{"id": "hex", "label": "Hex", "target": "ENEMY", "range": 4,
+                            "effects": [{"kind": "damage", "amount": 5}]}]""",
+                "campaign.json: creature BAD_MOTE.skills[0]: missing cooldown");
+        assertRefusedCreature(dir, """
+                "skills": [{"id": "ring", "label": "Ring", "target": "SELF", "cooldown": 0,
+                            "effects": [{"kind": "shield", "amount": 50, "seconds": 10, "breaks": "SHADOW"}]}]""",
+                "campaign.json: creature BAD_MOTE.skills[0].effects[0]: unknown element SHADOW");
+        assertRefusedCreature(dir, """
+                "skills": [{"id": "wail", "label": "Wail", "target": "SELF", "cooldown": 5,
+                            "effects": [{"kind": "scatterCorpses", "radius": -1}]}]""",
+                "campaign.json: creature BAD_MOTE.skills[0].effects[0]: radius must be 0 or more");
+    }
+
+    @Test
+    void aSkillMaySummonACreatureDeclaredAfterIt(@org.junit.jupiter.api.io.TempDir Path dir) throws Exception {
+        Files.createDirectories(dir.resolve("maps"));
+        Files.copy(folder().resolve("maps/yard.properties"), dir.resolve("maps/yard.properties"),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        Files.writeString(dir.resolve("campaign.json"), """
+                {"title": "Brood", "creatures": {
+                  "ANT_QUEEN": {"label": "Ant Queen", "hp": 400, "skills": [
+                    {"id": "brood", "label": "Brood", "target": "SELF", "cooldown": 20,
+                     "use": {"prefer": ["ANT_DRONE"]},
+                     "effects": [{"kind": "summon", "unit": "ANT_DRONE", "count": 2}]}]},
+                  "ANT_DRONE": {"label": "Ant Drone", "hp": 20}},
+                 "chapters": [{"id": "x", "title": "X", "map": "maps/yard.properties",
+                  "start": {"area": [1, 1, 2, 2]}, "objective": {"kind": "SURVIVE", "seconds": 5, "text": "t"}}]}
+                """);
+
+        Campaign.load(dir);
+
+        Effect.Summon brood = (Effect.Summon) UnitType.valueOf("ANT_QUEEN").skills.get(0).ability().effects().get(0);
+        assertEquals("ANT_DRONE", brood.unit().name());
     }
 
     @Test

@@ -114,7 +114,7 @@ public final class Roster {
         Set<String> ids = new HashSet<>();
         Set<String> unitNames = new HashSet<>();
         for (int i = 0; i < array.length(); i++) {
-            Commander commander = new Reader(unitNames).commander(array, i);
+            Commander commander = new Reader(unitNames, "roster.json: ", false).commander(array, i);
             if (!ids.add(commander.id())) throw new IllegalArgumentException("roster.json: " + commander.id() + ": duplicate id");
             commanders.add(commander);
             kits.put(commander.id(), array.getJSONObject(i));
@@ -159,13 +159,31 @@ public final class Roster {
         return pvp.get(random.nextInt(pvp.size()));
     }
 
+    /**
+     * Reads one ability object in roster.json's format from somewhere else: a campaign creature's skill
+     * (docs/design/creature-skills.md §6). {@code slot} and {@code cost} may be left out, and a
+     * {@code summon} may name any registered unit type. A mistake is refused as roster.json's are, with
+     * {@code path} in front: e.g. {@code campaign.json: creature BOSS.skills[1].effects[0]: unknown status SEAL}.
+     */
+    public static Ability ability(JSONObject json, String path) {
+        Reader reader = new Reader(new HashSet<>(), "", true);
+        reader.at(path);
+        return reader.ability(json, null);
+    }
+
     /** Turns one commander object into the model, keeping track of where it is for error messages. */
     private static final class Reader {
         private final Set<String> unitNames;
+        /** What every message starts with, before the path. */
+        private final String file;
+        /** A creature's skill: no slot or cost needed, since a creature has no ability bar or energy. */
+        private final boolean skill;
         private String path;
 
-        Reader(Set<String> unitNames) {
+        Reader(Set<String> unitNames, String file, boolean skill) {
             this.unitNames = unitNames;
+            this.file = file;
+            this.skill = skill;
         }
 
         Commander commander(JSONArray array, int index) {
@@ -300,6 +318,14 @@ public final class Roster {
             }
         }
 
+        private static UnitType existingOrNull(String name) {
+            try {
+                return UnitType.valueOf(name);
+            } catch (IllegalArgumentException e) {
+                return null;
+            }
+        }
+
         private UnitType.Look look(JSONObject u) {
             return u.has("look") ? enumValue(UnitType.Look.class, string(u, "look"), "look") : UnitType.Look.HUMANOID;
         }
@@ -307,7 +333,6 @@ public final class Roster {
         private Ability ability(JSONObject a, Map<String, UnitType> placeable) {
             String abilityPath = path;
             String id = string(a, "id");
-            Ability.Slot slot = enumValue(Ability.Slot.class, string(a, "slot"), "slot");
             Ability.Target target = enumValue(Ability.Target.class, string(a, "target"), "target");
             Ability.Affects affects = a.has("affects") ? affects(a) : Ability.Affects.TARGET;
             JSONArray list = array(a, "effects", abilityPath);
@@ -318,7 +343,13 @@ public final class Roster {
                 effects.add(effect(object(list, i), placeable));
             }
             at(abilityPath);
-            return new Ability(id, string(a, "label"), slot, target, integer(a, "cost"), ticks(a, "cooldown"),
+            // A passive that is only ever learned (every effect a throw) sits on no key, so has no slot.
+            boolean passive = effects.stream().allMatch(e -> e instanceof Effect.Native n && n.kind() == Effect.Native.Kind.THROW);
+            Ability.Slot slot = !a.has("slot") && passive ? null
+                    : skill && !a.has("slot") ? Ability.Slot.BASIC
+                    : enumValue(Ability.Slot.class, string(a, "slot"), "slot");
+            int cost = skill && !a.has("cost") ? 0 : integer(a, "cost");
+            return new Ability(id, string(a, "label"), slot, target, cost, ticks(a, "cooldown"),
                     a.has("range") ? integer(a, "range") : 0, a.has("radius") ? integer(a, "radius") : 0,
                     affects, effects);
         }
@@ -330,7 +361,8 @@ public final class Roster {
                 case "damage" -> new Effect.Damage(integer(e, "amount"), e.has("stealthBonus") ? integer(e, "stealthBonus") : 0, affects,
                         e.has("element") ? enumValue(Element.class, string(e, "element"), "element") : Element.PHYSICAL);
                 case "heal" -> new Effect.Heal(integer(e, "amount"), affects);
-                case "shield" -> new Effect.Shield(integer(e, "amount"), ticks(e, "seconds"), affects);
+                case "shield" -> new Effect.Shield(integer(e, "amount"), ticks(e, "seconds"), affects,
+                        e.has("breaks") ? enumValue(Element.class, string(e, "breaks"), "element") : null);
                 case "status" -> new Effect.Apply(enumValue(Status.class, string(e, "status"), "status"),
                         e.has("magnitude") ? integer(e, "magnitude") : 0, ticks(e, "seconds"),
                         e.has("afterSeconds") ? ticks(e, "afterSeconds") : 0, affects);
@@ -340,16 +372,22 @@ public final class Roster {
                 case "push" -> new Effect.Push(integer(e, "tiles"), affects);
                 case "summon" -> {
                     String unit = string(e, "unit");
-                    UnitType type = placeable.get(unit);
+                    UnitType type = placeable != null ? placeable.get(unit) : existingOrNull(unit);
                     if (type == null) throw refuse("unknown unit " + unit);
                     yield new Effect.Summon(type, integer(e, "count"), e.has("seconds") ? ticks(e, "seconds") : 0);
                 }
                 case "cleanse" -> new Effect.Cleanse(affects);
+                case "scatterCorpses" -> {
+                    int radius = integer(e, "radius");
+                    if (radius < 0) throw refuse("radius must be 0 or more");
+                    yield new Effect.ScatterCorpses(radius);
+                }
                 case "resetCooldowns" -> new Effect.ResetCooldowns();
                 case "reveal" -> new Effect.Reveal(ticks(e, "seconds"));
                 case "raise" -> new Effect.Native(Effect.Native.Kind.RAISE);
                 case "detonate" -> new Effect.Native(Effect.Native.Kind.DETONATE);
                 case "fuse" -> new Effect.Native(Effect.Native.Kind.FUSE);
+                case "throw" -> new Effect.Native(Effect.Native.Kind.THROW);
                 default -> throw refuse("unknown kind " + kind);
             };
         }
@@ -449,7 +487,7 @@ public final class Roster {
         }
 
         private IllegalArgumentException refuse(String problem) {
-            return new IllegalArgumentException("roster.json: " + path + ": " + problem);
+            return new IllegalArgumentException(file + path + ": " + problem);
         }
     }
 }
