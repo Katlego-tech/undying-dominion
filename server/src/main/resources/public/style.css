@@ -1564,3 +1564,5 @@ body.touch .corpse-card:hover, body.touch .corpse-card:focus-visible { border-co
 .finale-sheet .go { background: var(--soul); color: #04211d; border: 0; }
 .finale-sheet .quiet { background: rgb(255 255 255 / 0.05); color: var(--bone); border: 1px solid rgb(255 255 255 / 0.12); }
 .finale-sheet button:focus-visible { outline: 2px solid var(--violet); outline-offset: 2px; }
+.objective-next { margin-top: 8px; padding: 6px 12px; border-radius: 8px; border: 1px solid rgb(94 234 212 / 0.35); background: rgb(94 234 212 / 0.08); color: var(--bone); font: 600 12px var(--ui); cursor: pointer; }
+.objective-next[hidden] { display: none; }

@@ -124,6 +124,24 @@ class NextArcAcceptanceTest {
         }
     }
 
+    @Test
+    void theStatusSaysTheArcIsWonSoAClosedFinaleCanOpenAgain() throws Exception {
+        StoryDirector director = play(Campaign.load(CampaignNextTest.arc("first")));
+        JSONObject playing = socket.awaitState(m -> m.has("story")).getJSONObject("story");
+        assertFalse(playing.has("arcWon"), "nothing is won yet: " + playing);
+        server.runOnLoop(() -> director.jumpTo(2));
+        socket.awaitState(m -> m.getJSONObject("story").getInt("chapter") == 2);
+        winTheChapter();
+
+        JSONObject won = socket.awaitState(m -> m.getJSONObject("story").optBoolean("arcWon")).getJSONObject("story");
+
+        assertEquals("A Second Arc", won.getJSONObject("next").getString("title"));
+        socket.send("{\"command\":\"next-arc\"}");
+        JSONObject after = socket.awaitState(m -> m.getJSONObject("story").getString("campaign").equals("A Second Arc"))
+                .getJSONObject("story");
+        assertFalse(after.has("arcWon"), "the next arc has only begun: " + after);
+    }
+
     private StoryDirector play(Campaign campaign) throws Exception {
         StoryDirector director = new StoryDirector(campaign, new Random(4));
         server = new GameServer(director.firstEngine(), 4);

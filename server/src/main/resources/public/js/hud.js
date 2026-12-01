@@ -592,7 +592,8 @@ export function initStory() {
   $('t-intro').addEventListener('click', foldIntro);
   $('t-tracker').addEventListener('click', () => {
     const story = game.story;
-    if (story) announce(goalProgress(story), { lead: story.outcome === 'WON' ? 'Chapter complete' : story.objective });
+    if (story?.arcWon) reopenFinale();
+    else if (story) announce(goalProgress(story), { lead: story.outcome === 'WON' ? 'Chapter complete' : story.objective });
   });
   window.addEventListener('keydown', (e) => {
     if (!$('story').hidden && (e.key === 'Enter' || e.key === 'Escape' || e.key === ' ')) {
@@ -609,8 +610,27 @@ function arcName(title) {
   return title.match(/\bArc \d+/)?.[0] ?? title;
 }
 
+/** The last finale shown, so the card can open again; and whether this page has shown one yet. */
+let lastFinale = null;
+let finaleShown = false;
+
+/**
+ * Opens the finale card again while the arc stands won: the last one shown, or, after a reload or a
+ * reconnect, one built from the story status (its victory lines are not in the status).
+ */
+function reopenFinale() {
+  const story = game.story;
+  if (!story?.arcWon || !$('finale').hidden) return;
+  const same = lastFinale && lastFinale.campaign === story.campaign;
+  showFinale(same ? lastFinale : {
+    campaign: story.campaign, chapters: story.chapters, lines: [], next: story.next ?? null,
+  });
+}
+
 /** Shows the arc's end: its last victory lines, then the next arc and the way on, when there is one. */
 function showFinale(message) {
+  lastFinale = message;
+  finaleShown = true;
   const next = message.next ?? null;
   $('finale-kicker').textContent = `${arcName(message.campaign)} complete · ${message.chapters} of ${message.chapters} chapters`;
   $('finale-lines').replaceChildren(...message.lines.map((line) => {
@@ -648,6 +668,7 @@ function closeFinale() {
 /** {@code onLeave} is Back to title, as Leave to title in the pause menu. */
 export function initFinale(onLeave) {
   $('finale-x').addEventListener('click', closeFinale);
+  $('objective-next').addEventListener('click', reopenFinale);
   $('finale-go').addEventListener('click', () => {
     // The next arc's first chapter opens with its own briefing.
     cmd.nextArc();
@@ -667,7 +688,10 @@ function updateObjective() {
   $('objective').hidden = !story;
   if (!story) return;
   $('objective-chapter').textContent = `Chapter ${story.chapter}/${story.chapters} · ${story.title}`;
-  $('objective-text').textContent = story.outcome === 'WON' ? 'Chapter complete' : story.objective;
+  $('objective-text').textContent = story.arcWon ? 'Arc complete' : story.outcome === 'WON' ? 'Chapter complete' : story.objective;
+  $('objective-next').hidden = !story.arcWon;
+  // A won arc found on arrival (a reload, a reconnect) opens its finale once, as winning it did.
+  if (story.arcWon && !finaleShown && $('story').hidden) reopenFinale();
   const marked = story.stragglers?.length ? ' · marked on the minimap' : '';
   $('objective-progress').textContent = story.progress + marked;
 }
@@ -767,7 +791,7 @@ function updateTracker() {
   $('t-ring').style.setProperty('--pct', `${goal.of ? Math.min(100, (goal.done / goal.of) * 100) : 0}%`);
   const frac = $('t-frac');
   if (won) {
-    frac.textContent = 'Chapter complete';
+    frac.textContent = story.arcWon ? 'Arc complete' : 'Chapter complete';
   } else if (survive) {
     frac.textContent = '';
   } else {
@@ -778,7 +802,7 @@ function updateTracker() {
   const time = won ? null : survive ? goal.of - goal.done : story.timeLeft;
   $('t-clock').hidden = time == null;
   $('t-clock').textContent = time == null ? '' : clock(Math.max(0, time));
-  tracker.setAttribute('aria-label', won ? 'Chapter complete'
+  tracker.setAttribute('aria-label', story.arcWon ? 'Arc complete. Tap to see what comes next.' : won ? 'Chapter complete'
     : `Objective: ${goalProgress(story)}. Tap to read it again.`);
 }
 

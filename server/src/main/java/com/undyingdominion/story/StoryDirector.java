@@ -213,7 +213,7 @@ public class StoryDirector {
     }
 
     private void publishStatus() {
-        server.setStory(putGoal(new JSONObject(), run)
+        server.setStory(putFinale(putGoal(new JSONObject(), run)
                 .put("campaign", campaign.title())
                 .put("chapter", chapterNumber())
                 .put("chapters", campaign.chapters().size())
@@ -222,7 +222,16 @@ public class StoryDirector {
                 .put("objective", current().objective().text())
                 .put("progress", run.progress())
                 .put("outcome", run.outcome().name())
-                .put("stragglers", stragglers()));
+                .put("stragglers", stragglers())));
+    }
+
+    /**
+     * The status's finale part: {@code arcWon} and the next arc, while the last chapter stands won, so a
+     * player who closed the finale card, reloaded or reconnected can open it again (modes.md §12.2).
+     */
+    private JSONObject putFinale(JSONObject story) {
+        if (!arcWon()) return story;
+        return story.put("arcWon", true).putOpt("next", nextArcJson(campaign));
     }
 
     /**
@@ -256,15 +265,20 @@ public class StoryDirector {
                 .put("source", chapter.source())
                 .put("objective", chapter.objective().text())
                 .put("lines", new JSONArray(lines));
-        Campaign next = campaign.next();
-        if (kind.equals("finale") && next != null) {
-            JSONObject arc = new JSONObject().put("title", next.title()).put("chapters", next.chapters().size());
-            int startLevel = next.chapters().get(0).startLevel();
-            // Resolved forward from 1, so a first chapter that names no level reads 1: no start level to show.
-            if (startLevel > 1) arc.put("startLevel", startLevel);
-            message.put("next", arc);
-        }
+        JSONObject next = nextArcJson(campaign);
+        if (kind.equals("finale") && next != null) message.put("next", next);
         return message.toString();
+    }
+
+    /** The arc after {@code arc} as the finale shows it, {@code {title, chapters, startLevel?}}; null when none. */
+    private static JSONObject nextArcJson(Campaign arc) {
+        Campaign next = arc.next();
+        if (next == null) return null;
+        JSONObject json = new JSONObject().put("title", next.title()).put("chapters", next.chapters().size());
+        int startLevel = next.chapters().get(0).startLevel();
+        // Resolved forward from 1, so a first chapter that names no level reads 1: no start level to show.
+        if (startLevel > 1) json.put("startLevel", startLevel);
+        return json;
     }
 
     /** Jumps straight to a chapter, counting from 1. Must run on the game loop thread. */

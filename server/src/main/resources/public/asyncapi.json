@@ -1587,6 +1587,20 @@
                   },
                   "description": "In a chapter won by clearing every creature, the tiles [x, y] of the last few (5 or fewer) once no timed wave is still to come, regardless of fog. Empty otherwise."
                 },
+                "arcWon": {
+                  "type": "boolean",
+                  "description": "Present (true) only while the arc's last chapter stands won: the finale can be opened again (docs/design/modes.md §12.2)."
+                },
+                "next": {
+                  "type": "object",
+                  "description": "Present with arcWon when an arc follows: as the finale's next.",
+                  "properties": {
+                    "title": { "type": "string" },
+                    "chapters": { "type": "integer" },
+                    "startLevel": { "type": "integer" }
+                  },
+                  "required": ["title", "chapters"]
+                },
                 "goal": {
                   "type": "object",
                   "properties": {
