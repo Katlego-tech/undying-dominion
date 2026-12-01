@@ -420,12 +420,16 @@
     "SKELETON_WARRIOR",
     "SKELETON_ARCHER",
     "LICH",
-    "GRAVE_WARDEN"
+    "GRAVE_WARDEN",
+    "SKELETON_MAGE"
   ],
+  "locked": ["SKELETON_MAGE", "bone-armor"],
   "abilities": [
     {"id": "raise", "label": "Raise", "slot": "BASIC", "target": "CORPSE", "cost": 0, "cooldown": 0, "effects": [{"kind": "raise"}]},
     {"id": "fuse", "label": "Fuse", "slot": "UTILITY", "target": "SELECTION", "cost": 0, "cooldown": 0, "effects": [{"kind": "fuse"}]},
-    {"id": "explode", "label": "Corpse Explosion", "slot": "SIGNATURE", "target": "CORPSE", "cost": 0, "cooldown": 0, "effects": [{"kind": "detonate"}]}
+    {"id": "explode", "label": "Corpse Explosion", "slot": "SIGNATURE", "target": "CORPSE", "cost": 0, "cooldown": 0, "effects": [{"kind": "detonate"}]},
+    {"id": "bone-armor", "label": "Bone Armor", "slot": "UTILITY", "target": "SELF", "cost": 25,
+     "cooldown": 30, "effects": [{"kind": "shield", "amount": 80, "seconds": 12}]}
   ],
   "passive": {"id": "soul-harvest", "label": "Soul Harvest", "kind": "soulHarvest"}
 }

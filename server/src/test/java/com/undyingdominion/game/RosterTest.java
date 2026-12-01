@@ -208,8 +208,8 @@ class RosterTest {
         Commander n = roster.necromancer();
         assertEquals(UnitType.NECROMANCER, n.unit());
         assertTrue(UnitType.NECROMANCER.isCommander());
-        assertEquals(List.of(UnitType.SKELETON_WARRIOR, UnitType.SKELETON_ARCHER, UnitType.LICH, UnitType.GRAVE_WARDEN),
-                n.retinue());
+        assertEquals(List.of(UnitType.SKELETON_WARRIOR, UnitType.SKELETON_ARCHER, UnitType.LICH, UnitType.GRAVE_WARDEN,
+                UnitType.SKELETON_MAGE), n.retinue());
         assertEquals(new Effect.Native(Effect.Native.Kind.RAISE), n.ability("raise").effects().get(0));
         assertEquals(new Effect.Native(Effect.Native.Kind.FUSE), n.ability("fuse").effects().get(0));
         assertEquals(new Effect.Native(Effect.Native.Kind.DETONATE), n.ability("explode").effects().get(0));
@@ -261,6 +261,26 @@ class RosterTest {
         renameUnits(twice.getJSONObject(1), "_TWO");
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> load(twice));
         assertEquals("roster.json: HEXER: duplicate id", e.getMessage());
+    }
+
+    @Test
+    void aDamageEffectIsPhysicalUnlessItSays() throws IOException {
+        for (Commander c : roster.pvp()) {
+            for (Ability a : c.abilities()) {
+                for (Effect e : a.effects()) {
+                    if (e instanceof Effect.Damage d) assertEquals(Element.PHYSICAL, d.element(), c.id() + " " + a.id());
+                }
+            }
+        }
+
+        JSONObject hexer = hexer();
+        renameUnits(hexer, "_FIRE");
+        effect(hexer, 0, 0).put("element", "FIRE");
+        Effect.Damage hexfire = (Effect.Damage) load(new JSONArray().put(hexer)).get("HEXER").ability("hexfire").effects().get(0);
+        assertEquals(Element.FIRE, hexfire.element());
+
+        assertRefused("roster.json: HEXER.abilities[0].effects[0]: unknown element FOG",
+                h -> effect(h, 0, 0).put("element", "FOG"));
     }
 
     @Test
@@ -318,7 +338,8 @@ class RosterTest {
     void onlyACampaignCommanderMayLockPartsOfItsKit() throws IOException {
         assertRefused("roster.json: HEXER.locked: only a campaign commander can lock parts of its kit",
                 h -> h.put("locked", new JSONArray().put(h.getJSONArray("abilities").getJSONObject(0).getString("id"))));
-        assertTrue(roster.necromancer().locked().isEmpty(), "nothing in the shipped kit is locked yet");
+        assertEquals(Set.of("SKELETON_MAGE", "bone-armor"), roster.necromancer().locked(),
+                "the shipped kit locks the Skeleton Mage and Bone Armor");
         roster.pvp().forEach(c -> assertTrue(c.locked().isEmpty(), c.id()));
     }
 

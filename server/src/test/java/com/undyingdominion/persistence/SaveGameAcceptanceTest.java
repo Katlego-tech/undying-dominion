@@ -126,6 +126,89 @@ class SaveGameAcceptanceTest {
     }
 
     @Test
+    void aSummonedMageResumesAsTheSameMage() throws Exception {
+        Path source = Path.of(getClass().getResource("/campaigns/elements/campaign.json").toURI()).getParent();
+        Path elements = dir.resolve("elements");
+        Files.createDirectories(elements.resolve("maps"));
+        Files.copy(source.resolve("campaign.json"), elements.resolve("campaign.json"));
+        Files.copy(source.resolve("maps/field.properties"), elements.resolve("maps/field.properties"));
+        dominion = raise("-p", "0", "--campaign", elements.toString(), "--db", db, "--seed", "4");
+        TestSocket vesper = join("Vesper");
+        vesper.awaitNotice("You learned Skeleton Mage.");
+        vesper.send("{\"command\":\"summon\",\"unit\":\"SKELETON_MAGE\"}");
+        JSONObject summoned = vesper.await("a summoned mage", m -> isState(m) && m.getJSONObject("you").getInt("legion") == 1);
+        String mage = mageIn(summoned.getJSONArray("units"));
+
+        vesper.send("{\"command\":\"pause\"}");
+        vesper.await("the world paused", m -> isState(m) && m.has("paused"));
+        vesper.send("{\"command\":\"save\",\"name\":\"mage\"}");
+        vesper.awaitNotice("Saved \"mage\": chapter 1, The Embers.");
+        vesper.abort();
+        dominion.close();
+        dominion = raise("-p", "0", "--resume", "mage", "--db", db);
+
+        TestSocket someone = join("Someone");
+        JSONObject after = someone.awaitNotice(
+                "Resumed \"mage\": chapter 1, The Embers. You are Vesper. Press P to carry on.");
+        assertEquals(mage, mageIn(after.getJSONArray("units")), "the same element after the resume");
+    }
+
+    @Test
+    void boneArmorsShieldAndCooldownSurviveAResume() throws Exception {
+        Path source = Path.of(getClass().getResource("/campaigns/elements/campaign.json").toURI()).getParent();
+        Path elements = dir.resolve("armored");
+        Files.createDirectories(elements.resolve("maps"));
+        Files.copy(source.resolve("maps/field.properties"), elements.resolve("maps/field.properties"));
+        JSONObject json = new JSONObject(Files.readString(source.resolve("campaign.json")));
+        json.getJSONArray("chapters").getJSONObject(0).getJSONObject("start").put("unlock", new JSONArray().put("bone-armor"));
+        Files.writeString(elements.resolve("campaign.json"), json.toString(2));
+
+        dominion = raise("-p", "0", "--campaign", elements.toString(), "--db", db, "--seed", "4");
+        TestSocket vesper = join("Vesper");
+        int necromancerId = vesper.await("a risen necromancer", m -> isState(m) && !m.getJSONObject("you").isNull("necromancerId"))
+                .getJSONObject("you").getInt("necromancerId");
+        vesper.send("{\"command\":\"cast\",\"ability\":\"bone-armor\"}");
+        vesper.await("Bone Armor cooling", m -> isState(m) && m.getJSONObject("you").getJSONObject("cooldowns").getDouble("bone-armor") > 0);
+
+        vesper.send("{\"command\":\"pause\"}");
+        vesper.await("the world paused", m -> isState(m) && m.has("paused"));
+        vesper.send("{\"command\":\"save\",\"name\":\"armor\"}");
+        JSONObject before = vesper.awaitNotice("Saved \"armor\": chapter 1, The Embers.");
+        vesper.abort();
+        dominion.close();
+        dominion = raise("-p", "0", "--resume", "armor", "--db", db);
+
+        TestSocket someone = join("Someone");
+        JSONObject after = someone.awaitNotice(
+                "Resumed \"armor\": chapter 1, The Embers. You are Vesper. Press P to carry on.");
+        assertEquals(before.getLong("tick"), after.getLong("tick"));
+        assertEquals(80, unitIn(before, necromancerId).getInt("shield"), "the shield was up when saved");
+        assertEquals(80, unitIn(after, necromancerId).getInt("shield"), "and is up after the resume");
+        assertEquals(before.getJSONObject("you").getJSONObject("cooldowns").getDouble("bone-armor"),
+                after.getJSONObject("you").getJSONObject("cooldowns").getDouble("bone-armor"), "the same time left to wait");
+        assertTrue(after.getJSONObject("you").getJSONObject("cooldowns").getDouble("bone-armor") > 25);
+    }
+
+    private static JSONObject unitIn(JSONObject state, int id) {
+        JSONArray units = state.getJSONArray("units");
+        for (int i = 0; i < units.length(); i++) {
+            if (units.getJSONObject(i).getInt("id") == id) return units.getJSONObject(i);
+        }
+        return fail("unit " + id + " is not in the snapshot");
+    }
+
+    /** The one mage's type in a snapshot's units. */
+    private static String mageIn(JSONArray units) {
+        List<String> mages = new ArrayList<>();
+        for (int i = 0; i < units.length(); i++) {
+            String type = units.getJSONObject(i).getString("type");
+            if (type.startsWith("SKELETON_MAGE_")) mages.add(type);
+        }
+        assertEquals(1, mages.size(), mages.toString());
+        return mages.get(0);
+    }
+
+    @Test
     void eachChapterBeginsWithAnAutosaveThatResumes() throws Exception {
         dominion = raise("-p", "0", "--campaign", campaign.toString(), "--db", db, "--seed", "4");
         TestSocket vesper = join("Vesper");

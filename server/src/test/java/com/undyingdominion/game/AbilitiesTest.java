@@ -126,13 +126,13 @@ class AbilitiesTest {
         cast(morrow, "hexfire", target);
         assertEquals(15, target.magnitude(Status.EXPOSED));
         int hp = target.getHp();
-        engine.abilityDamage(unit(morrow), target, 20);
+        engine.abilityDamage(unit(morrow), target, 20, Element.PHYSICAL);
         assertEquals(hp - 23, target.getHp(), "20 + 15 %");
 
         engine.applyStatus(unit(morrow), Status.MIGHT, 50, engine.getTick() + 100, unit(morrow));
         engine.applyStatus(target, Status.WARD, 15, engine.getTick() + 100, target);
         hp = target.getHp();
-        engine.abilityDamage(unit(morrow), target, 22);
+        engine.abilityDamage(unit(morrow), target, 22, Element.PHYSICAL);
         assertEquals(hp - 33, target.getHp(), "33 dealt, ward and exposure cancel");
     }
 

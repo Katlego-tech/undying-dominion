@@ -558,8 +558,13 @@ The folder holds a `campaign.json` and the map files it names:
 ```
 
 - **Creatures** need a `label` and `hp`. Optional: `level`, `damage`, `range`, `attackCooldown` and
-  `moveCooldown` (ticks), `aggro`, `vision`, `splash`, `soul`, `xp`, `raise` (cost, -1 for never),
-  `look` (`BEAST`, `GOBLIN`, `PLANT`, `HUMANOID`, `BEASTMAN`, `DEMON`, `UNDEAD`), `boss`, `stationary`.
+  `moveCooldown` (ticks), `aggro`, `vision`, `splash`, `soul`, `xp`, `raise` (cost; -1: it leaves no
+  corpse, so it can't be raised, collected or exploded),
+  `look` (`BEAST`, `GOBLIN`, `PLANT`, `HUMANOID`, `BEASTMAN`, `DEMON`, `UNDEAD`), `boss`, `stationary`,
+  `element` (what its strikes deal: `PHYSICAL`, the default, `FIRE`, `ICE`, `LIGHTNING`, `WIND` or
+  `HOLY`), `immune` (elements it takes nothing from) and `resist` (elements it takes half from), e.g.
+  `"element": "FIRE", "immune": ["FIRE"], "raise": -1` for a fire sprite that leaves no corpse. An
+  element can't be in both lists; an unknown one, or one in both, stops the campaign loading.
 - **Objectives:** `CLEAR_ALL` (once five or fewer creatures remain and no timed wave is still to
   come, the last few are marked on the minimap, so the end of a clear is about speed, not search),
   `KILL_BOSS` (`unit` may list several types: `"A,B,C"`), `KILL_COUNT`

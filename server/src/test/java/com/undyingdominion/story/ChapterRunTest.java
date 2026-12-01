@@ -1,8 +1,10 @@
 package com.undyingdominion.story;
 
 import com.undyingdominion.game.Command;
+import com.undyingdominion.game.Element;
 import com.undyingdominion.game.GameEngine;
 import com.undyingdominion.game.GameRules;
+import com.undyingdominion.game.Player;
 import com.undyingdominion.game.Unit;
 import com.undyingdominion.game.UnitType;
 import com.undyingdominion.story.Campaign.Chapter;
@@ -19,8 +21,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Random;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -82,7 +86,8 @@ class ChapterRunTest {
         assertEquals(1, engine.getPlayer(fresh).getLevel());
         assertEquals(0, engine.getPlayer(fresh).getXp());
         assertEquals(90 + engine.getRules().soulRegenPerSecond(), engine.getPlayer(fresh).getSoul(), "the chapter's soul and a tick's regen");
-        assertEquals(List.of(), engine.lockedFor(engine.getPlayer(fresh)), "every summon and skill, as before");
+        assertEquals(List.of("SKELETON_MAGE", "bone-armor"), engine.lockedFor(engine.getPlayer(fresh)),
+                "every summon and skill as before, and the Skeleton Mage and Bone Armor wait to be taught");
     }
 
     @Test
@@ -242,6 +247,90 @@ class ChapterRunTest {
         }
 
         assertEquals(ChapterRun.Outcome.WON, run.outcome(), "only the enemy's boss counts");
+    }
+
+    // ------------------------------------------------------------------ elements (docs/design/elements.md §6)
+
+    static Path elementsFolder() throws URISyntaxException {
+        return Path.of(ChapterRunTest.class.getResource("/campaigns/elements/campaign.json").toURI()).getParent();
+    }
+
+    @Test
+    void creaturesLoadTheirElements() throws Exception {
+        Campaign.load(elementsFolder());
+
+        UnitType sprite = UnitType.valueOf("EMBER_SPRITE");
+        assertEquals(Element.FIRE, sprite.element);
+        assertEquals(Set.of(Element.FIRE), sprite.immune);
+        assertEquals(Set.of(), sprite.resist);
+        assertEquals(0, sprite.percentTaken(Element.FIRE));
+        assertEquals(100, sprite.percentTaken(Element.PHYSICAL));
+        assertFalse(sprite.isRaisable());
+
+        UnitType warden = UnitType.valueOf("TIDE_WARDEN");
+        assertEquals(Element.ICE, warden.element);
+        assertEquals(Set.of(Element.PHYSICAL), warden.resist);
+        assertEquals(50, warden.percentTaken(Element.PHYSICAL));
+
+        UnitType rat = UnitType.valueOf("TEST_RAT");
+        assertEquals(Element.PHYSICAL, rat.element, "a creature that names no element is physical");
+        assertEquals(Set.of(), rat.immune);
+        assertEquals(Set.of(), rat.resist);
+    }
+
+    @Test
+    void aBadElementIsRefusedWhenLoading(@org.junit.jupiter.api.io.TempDir Path dir) throws Exception {
+        assertRefusedCreature(dir, "\"element\": \"MAGMA\"", "campaign.json: creature BAD_MOTE: unknown element MAGMA");
+        assertRefusedCreature(dir, "\"immune\": [\"FIRE\", \"STEAM\"]", "campaign.json: creature BAD_MOTE: unknown element STEAM");
+        assertRefusedCreature(dir, "\"immune\": [\"FIRE\"], \"resist\": [\"ICE\", \"FIRE\"]",
+                "campaign.json: creature BAD_MOTE: FIRE is both immune and resisted");
+    }
+
+    private static void assertRefusedCreature(Path dir, String fields, String message) throws Exception {
+        Files.createDirectories(dir.resolve("maps"));
+        Files.copy(folder().resolve("maps/yard.properties"), dir.resolve("maps/yard.properties"),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        Files.writeString(dir.resolve("campaign.json"), """
+                {"title": "Broken", "creatures": {"BAD_MOTE": {"label": "Bad Mote", "hp": 10, %s}},
+                 "chapters": [{"id": "x", "title": "X", "map": "maps/yard.properties",
+                  "start": {"area": [1, 1, 2, 2]}, "objective": {"kind": "SURVIVE", "seconds": 5, "text": "t"}}]}
+                """.formatted(fields));
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> Campaign.load(dir));
+        assertEquals(message, e.getMessage());
+    }
+
+    @Test
+    void aCreatureThatLeavesNoCorpseCannotBeRaisedCollectedOrExploded() throws Exception {
+        Campaign elements = Campaign.load(elementsFolder());
+        Chapter embers = elements.chapters().get(0);
+        GameEngine engine = new GameEngine(elements.loadMap(embers), GameRules.defaults().maxNeutrals(0), new Random(2));
+        new ChapterRun(embers, engine, new Random(2));
+        int id = engine.allocatePlayerId();
+        engine.submit(new Command.Join(id, "Vesper"));
+        engine.tick();
+        Player vesper = engine.getPlayer(id);
+        vesper.setSoul(200);
+        assertTrue(engine.getRules().corpses());
+
+        Unit sprite = only(engine, "EMBER_SPRITE");
+        Unit warden = only(engine, "TIDE_WARDEN");
+        sprite.takeDamage(10_000, id);
+        warden.takeDamage(10_000, id);
+        engine.tick();
+
+        assertFalse(sprite.isAlive());
+        assertTrue(engine.getCorpses().stream().noneMatch(c -> c.type() == sprite.getType()), "the sprite leaves nothing");
+        assertEquals(1, engine.getCorpses().stream().filter(c -> c.type() == warden.getType()).count(),
+                "a creature that can be raised leaves a corpse, as before");
+
+        // Raise, collect and explode each name a corpse on the field, and the sprite left none to name.
+        assertEquals(List.of(), vesper.ossuary());
+    }
+
+    private static Unit only(GameEngine engine, String type) {
+        List<Unit> found = engine.getUnits().stream().filter(u -> u.getType().name().equals(type)).toList();
+        assertEquals(1, found.size(), type);
+        return found.get(0);
     }
 
     // ------------------------------------------------------------------ the goal as numbers (controls.md §9.4)

@@ -1,0 +1,31 @@
+{
+  "title": "An Elements Campaign",
+  "creatures": {
+    "EMBER_SPRITE": {"label": "Ember Sprite", "level": 33, "hp": 160, "damage": 14, "range": 3,
+                     "element": "FIRE", "immune": ["FIRE"], "raise": -1, "look": "DEMON", "aggro": 0},
+    "TIDE_WARDEN":  {"label": "Tide Warden", "level": 37, "hp": 900, "damage": 22, "element": "ICE",
+                     "resist": ["PHYSICAL"], "boss": true, "look": "HUMANOID", "aggro": 0}
+  },
+  "chapters": [
+    {
+      "id": "embers", "title": "The Embers", "source": "A test", "map": "maps/field.properties",
+      "start": {"area": [1, 1, 3, 3], "soul": 200},
+      "briefing": ["Put out the embers."],
+      "objective": {"kind": "KILL_BOSS", "unit": "TIDE_WARDEN", "text": "Defeat the warden"},
+      "spawns": [
+        {"unit": "EMBER_SPRITE", "at": [[10, 5]]},
+        {"unit": "TIDE_WARDEN", "at": [[17, 9]]}
+      ],
+      "triggers": [{"when": "AT_SECOND", "seconds": 1, "unlock": ["SKELETON_MAGE"],
+                    "say": ["The bones learn the elements."]}],
+      "victory": ["The embers are out."]
+    },
+    {
+      "id": "tide", "title": "The Tide", "source": "A test", "map": "maps/field.properties",
+      "start": {"area": [1, 1, 3, 3], "soul": 200},
+      "briefing": ["Hold the shore."],
+      "objective": {"kind": "SURVIVE", "seconds": 600, "text": "Hold for ten minutes"},
+      "victory": ["The tide turns."]
+    }
+  ]
+}

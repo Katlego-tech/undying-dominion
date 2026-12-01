@@ -6,6 +6,9 @@ import com.undyingdominion.game.GameEngine;
 import com.undyingdominion.game.GameRules;
 import com.undyingdominion.game.Player;
 import com.undyingdominion.game.PlayerState;
+import com.undyingdominion.game.Status;
+import com.undyingdominion.game.StatusEffect;
+import com.undyingdominion.game.Unit;
 import com.undyingdominion.game.UnitType;
 import com.undyingdominion.story.Campaign;
 import com.undyingdominion.story.Campaign.Chapter;
@@ -14,15 +17,18 @@ import com.undyingdominion.story.ChapterRunState;
 import com.undyingdominion.story.StoryDirector;
 import com.undyingdominion.story.StoryState;
 import com.undyingdominion.world.Position;
+import org.json.JSONObject;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
 /** The invariants of docs/design/persistence.md §3: what is captured comes back exactly, and plays on identically. */
@@ -118,6 +124,70 @@ class SaveGameRoundTripTest {
         String before = json.replaceAll(",?\"ossuary\":\\[[^\\]]*\\]", "");
         assertEquals(List.of(), SaveGameCodec.fromJson(before).engine().players().getFirst().ossuary(),
                 "a save from before the ossuary carried no corpses");
+    }
+
+    @Test
+    void statusesShieldAndCooldownsRoundTrip() {
+        Player vesper = engine.getPlayer(1);
+        Unit necromancer = engine.getUnit(vesper.getNecromancerId());
+        long now = engine.getTick();
+        necromancer.apply(new StatusEffect(Status.INTANGIBLE, 0, now + 62, necromancer.getId()));
+        necromancer.apply(new StatusEffect(Status.MIGHT, 20, now + 30, necromancer.getId()));
+        necromancer.shield(80, now + 120);
+        vesper.startCooldown("bone-armor", now + 300);
+
+        SaveGame save = save(engine.capture());
+        SaveGame loaded = SaveGameCodec.fromJson(SaveGameCodec.toJson(save));
+        assertEquals(save, loaded);
+
+        GameEngine rebuilt = GameEngine.rebuild(engine.getMap(), engine.getRules(), new Random(), loaded.engine());
+        Unit back = rebuilt.getUnit(necromancer.getId());
+        assertEquals(new StatusEffect(Status.INTANGIBLE, 0, now + 62, necromancer.getId()), back.status(Status.INTANGIBLE));
+        assertEquals(20, back.magnitude(Status.MIGHT));
+        assertEquals(80, back.getShield());
+        assertEquals(necromancer.capture(), back.capture(), "the same end ticks");
+        assertEquals(300, rebuilt.getPlayer(1).cooldownLeft("bone-armor", now));
+
+        for (int i = 0; i < 130; i++) rebuilt.tick();
+        assertFalse(back.has(Status.INTANGIBLE), "it still runs out on its tick");
+        assertEquals(0, back.getShield(), "and so does the shield");
+    }
+
+    @Test
+    void aSaveWithoutThemLoadsWithNone() {
+        Player vesper = engine.getPlayer(1);
+        Unit necromancer = engine.getUnit(vesper.getNecromancerId());
+        necromancer.apply(new StatusEffect(Status.INTANGIBLE, 0, engine.getTick() + 62, necromancer.getId()));
+        necromancer.shield(80, engine.getTick() + 120);
+        vesper.startCooldown("bone-armor", engine.getTick() + 300);
+
+        JSONObject json = new JSONObject(SaveGameCodec.toJson(save(engine.capture())));
+        JSONObject world = json.getJSONObject("engine");
+        for (Object u : world.getJSONArray("units")) {
+            ((JSONObject) u).remove("statuses");
+            ((JSONObject) u).remove("shield");
+            ((JSONObject) u).remove("shieldUntilTick");
+        }
+        for (Object p : world.getJSONArray("players")) ((JSONObject) p).remove("cooldowns");
+        String before = json.toString();
+        assertFalse(before.contains("statuses") || before.contains("shield") || before.contains("cooldowns"), before);
+
+        EngineState old = SaveGameCodec.fromJson(before).engine();
+        old.units().forEach(u -> {
+            assertEquals(List.of(), u.statuses());
+            assertEquals(0, u.shield());
+            assertEquals(0, u.shieldUntilTick());
+        });
+        old.players().forEach(p -> assertEquals(Map.of(), p.cooldowns()));
+        GameEngine rebuilt = GameEngine.rebuild(engine.getMap(), engine.getRules(), new Random(), old);
+        assertEquals(0, rebuilt.getUnit(necromancer.getId()).getShield());
+        assertEquals(0, rebuilt.getPlayer(1).cooldownLeft("bone-armor", engine.getTick()));
+    }
+
+    private SaveGame save(EngineState state) {
+        return new SaveGame(SaveGame.FORMAT, "crypt", Instant.parse("2026-11-29T09:00:00Z"),
+                "/somewhere/trial", campaign.title(), "9f2c", RandomState.of(random),
+                new StoryState(0, -1, 0, run.capture()), state);
     }
 
     @Test

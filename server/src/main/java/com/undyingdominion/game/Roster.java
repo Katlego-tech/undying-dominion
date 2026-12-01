@@ -327,7 +327,8 @@ public final class Roster {
             Ability.Affects affects = e.has("affects") ? affects(e) : null;
             String kind = string(e, "kind");
             return switch (kind) {
-                case "damage" -> new Effect.Damage(integer(e, "amount"), e.has("stealthBonus") ? integer(e, "stealthBonus") : 0, affects);
+                case "damage" -> new Effect.Damage(integer(e, "amount"), e.has("stealthBonus") ? integer(e, "stealthBonus") : 0, affects,
+                        e.has("element") ? enumValue(Element.class, string(e, "element"), "element") : Element.PHYSICAL);
                 case "heal" -> new Effect.Heal(integer(e, "amount"), affects);
                 case "shield" -> new Effect.Shield(integer(e, "amount"), ticks(e, "seconds"), affects);
                 case "status" -> new Effect.Apply(enumValue(Status.class, string(e, "status"), "status"),

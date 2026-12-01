@@ -2,9 +2,12 @@ package com.undyingdominion.game;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Every kind of unit on the battlefield and its stats. Times are in ticks (10 per second).
@@ -34,6 +37,19 @@ public final class UnitType {
     public static final UnitType WOLF             = builtIn("WOLF",             "Dire Wolf",        45,  7,  1,   7,   3,   5,    6,    -1,   10,  10,  12, 0, true,  true,  Look.BEAST);
     public static final UnitType KNIGHT           = builtIn("KNIGHT",           "Fallen Knight",    95, 12,  1,  10,   5,   4,    5,    -1,   25,  18,  20, 0, true,  true,  Look.HUMANOID);
 
+    /*
+     * The Skeleton Mage (docs/design/elements.md §6): four real types, one per element, and the summon entry
+     * that places one of them at random. Each takes half from the four elements.
+     */
+    public static final UnitType SKELETON_MAGE_FIRE      = mage("SKELETON_MAGE_FIRE",      "Fire Mage",      16, 0, Element.FIRE);
+    public static final UnitType SKELETON_MAGE_LIGHTNING = mage("SKELETON_MAGE_LIGHTNING", "Lightning Mage", 16, 0, Element.LIGHTNING);
+    public static final UnitType SKELETON_MAGE_ICE       = mage("SKELETON_MAGE_ICE",       "Ice Mage",       11, 1, Element.ICE);
+    public static final UnitType SKELETON_MAGE_WIND      = mage("SKELETON_MAGE_WIND",      "Wind Mage",      11, 1, Element.WIND);
+    //                                                   label               hp  dmg rng atkCd mvCd aggro vision summon raise soul  xp splash chase  neutral
+    public static final UnitType SKELETON_MAGE    = register(row("SKELETON_MAGE", "Skeleton Mage",  45, 16,  5,  15,   4,   6,    7,    60,   -1,  15,  18, 0, false, false, Look.UNDEAD)
+            .resist(Element.FIRE, Element.ICE, Element.LIGHTNING, Element.WIND)
+            .variants(SKELETON_MAGE_FIRE, SKELETON_MAGE_LIGHTNING, SKELETON_MAGE_ICE, SKELETON_MAGE_WIND).build());
+
     private final String name;
     public final String label;
     public final int maxHp;
@@ -61,6 +77,17 @@ public final class UnitType {
     public final boolean stationary;
     /** A player's own body on the field: the necromancer, or a PvP commander's unit. */
     public final boolean commander;
+    /** What its strikes are made of. */
+    public final Element element;
+    /** Elements it takes nothing from. Never overlaps {@link #resist}. */
+    public final Set<Element> immune;
+    /** Elements it takes half from. */
+    public final Set<Element> resist;
+    /**
+     * A summon entry's real types: summoning it places one of these, picked at random, and never the
+     * entry itself. Empty for every other type.
+     */
+    public final List<UnitType> variants;
 
     private UnitType(Builder b) {
         this.name = b.name;
@@ -84,6 +111,10 @@ public final class UnitType {
         this.boss = b.boss;
         this.stationary = b.stationary;
         this.commander = b.commander;
+        this.element = b.element;
+        this.immune = Collections.unmodifiableSet(b.immune);
+        this.resist = Collections.unmodifiableSet(b.resist);
+        this.variants = List.copyOf(b.variants);
     }
 
     private static UnitType builtIn(String name, String label, int maxHp, int damage, int range, int attackCooldown,
@@ -92,6 +123,12 @@ public final class UnitType {
                                     boolean neutral, Look look) {
         return register(row(name, label, maxHp, damage, range, attackCooldown, moveCooldown, aggroRange, visionRange,
                 summonCost, raiseCost, soulValue, xpValue, splashRadius, chasesWhenIdle, neutral, look).build());
+    }
+
+    /** One of the Skeleton Mage's four: never summoned itself (the entry places it), raised for 36. */
+    private static UnitType mage(String name, String label, int damage, int splash, Element element) {
+        return register(row(name, label, 45, damage, 5, 15, 4, 6, 7, -1, 36, 15, 18, splash, false, false, Look.UNDEAD)
+                .element(element).resist(Element.FIRE, Element.ICE, Element.LIGHTNING, Element.WIND).build());
     }
 
     private static Builder row(String name, String label, int maxHp, int damage, int range, int attackCooldown,
@@ -135,6 +172,12 @@ public final class UnitType {
     public boolean laysTraps()    { return this == GRAVE_WARDEN; }
     public boolean isCommander()  { return commander; }
 
+    /** How much of a hit of this element the type takes, in percent: 0 if immune, 50 if resisted, else 100. */
+    public int percentTaken(Element element) {
+        if (immune.contains(element)) return 0;
+        return resist.contains(element) ? 50 : 100;
+    }
+
     /**
      * How close an enemy trap must be before this unit notices it: a quarter of its vision,
      * rounded down, as Robot Worlds robots detected mines.
@@ -158,6 +201,10 @@ public final class UnitType {
         private boolean chasesWhenIdle = true, neutral = true, boss, stationary, commander;
         private Look look = Look.BEAST;
         private int level;
+        private Element element = Element.PHYSICAL;
+        private final Set<Element> immune = EnumSet.noneOf(Element.class);
+        private final Set<Element> resist = EnumSet.noneOf(Element.class);
+        private final List<UnitType> variants = new ArrayList<>();
 
         private Builder(String name, String label) {
             if (!name.matches("[A-Z][A-Z0-9_]*")) {
@@ -202,6 +249,10 @@ public final class UnitType {
         public Builder commander(boolean commander) { this.commander = commander; return this; }
         public Builder chasesWhenIdle(boolean chases) { this.chasesWhenIdle = chases; return this; }
         public Builder neutral(boolean neutral) { this.neutral = neutral; return this; }
+        public Builder element(Element element) { this.element = element; return this; }
+        public Builder immune(Element... elements) { immune.addAll(List.of(elements)); return this; }
+        public Builder resist(Element... elements) { resist.addAll(List.of(elements)); return this; }
+        public Builder variants(UnitType... types) { variants.addAll(List.of(types)); return this; }
 
         public UnitType build() {
             if (stationary) chasesWhenIdle = false;

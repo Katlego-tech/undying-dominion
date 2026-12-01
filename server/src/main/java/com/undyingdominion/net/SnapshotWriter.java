@@ -96,7 +96,11 @@ public final class SnapshotWriter {
                     .put("look", type.look.name())
                     .put("level", type.level)
                     .put("boss", type.boss)
-                    .put("stationary", type.stationary));
+                    .put("stationary", type.stationary)
+                    .put("element", type.element.name())
+                    .put("immune", new JSONArray(type.immune.stream().map(Enum::name).toList()))
+                    .put("resist", new JSONArray(type.resist.stream().map(Enum::name).toList()))
+                    .put("variants", new JSONArray(type.variants.stream().map(UnitType::name).toList())));
         }
         return types;
     }

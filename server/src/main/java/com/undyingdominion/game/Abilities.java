@@ -145,7 +145,7 @@ final class Abilities {
             switch (effect) {
                 case Effect.Damage d -> {
                     int amount = wasStealthed ? d.amount() + d.amount() * d.stealthBonus() / 100 : d.amount();
-                    for (Unit u : recipients(d)) engine.abilityDamage(caster, u, amount);
+                    for (Unit u : recipients(d)) engine.abilityDamage(caster, u, amount, d.element());
                 }
                 case Effect.Heal h -> recipients(h).forEach(u -> u.heal(h.amount()));
                 case Effect.Shield s -> recipients(s).forEach(u -> u.shield(s.amount(), tick + s.ticks()));
@@ -239,7 +239,7 @@ final class Abilities {
                     if (u.isAlive() && caster.isHostileTo(u) && u.getPosition().distanceTo(p) <= 1) hit.add(u);
                 }
             }
-            for (Unit u : hit) engine.abilityDamage(caster, u, d.damage());
+            for (Unit u : hit) engine.abilityDamage(caster, u, d.damage(), Element.PHYSICAL);
         }
 
         /** Straight away from the caster, stopping at anything in the way. */

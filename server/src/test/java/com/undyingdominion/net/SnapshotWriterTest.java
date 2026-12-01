@@ -4,8 +4,11 @@ import com.undyingdominion.game.Command;
 import com.undyingdominion.game.GameEngine;
 import com.undyingdominion.game.GameRules;
 import com.undyingdominion.game.Player;
+import com.undyingdominion.game.Status;
+import com.undyingdominion.game.StatusEffect;
 import com.undyingdominion.game.Unit;
 import com.undyingdominion.game.UnitType;
+import com.undyingdominion.story.Campaign;
 import com.undyingdominion.story.KitFixture;
 import com.undyingdominion.world.GameMap;
 import com.undyingdominion.world.Obstacle;
@@ -15,6 +18,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.jupiter.api.Test;
 
+import java.nio.file.Path;
 import java.util.Base64;
 import java.util.List;
 import java.util.Random;
@@ -78,14 +82,79 @@ class SnapshotWriterTest {
 
         JSONObject you = new JSONObject(SnapshotWriter.state(engine, vesper, new JSONArray())).getJSONObject("you");
         assertEquals(List.of("LICH", KitFixture.SKILL), you.getJSONArray("locked").toList(), "roster order");
-        assertEquals(List.of(), new JSONObject(SnapshotWriter.state(engine, rook, new JSONArray()))
-                .getJSONObject("you").getJSONArray("locked").toList(), "the shipped necromancer locks nothing");
+        assertEquals(List.of("SKELETON_MAGE", "bone-armor"), new JSONObject(SnapshotWriter.state(engine, rook, new JSONArray()))
+                .getJSONObject("you").getJSONArray("locked").toList(), "the shipped necromancer locks only what Arc 2 teaches");
 
         engine.learn("LICH", true);
         engine.learn(KitFixture.SKILL, true);
         you = new JSONObject(SnapshotWriter.state(engine, vesper, new JSONArray())).getJSONObject("you");
         assertEquals(List.of(), you.getJSONArray("locked").toList(), "[] once learned");
         assertTrue(you.getJSONArray("notices").toList().containsAll(List.of("You learned Lich.", "You learned Grave Shield.")));
+    }
+
+    @Test
+    void unitTypesDescribeElements() throws Exception {
+        Campaign.load(Path.of(SnapshotWriterTest.class.getResource("/campaigns/elements/campaign.json").toURI()).getParent());
+
+        JSONObject types = SnapshotWriter.unitTypes();
+        JSONObject sprite = types.getJSONObject("EMBER_SPRITE");
+        assertEquals("FIRE", sprite.getString("element"));
+        assertEquals(List.of("FIRE"), sprite.getJSONArray("immune").toList());
+        assertEquals(List.of(), sprite.getJSONArray("resist").toList());
+        assertEquals(List.of(), sprite.getJSONArray("variants").toList());
+        assertEquals(-1, sprite.getInt("raiseCost"), "it leaves no corpse");
+        assertEquals(List.of("PHYSICAL"), types.getJSONObject("TIDE_WARDEN").getJSONArray("resist").toList());
+
+        JSONObject mage = types.getJSONObject("SKELETON_MAGE");
+        assertEquals(List.of("SKELETON_MAGE_FIRE", "SKELETON_MAGE_LIGHTNING", "SKELETON_MAGE_ICE", "SKELETON_MAGE_WIND"),
+                mage.getJSONArray("variants").toList());
+        assertEquals(List.of("FIRE", "ICE", "LIGHTNING", "WIND"), mage.getJSONArray("resist").toList());
+        assertEquals("ICE", types.getJSONObject("SKELETON_MAGE_ICE").getString("element"));
+
+        JSONObject warrior = types.getJSONObject("SKELETON_WARRIOR");
+        assertEquals("PHYSICAL", warrior.getString("element"));
+        assertEquals(List.of(), warrior.getJSONArray("immune").toList());
+        assertEquals(List.of(), warrior.getJSONArray("resist").toList());
+    }
+
+    @Test
+    void intangibleIsShownToEveryone() {
+        GameEngine engine = new GameEngine(MAP, GameRules.defaults().maxNeutrals(0), new Random(3));
+        Player vesper = join(engine, "Vesper");
+        Player corvin = join(engine, "Corvin");
+        Unit theirs = besides(engine, engine.getUnit(vesper.getNecromancerId()), corvin);
+        theirs.apply(new StatusEffect(Status.INTANGIBLE, 0, engine.getTick() + 62, theirs.getId()));
+        theirs.apply(new StatusEffect(Status.EMPOWERED, 150, engine.getTick() + 62, theirs.getId()));
+
+        JSONObject seen = unitIn(new JSONObject(SnapshotWriter.state(engine, vesper, new JSONArray())), theirs.getId());
+
+        JSONArray statuses = seen.getJSONArray("statuses");
+        List<String> ids = new java.util.ArrayList<>();
+        for (int i = 0; i < statuses.length(); i++) ids.add(statuses.getJSONObject(i).getString("id"));
+        assertEquals(List.of("intangible"), ids, "intangible is shown on an enemy; empowered stays hidden");
+    }
+
+    /** One of the other player's warriors, put next to this unit so it's in plain sight. */
+    private static Unit besides(GameEngine engine, Unit unit, Player owner) {
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dy = -1; dy <= 1; dy++) {
+                Position at = unit.getPosition().offset(dx, dy);
+                try {
+                    return engine.spawn(UnitType.SKELETON_WARRIOR, owner.getId(), at);
+                } catch (IllegalArgumentException taken) {
+                    // try the next tile
+                }
+            }
+        }
+        throw new AssertionError("no room beside " + unit.getPosition());
+    }
+
+    private static JSONObject unitIn(JSONObject state, int id) {
+        JSONArray units = state.getJSONArray("units");
+        for (int i = 0; i < units.length(); i++) {
+            if (units.getJSONObject(i).getInt("id") == id) return units.getJSONObject(i);
+        }
+        throw new AssertionError("unit " + id + " not in the snapshot");
     }
 
     private static Player join(GameEngine engine, String name) {
