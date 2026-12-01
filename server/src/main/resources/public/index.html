@@ -151,6 +151,12 @@
     <div class="t-stick touch-hud" id="stick" aria-hidden="true"><div class="knob" id="stick-knob"></div></div>
     <div class="t-selector touch-hud" id="t-selector" role="group" aria-label="Who your orders go to"></div>
     <div class="t-actions touch-hud" id="t-actions" role="group" aria-label="Orders"></div>
+    <!-- While a corpse is in hand: the skull (pick another) and, at Split once one is marked, Detonate,
+         beside the right-hand controls (docs/design/corpse-explosion.md §6.3). -->
+    <div class="corpse-dock" id="corpse-dock" role="group" aria-label="Corpse in hand" hidden>
+      <button type="button" class="dock-btn" id="dock-detonate" aria-label="Detonate" title="Detonate" hidden><i class="ph-fill ph-fire" aria-hidden="true"></i></button>
+      <button type="button" class="dock-btn" id="dock-skull" aria-label="Choose another corpse" title="Choose another corpse"><i class="ph ph-skull" aria-hidden="true"></i></button>
+    </div>
   </div>
 
   <div class="overlay story" id="story" hidden>
