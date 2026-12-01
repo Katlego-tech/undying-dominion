@@ -420,8 +420,10 @@
     "SKELETON_WARRIOR",
     "SKELETON_ARCHER",
     "LICH",
-    "GRAVE_WARDEN"
+    "GRAVE_WARDEN",
+    "SKELETON_MAGE"
   ],
+  "locked": ["SKELETON_MAGE"],
   "abilities": [
     {"id": "raise", "label": "Raise", "slot": "BASIC", "target": "CORPSE", "cost": 0, "cooldown": 0, "effects": [{"kind": "raise"}]},
     {"id": "fuse", "label": "Fuse", "slot": "UTILITY", "target": "SELECTION", "cost": 0, "cooldown": 0, "effects": [{"kind": "fuse"}]},

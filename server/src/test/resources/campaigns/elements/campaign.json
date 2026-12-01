@@ -16,6 +16,8 @@
         {"unit": "EMBER_SPRITE", "at": [[10, 5]]},
         {"unit": "TIDE_WARDEN", "at": [[17, 9]]}
       ],
+      "triggers": [{"when": "AT_SECOND", "seconds": 1, "unlock": ["SKELETON_MAGE"],
+                    "say": ["The bones learn the elements."]}],
       "victory": ["The embers are out."]
     },
     {

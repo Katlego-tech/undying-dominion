@@ -126,6 +126,45 @@ class SaveGameAcceptanceTest {
     }
 
     @Test
+    void aSummonedMageResumesAsTheSameMage() throws Exception {
+        Path source = Path.of(getClass().getResource("/campaigns/elements/campaign.json").toURI()).getParent();
+        Path elements = dir.resolve("elements");
+        Files.createDirectories(elements.resolve("maps"));
+        Files.copy(source.resolve("campaign.json"), elements.resolve("campaign.json"));
+        Files.copy(source.resolve("maps/field.properties"), elements.resolve("maps/field.properties"));
+        dominion = raise("-p", "0", "--campaign", elements.toString(), "--db", db, "--seed", "4");
+        TestSocket vesper = join("Vesper");
+        vesper.awaitNotice("You learned Skeleton Mage.");
+        vesper.send("{\"command\":\"summon\",\"unit\":\"SKELETON_MAGE\"}");
+        JSONObject summoned = vesper.await("a summoned mage", m -> isState(m) && m.getJSONObject("you").getInt("legion") == 1);
+        String mage = mageIn(summoned.getJSONArray("units"));
+
+        vesper.send("{\"command\":\"pause\"}");
+        vesper.await("the world paused", m -> isState(m) && m.has("paused"));
+        vesper.send("{\"command\":\"save\",\"name\":\"mage\"}");
+        vesper.awaitNotice("Saved \"mage\": chapter 1, The Embers.");
+        vesper.abort();
+        dominion.close();
+        dominion = raise("-p", "0", "--resume", "mage", "--db", db);
+
+        TestSocket someone = join("Someone");
+        JSONObject after = someone.awaitNotice(
+                "Resumed \"mage\": chapter 1, The Embers. You are Vesper. Press P to carry on.");
+        assertEquals(mage, mageIn(after.getJSONArray("units")), "the same element after the resume");
+    }
+
+    /** The one mage's type in a snapshot's units. */
+    private static String mageIn(JSONArray units) {
+        List<String> mages = new ArrayList<>();
+        for (int i = 0; i < units.length(); i++) {
+            String type = units.getJSONObject(i).getString("type");
+            if (type.startsWith("SKELETON_MAGE_")) mages.add(type);
+        }
+        assertEquals(1, mages.size(), mages.toString());
+        return mages.get(0);
+    }
+
+    @Test
     void eachChapterBeginsWithAnAutosaveThatResumes() throws Exception {
         dominion = raise("-p", "0", "--campaign", campaign.toString(), "--db", db, "--seed", "4");
         TestSocket vesper = join("Vesper");

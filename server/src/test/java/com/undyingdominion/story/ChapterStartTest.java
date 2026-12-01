@@ -366,7 +366,7 @@ class ChapterStartTest {
         engine.tick();
         List<String> heard = rook.takeNotices();
         assertFalse(heard.stream().anyMatch(n -> n.endsWith("is not learned yet.")), heard.toString());
-        assertEquals(List.of(), engine.lockedFor(rook));
+        assertEquals(List.of("SKELETON_MAGE"), engine.lockedFor(rook), "only the Mage, which Arc 1 never teaches");
         assertEquals(1, engine.legionSizeOf(rook), "the shipped necromancer summons the Lich");
         assertTrue(engine.isLocked(vesper, "LICH"), "while the kit fixture's necromancer still has it locked");
     }

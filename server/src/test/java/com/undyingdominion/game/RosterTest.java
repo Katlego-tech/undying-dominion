@@ -208,8 +208,8 @@ class RosterTest {
         Commander n = roster.necromancer();
         assertEquals(UnitType.NECROMANCER, n.unit());
         assertTrue(UnitType.NECROMANCER.isCommander());
-        assertEquals(List.of(UnitType.SKELETON_WARRIOR, UnitType.SKELETON_ARCHER, UnitType.LICH, UnitType.GRAVE_WARDEN),
-                n.retinue());
+        assertEquals(List.of(UnitType.SKELETON_WARRIOR, UnitType.SKELETON_ARCHER, UnitType.LICH, UnitType.GRAVE_WARDEN,
+                UnitType.SKELETON_MAGE), n.retinue());
         assertEquals(new Effect.Native(Effect.Native.Kind.RAISE), n.ability("raise").effects().get(0));
         assertEquals(new Effect.Native(Effect.Native.Kind.FUSE), n.ability("fuse").effects().get(0));
         assertEquals(new Effect.Native(Effect.Native.Kind.DETONATE), n.ability("explode").effects().get(0));
@@ -338,7 +338,7 @@ class RosterTest {
     void onlyACampaignCommanderMayLockPartsOfItsKit() throws IOException {
         assertRefused("roster.json: HEXER.locked: only a campaign commander can lock parts of its kit",
                 h -> h.put("locked", new JSONArray().put(h.getJSONArray("abilities").getJSONObject(0).getString("id"))));
-        assertTrue(roster.necromancer().locked().isEmpty(), "nothing in the shipped kit is locked yet");
+        assertEquals(Set.of("SKELETON_MAGE"), roster.necromancer().locked(), "the shipped kit locks the Skeleton Mage");
         roster.pvp().forEach(c -> assertTrue(c.locked().isEmpty(), c.id()));
     }
 

@@ -284,7 +284,7 @@ public class GameEngine {
             return;
         }
         player.spendSoul(type.summonCost);
-        Unit unit = addUnit(type, player.getId(), spot, false);
+        Unit unit = addUnit(placed(type), player.getId(), spot, false);
         events.add(GameEvent.at(GameEvent.Kind.SUMMON, unit));
     }
 
@@ -1203,10 +1203,18 @@ public class GameEngine {
 
     /** A unit an ability places for no energy: in the legion, and crumbling after {@code ticks} if that's not 0. */
     Unit summonFree(UnitType type, Player player, Position spot, int ticks) {
-        Unit unit = addUnit(type, player.getId(), spot, false);
+        Unit unit = addUnit(placed(type), player.getId(), spot, false);
         if (ticks > 0) unit.setExpiresAtTick(tick + ticks);
         events.add(GameEvent.at(GameEvent.Kind.SUMMON, unit));
         return unit;
+    }
+
+    /**
+     * What a summon puts on the field: one of a summon entry's variants, picked with the world's seeded
+     * random so a save replays the same pick, or the type itself when it has none.
+     */
+    private UnitType placed(UnitType type) {
+        return type.variants.isEmpty() ? type : type.variants.get(random.nextInt(type.variants.size()));
     }
 
     /** Summoned legion members: what the legion cap limits. Raised ones don't count against it. */

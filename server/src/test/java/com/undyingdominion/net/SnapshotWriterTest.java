@@ -82,8 +82,8 @@ class SnapshotWriterTest {
 
         JSONObject you = new JSONObject(SnapshotWriter.state(engine, vesper, new JSONArray())).getJSONObject("you");
         assertEquals(List.of("LICH", KitFixture.SKILL), you.getJSONArray("locked").toList(), "roster order");
-        assertEquals(List.of(), new JSONObject(SnapshotWriter.state(engine, rook, new JSONArray()))
-                .getJSONObject("you").getJSONArray("locked").toList(), "the shipped necromancer locks nothing");
+        assertEquals(List.of("SKELETON_MAGE"), new JSONObject(SnapshotWriter.state(engine, rook, new JSONArray()))
+                .getJSONObject("you").getJSONArray("locked").toList(), "the shipped necromancer locks only what Arc 2 teaches");
 
         engine.learn("LICH", true);
         engine.learn(KitFixture.SKILL, true);
@@ -104,6 +104,12 @@ class SnapshotWriterTest {
         assertEquals(List.of(), sprite.getJSONArray("variants").toList());
         assertEquals(-1, sprite.getInt("raiseCost"), "it leaves no corpse");
         assertEquals(List.of("PHYSICAL"), types.getJSONObject("TIDE_WARDEN").getJSONArray("resist").toList());
+
+        JSONObject mage = types.getJSONObject("SKELETON_MAGE");
+        assertEquals(List.of("SKELETON_MAGE_FIRE", "SKELETON_MAGE_LIGHTNING", "SKELETON_MAGE_ICE", "SKELETON_MAGE_WIND"),
+                mage.getJSONArray("variants").toList());
+        assertEquals(List.of("FIRE", "ICE", "LIGHTNING", "WIND"), mage.getJSONArray("resist").toList());
+        assertEquals("ICE", types.getJSONObject("SKELETON_MAGE_ICE").getString("element"));
 
         JSONObject warrior = types.getJSONObject("SKELETON_WARRIOR");
         assertEquals("PHYSICAL", warrior.getString("element"));
