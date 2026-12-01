@@ -1,6 +1,12 @@
 package com.undyingdominion.game;
 
+import com.undyingdominion.persistence.RandomState;
+import com.undyingdominion.persistence.SaveGame;
+import com.undyingdominion.persistence.SaveGameCodec;
 import com.undyingdominion.story.Campaign;
+import com.undyingdominion.story.ChapterRun;
+import com.undyingdominion.story.ChapterRunState;
+import com.undyingdominion.story.StoryState;
 import com.undyingdominion.world.GameMap;
 import com.undyingdominion.world.Obstacle;
 import com.undyingdominion.world.Position;
@@ -10,6 +16,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
@@ -445,7 +452,7 @@ class CreatureMindTest {
     /**
      * The boss against a small legion that fights back, wounded below half at 15 s, for 40 s; every cast
      * as tick:caster:ability. At tick {@code saveAt} (-1 for never) the world is captured and played on
-     * from a rebuild, with the generator carried over as a save carries it.
+     * from what SaveGameCodec reads back, the generator carried over as a save carries it.
      */
     private static List<String> skirmish(long seed, int saveAt) {
         Random random = new Random(seed);
@@ -460,12 +467,7 @@ class CreatureMindTest {
         world.spawn(POST, player.getId(), new Position(15, 6));  // keeps it in combat once the legion is bone
         List<String> casts = new ArrayList<>();
         for (int i = 0; i < 400; i++) {
-            if (i == saveAt) {
-                Random carried = com.undyingdominion.persistence.RandomState.restore(
-                        com.undyingdominion.persistence.RandomState.of(random));
-                world = GameEngine.rebuild(world.getMap(), world.getRules(), carried, world.capture());
-                random = carried;
-            }
+            if (i == saveAt) world = throughASave(world, random);
             if (i == 150) world.getUnit(bossId).takeDamage(900, player.getId());
             world.tick();
             for (GameEvent e : world.getEvents()) {
@@ -476,6 +478,17 @@ class CreatureMindTest {
     }
 
     // ------------------------------------------------------------------ helpers
+
+    /** Writes the world and its generator as a save file would, reads them back and rebuilds the world. */
+    static GameEngine throughASave(GameEngine world, Random random) {
+        SaveGame save = new SaveGame(SaveGame.FORMAT, "test", Instant.parse("2026-12-01T09:00:00Z"), "/nowhere",
+                "A Skills Campaign", "0", RandomState.of(random),
+                new StoryState(0, -1, 0, new ChapterRunState(0, List.of(), List.of(), List.of(), List.of(), 0, false,
+                        ChapterRun.Outcome.PLAYING)),
+                world.capture());
+        SaveGame loaded = SaveGameCodec.fromJson(SaveGameCodec.toJson(save));
+        return GameEngine.rebuild(world.getMap(), world.getRules(), RandomState.restore(loaded.random()), loaded.engine());
+    }
 
     private Unit post(int x, int y) {
         return engine.spawn(POST, vel.getId(), new Position(x, y));

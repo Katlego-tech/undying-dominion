@@ -377,7 +377,11 @@ public final class Roster {
                     yield new Effect.Summon(type, integer(e, "count"), e.has("seconds") ? ticks(e, "seconds") : 0);
                 }
                 case "cleanse" -> new Effect.Cleanse(affects);
-                case "scatterCorpses" -> new Effect.ScatterCorpses(integer(e, "radius"));
+                case "scatterCorpses" -> {
+                    int radius = integer(e, "radius");
+                    if (radius < 0) throw refuse("radius must be 0 or more");
+                    yield new Effect.ScatterCorpses(radius);
+                }
                 case "resetCooldowns" -> new Effect.ResetCooldowns();
                 case "reveal" -> new Effect.Reveal(ticks(e, "seconds"));
                 case "raise" -> new Effect.Native(Effect.Native.Kind.RAISE);

@@ -13,6 +13,7 @@ import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -197,6 +198,116 @@ class ControlTest {
         assertFalse(turned.has(Status.CHARMED));
         assertFalse(turned.has(Status.STUNNED));
         assertEquals(vel.getId(), turned.allegiance());
+    }
+
+    @Test
+    void aCharmedUnitCannotBeMendedFusedTrappedOrDismissed() {
+        Player vel = join("Vel", "NECROMANCER", 2, 2);
+        vel.setSoul(100);
+        Unit charmer = engine.spawn(CHARMER, Unit.NEUTRAL, new Position(28, 28));
+        List<Integer> warriors = new java.util.ArrayList<>();
+        for (int i = 0; i < 5; i++) {
+            Unit w = engine.spawn(UnitType.SKELETON_WARRIOR, vel.getId(), new Position(10 + i % 3, 10 + i / 3));
+            w.takeDamage(10, Unit.NEUTRAL);
+            engine.applyStatus(w, Status.CHARMED, 0, engine.getTick() + 600, charmer);
+            warriors.add(w.getId());
+        }
+        Unit warden = engine.spawn(UnitType.GRAVE_WARDEN, vel.getId(), new Position(12, 12));
+        engine.applyStatus(warden, Status.CHARMED, 0, engine.getTick() + 600, charmer);
+
+        engine.submit(new Command.Fuse(vel.getId(), warriors));
+        engine.submit(new Command.Mend(vel.getId(), warriors.subList(0, 1)));
+        engine.submit(new Command.SetTrap(vel.getId(), List.of(warden.getId())));
+        engine.tick();
+
+        assertTrue(warriors.stream().allMatch(id -> engine.getUnit(id) != null), "five charmed warriors don't fuse");
+        assertTrue(engine.getUnits().stream().noneMatch(u -> u.getType() == UnitType.SKELETON_KING));
+        assertEquals(100, vel.getSoul(), "and nothing is spent");
+        assertFalse(engine.getUnit(warriors.get(0)).getOrder() == Unit.Order.MEND, "a charmed warrior isn't mended");
+        assertFalse(warden.getOrder() == Unit.Order.SET_TRAP, "a charmed warden lays no trap");
+
+        engine.submit(new Command.Dismiss(vel.getId(), warriors.subList(1, 2)));
+        engine.tick();
+        assertNotNull(engine.getUnit(warriors.get(1)), "a charmed warrior can't be dismissed");
+        assertTrue(vel.takeNotices().stream().noneMatch(n -> n.startsWith("Dismissed")));
+    }
+
+    @Test
+    void aStunnedNecromancerCannotFuseRaiseOrDetonate() {
+        Player vel = join("Vel", "NECROMANCER", 2, 2);
+        vel.setSoul(100);
+        Unit charmer = engine.spawn(CHARMER, Unit.NEUTRAL, new Position(28, 28));
+        List<Integer> warriors = new java.util.ArrayList<>();
+        for (int i = 0; i < 5; i++) {
+            warriors.add(engine.spawn(UnitType.SKELETON_WARRIOR, vel.getId(), new Position(10 + i % 3, 10 + i / 3)).getId());
+        }
+        engine.applyStatus(unit(vel), Status.STUNNED, 0, engine.getTick() + 30, charmer);
+        vel.restoreOssuary(List.of(UnitType.KNIGHT));
+
+        engine.submit(new Command.Fuse(vel.getId(), warriors));
+        engine.submit(new Command.Explode(vel.getId(), null, 0, new Position(4, 4), List.of()));
+        engine.tick();
+
+        assertEquals(List.of("You are stunned.", "You are stunned."), vel.takeNotices());
+        assertTrue(engine.getUnits().stream().noneMatch(u -> u.getType() == UnitType.SKELETON_KING));
+        assertEquals(1, vel.ossuary().size());
+        assertEquals(100, vel.getSoul());
+    }
+
+    @Test
+    void anOwnersCharmedUnitIsFairGameForCorpseExplosion() {
+        Player vel = join("Vel", "NECROMANCER", 2, 2);
+        Unit charmer = engine.spawn(CHARMER, Unit.NEUTRAL, new Position(28, 28));
+        Unit turned = engine.spawn(UnitType.SKELETON_WARRIOR, vel.getId(), new Position(6, 2));
+        engine.applyStatus(turned, Status.CHARMED, 0, engine.getTick() + 600, charmer);
+        vel.restoreOssuary(List.of(UnitType.KNIGHT, UnitType.KNIGHT));
+        vel.setSoul(100);
+
+        int hp = turned.getHp();
+        engine.submit(new Command.Explode(vel.getId(), null, 0, new Position(6, 3), List.of()));
+        engine.tick();
+        assertTrue(turned.getHp() < hp || !turned.isAlive(), "a Burst hits it as it would any enemy");
+
+        Unit second = engine.spawn(UnitType.SKELETON_KING, vel.getId(), new Position(5, 5));
+        engine.applyStatus(second, Status.CHARMED, 0, engine.getTick() + 600, charmer);
+        vel.restoreProgress(6, 0, 0, 0);
+        vel.takeNotices();
+        hp = second.getHp();
+        engine.submit(new Command.Explode(vel.getId(), null, 0, null, List.of(second.getId())));
+        engine.tick();
+        assertEquals(List.of(), vel.takeNotices().stream().filter(n -> !n.startsWith("Corpse Explosion grows")).toList());
+        assertTrue(second.getHp() < hp, "and Directed may aim at it");
+    }
+
+    @Test
+    void aCharmJoinsTheCharmersSide() {
+        Player vel = join("Vel", "NECROMANCER", 2, 2);
+        Unit charmer = engine.spawn(CHARMER, Unit.NEUTRAL, new Position(28, 28));
+        Unit first = engine.spawn(UnitType.SKELETON_WARRIOR, vel.getId(), new Position(10, 10));
+        Unit second = engine.spawn(UnitType.SKELETON_WARRIOR, vel.getId(), new Position(10, 14));
+        engine.applyStatus(first, Status.CHARMED, 0, engine.getTick() + 600, charmer);
+
+        engine.applyStatus(second, Status.CHARMED, 0, engine.getTick() + 600, first);
+
+        assertEquals(Unit.NEUTRAL, second.allegiance(), "a charm cast by a charmed unit serves the side it fights for");
+    }
+
+    @Test
+    void aCharmSurvivesASaveAndResume() {
+        Player vel = join("Vel", "NECROMANCER", 2, 2);
+        Unit charmer = engine.spawn(CHARMER, Unit.NEUTRAL, new Position(28, 28));
+        Unit turned = engine.spawn(UnitType.SKELETON_WARRIOR, vel.getId(), new Position(10, 10));
+        Unit friend = engine.spawn(UnitType.GRAVE_WARDEN, vel.getId(), new Position(14, 10));
+        engine.applyStatus(turned, Status.CHARMED, 0, engine.getTick() + 600, charmer);
+
+        GameEngine resumed = CreatureMindTest.throughASave(engine, new Random(7));
+
+        Unit back = resumed.getUnit(turned.getId());
+        assertTrue(back.has(Status.CHARMED));
+        assertEquals(Unit.NEUTRAL, back.allegiance(), "it still fights for the charmer");
+        assertEquals(vel.getId(), back.getOwnerId());
+        assertTrue(back.isHostileTo(resumed.getUnit(friend.getId())));
+        assertEquals(turned.status(Status.CHARMED), back.status(Status.CHARMED), "until the same tick");
     }
 
     @Test

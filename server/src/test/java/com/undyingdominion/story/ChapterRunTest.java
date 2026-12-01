@@ -381,6 +381,10 @@ class ChapterRunTest {
                 "skills": [{"id": "ring", "label": "Ring", "target": "SELF", "cooldown": 0,
                             "effects": [{"kind": "shield", "amount": 50, "seconds": 10, "breaks": "SHADOW"}]}]""",
                 "campaign.json: creature BAD_MOTE.skills[0].effects[0]: unknown element SHADOW");
+        assertRefusedCreature(dir, """
+                "skills": [{"id": "wail", "label": "Wail", "target": "SELF", "cooldown": 5,
+                            "effects": [{"kind": "scatterCorpses", "radius": -1}]}]""",
+                "campaign.json: creature BAD_MOTE.skills[0].effects[0]: radius must be 0 or more");
     }
 
     @Test

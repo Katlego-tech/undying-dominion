@@ -327,6 +327,7 @@ public class GameEngine {
             player.notice("The dead cannot raise the dead.");
             return;
         }
+        if (refusedAsStunned(player)) return;
         if (necromancer.getPosition().distanceTo(corpse.position()) > rules.raiseRange()) {
             player.notice("Too far away to raise. Move within " + rules.raiseRange() + " tiles.");
             return;
@@ -379,6 +380,7 @@ public class GameEngine {
             player.notice("The dead cannot detonate the dead.");
             return;
         }
+        if (refusedAsStunned(player)) return;
         ExplodeStage stage = explodeStage(player);
         Corpse corpse = null;
         UnitType type;
@@ -438,7 +440,7 @@ public class GameEngine {
             Visibility sight = sightOf(player);
             for (int id : ids.stream().distinct().toList()) {
                 Unit target = units.get(id);
-                if (target == null || !target.isAlive() || target.getOwnerId() == player.getId()) {
+                if (target == null || !target.isAlive() || !necromancer.isHostileTo(target)) {
                     player.notice("That target is gone.");
                     return;
                 }
@@ -463,7 +465,7 @@ public class GameEngine {
         int blast = blastOf(player, type);
         if (stage == ExplodeStage.BURST) {
             for (Unit unit : units.values()) {
-                if (unit.isAlive() && unit.getOwnerId() != player.getId()
+                if (unit.isAlive() && necromancer.isHostileTo(unit)
                         && unit.getPosition().distanceTo(from) <= rules.explodeRadius()) {
                     hit(unit, blast, Element.PHYSICAL, player.getId());
                 }
@@ -505,6 +507,7 @@ public class GameEngine {
             player.notice("The dead cannot carry the dead.");
             return;
         }
+        if (refusedAsStunned(player)) return;
         if (necromancer.getPosition().distanceTo(corpse.position()) > rules.raiseRange()) {
             player.notice("Too far away. Move within " + rules.raiseRange() + " tiles of the corpse.");
             return;
@@ -524,7 +527,8 @@ public class GameEngine {
      */
     private void fuse(Player player, List<Integer> unitIds) {
         if (refusedAsLocked(player, "fuse")) return;
-        List<Unit> selected = ownedUnits(player, unitIds).stream()
+        if (refusedAsStunned(player)) return;
+        List<Unit> selected = loyalUnits(player, unitIds).stream()
                 .filter(u -> u.getType() == UnitType.SKELETON_WARRIOR && !u.isRooted())
                 .toList();
         List<Unit> warriors = selected.stream().filter(u -> !u.isRaised()).toList();
@@ -559,7 +563,7 @@ public class GameEngine {
     }
 
     private void mend(Player player, List<Integer> unitIds) {
-        for (Unit unit : ownedUnits(player, unitIds)) {
+        for (Unit unit : loyalUnits(player, unitIds)) {
             if (unit.isRooted() || unit.getHp() >= unit.getType().maxHp) continue;
             unit.orderMode(Order.MEND, tick + rules.mendTicks());
         }
@@ -567,7 +571,7 @@ public class GameEngine {
 
     private void setTrap(Player player, List<Integer> unitIds) {
         boolean anyWarden = false;
-        for (Unit unit : ownedUnits(player, unitIds)) {
+        for (Unit unit : loyalUnits(player, unitIds)) {
             if (!unit.getType().laysTraps() || unit.isRooted()) continue;
             anyWarden = true;
             if (traps.containsKey(unit.getPosition())) {
@@ -586,7 +590,7 @@ public class GameEngine {
      */
     private void dismiss(Player player, List<Integer> unitIds) {
         int dismissed = 0;
-        for (Unit unit : ownedUnits(player, unitIds)) {
+        for (Unit unit : loyalUnits(player, unitIds)) {
             if (unit.getType().isCommander()) continue;
             events.add(GameEvent.at(GameEvent.Kind.DEATH, unit));
             removeUnit(unit);
@@ -738,7 +742,7 @@ public class GameEngine {
             unit.remove(Status.CHARMED);
             return;
         }
-        unit.charmedBy(charmer.getOwnerId());
+        unit.charmedBy(charmer.allegiance());
         unit.clearTarget();
         unit.clearPath();
     }
@@ -1319,9 +1323,24 @@ public class GameEngine {
      * as a Robot Worlds robot could not move while it repaired or set a mine; a charmed one isn't listening.
      */
     private List<Unit> commandable(Player player, List<Integer> ids) {
-        List<Unit> units = ownedUnits(player, ids);
-        units.removeIf(u -> u.isRooted() || u.has(Status.CHARMED));
+        List<Unit> units = loyalUnits(player, ids);
+        units.removeIf(Unit::isRooted);
         return units;
+    }
+
+    /** Owned units that still answer to their owner: a charmed one isn't listening, to orders, fusing, mending or dismissal. */
+    private List<Unit> loyalUnits(Player player, List<Integer> ids) {
+        List<Unit> units = ownedUnits(player, ids);
+        units.removeIf(u -> u.has(Status.CHARMED));
+        return units;
+    }
+
+    /** A stunned commander can't raise, detonate, collect or fuse, as it can't cast (creature-skills.md §3). */
+    private boolean refusedAsStunned(Player player) {
+        Unit commander = commanderOf(player);
+        if (commander == null || !commander.has(Status.STUNNED)) return false;
+        player.notice("You are stunned.");
+        return true;
     }
 
     private static Position centroid(List<Unit> group) {
@@ -1476,7 +1495,7 @@ public class GameEngine {
         for (Unit unit : engine.units.values()) {
             if (!unit.has(Status.CHARMED)) continue;
             Unit charmer = engine.units.get(unit.status(Status.CHARMED).sourceUnitId());
-            if (charmer != null) unit.charmedBy(charmer.getOwnerId());
+            if (charmer != null) unit.charmedBy(charmer.allegiance());
         }
         for (Corpse corpse : state.corpses()) engine.corpses.put(corpse.id(), corpse);
         for (Trap trap : state.traps()) engine.traps.put(trap.position(), trap);

@@ -69,7 +69,10 @@ final class Abilities {
             case TILE, LINE -> {
                 tile = cast.tile();
                 if (tile == null || !engine.getMap().inBounds(tile)) return;
-                if (ability.target() == Ability.Target.LINE && tile.equals(caster.getPosition())) return;
+                if (ability.target() == Ability.Target.LINE && tile.equals(caster.getPosition())) {
+                    player.notice(label + " needs a tile away from you.");
+                    return;
+                }
                 if (!inRange(player, ability, caster, tile)) return;
             }
             case ENEMY, ENEMY_COMMANDER, ALLY -> {
