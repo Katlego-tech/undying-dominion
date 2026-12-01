@@ -1121,6 +1121,36 @@
                       "type": "string"
                     },
                     "description": "A summon entry's real types: summoning it places one of these at random. [] for every other type."
+                  },
+                  "controlImmune": {
+                    "type": "boolean",
+                    "description": "Stuns and charms never land on it."
+                  },
+                  "skills": {
+                    "type": "array",
+                    "description": "A creature's own skills, which it casts by itself, in the order it tries them. Cooldowns and numbers stay on the server. [] for a type with none.",
+                    "items": {
+                      "type": "object",
+                      "required": ["id", "label", "target", "range", "radius"],
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "label": {
+                          "type": "string"
+                        },
+                        "target": {
+                          "type": "string",
+                          "enum": ["SELF", "AROUND_SELF", "ALLY", "ENEMY", "ENEMY_COMMANDER", "TILE", "LINE"]
+                        },
+                        "range": {
+                          "type": "integer"
+                        },
+                        "radius": {
+                          "type": "integer"
+                        }
+                      }
+                    }
                   }
                 },
                 "description": "summonCost and raiseCost are -1 where the unit can't be summoned or raised; -1 raiseCost also means it leaves no corpse."
@@ -1207,7 +1237,9 @@
                   "element": "PHYSICAL",
                   "immune": [],
                   "resist": [],
-                  "variants": []
+                  "variants": [],
+                  "controlImmune": false,
+                  "skills": []
                 }
               }
             }
@@ -1415,7 +1447,9 @@
                             "burning",
                             "cleaving",
                             "evading",
-                            "intangible"
+                            "intangible",
+                            "stunned",
+                            "charmed"
                           ]
                         },
                         "for": {
@@ -1427,7 +1461,7 @@
                         }
                       }
                     },
-                    "description": "Statuses on the unit. On your own units, all of them; on others', only might, ward, haste, slow, rooted, silenced, sealed, taunted, unstoppable, burning and evading."
+                    "description": "Statuses on the unit. On your own units, all of them; on others', only might, ward, haste, slow, rooted, silenced, sealed, taunted, unstoppable, burning, evading, intangible, stunned and charmed. A stunned unit can't move, strike or cast until it ends; a charmed one fights for its charmer's side."
                   },
                   "shield": {
                     "type": "integer",
@@ -1525,7 +1559,7 @@
                   },
                   "ability": {
                     "type": "string",
-                    "description": "CAST only: the ability id."
+                    "description": "CAST only: the ability id. a is the caster: a player's commander, or a creature casting one of its own skills (unitTypes[type].skills)."
                   },
                   "radius": {
                     "type": "integer",
@@ -2478,9 +2512,11 @@
               "ENEMY",
               "ENEMY_COMMANDER",
               "TILE",
+              "LINE",
               "CORPSE",
               "SELECTION"
-            ]
+            ],
+            "description": "LINE runs from the caster through the tile aimed at, out to range tiles, stopping at the first tile that blocks sight, and hits every enemy on it."
           },
           "cost": {
             "type": "integer"
@@ -2542,9 +2578,10 @@
               "raise",
               "detonate",
               "fuse",
-              "throw"
+              "throw",
+              "scatterCorpses"
             ],
-            "description": "raise, detonate and fuse are the necromancer's own commands; throw is corpse-throw's passive: once learned, a stored corpse may be thrown out to that ability's range instead of raiseRange."
+            "description": "scatterCorpses removes every corpse on the field within radius tiles of the caster (0: the whole map), never an ossuary's. raise, detonate and fuse are the necromancer's own commands; throw is corpse-throw's passive: once learned, a stored corpse may be thrown out to that ability's range instead of raiseRange."
           },
           "amount": {
             "type": "integer"
@@ -2586,7 +2623,9 @@
               "BURNING",
               "CLEAVING",
               "EVADING",
-              "INTANGIBLE"
+              "INTANGIBLE",
+              "STUNNED",
+              "CHARMED"
             ]
           },
           "magnitude": {
@@ -2614,6 +2653,14 @@
           },
           "count": {
             "type": "integer"
+          },
+          "radius": {
+            "type": "integer",
+            "description": "scatterCorpses: tiles from the caster; 0 is the whole map."
+          },
+          "breaks": {
+            "$ref": "#/components/schemas/element",
+            "description": "shield only: the one element that wears this shield away. While it stands, damage of any other element is stopped whole. Absent: a plain shield."
           },
           "affects": {
             "type": "string",

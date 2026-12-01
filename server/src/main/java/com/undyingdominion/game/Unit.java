@@ -338,7 +338,8 @@ public class Unit {
         return new UnitState(id, type.name(), ownerId, raised, position, facingX, facingY, hp, order, destination,
                 targetId, autoTarget, modeEndsTick, List.copyOf(path), pathGoal, pathComputedTick, blockedTicks,
                 moveReadyTick, attackReadyTick, nextWanderTick, lastHitByOwner, hasBeenHit, expiresAtTick,
-                List.copyOf(statuses.values()), shield, shieldUntilTick);
+                List.copyOf(statuses.values()), shield, shieldUntilTick, skillReadyAt(),
+                shieldBreaks == null ? null : shieldBreaks.name());
     }
 
     static Unit restore(UnitState state) {
@@ -364,6 +365,8 @@ public class Unit {
         for (StatusEffect effect : state.statuses()) unit.statuses.put(effect.status(), effect);
         unit.shield = state.shield();
         unit.shieldUntilTick = state.shieldUntilTick();
+        if (!state.skillReadyAt().isEmpty()) unit.skillReadyAt = new LinkedHashMap<>(state.skillReadyAt());
+        unit.shieldBreaks = state.shieldBreaks() == null ? null : Element.valueOf(state.shieldBreaks());
         return unit;
     }
 

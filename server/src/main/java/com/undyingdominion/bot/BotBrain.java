@@ -69,7 +69,7 @@ public final class BotBrain {
             JSONArray abilities = commander.getJSONArray("abilities");
             for (int i = 0; i < abilities.length(); i++) {
                 JSONObject ability = abilities.getJSONObject(i);
-                if (ability.getString("slot").equals("BASIC") && ability.getString("target").equals("ENEMY")) found = ability;
+                if (ability.optString("slot").equals("BASIC") && ability.getString("target").equals("ENEMY")) found = ability;  // a passive has no slot
             }
         }
         basic = found;

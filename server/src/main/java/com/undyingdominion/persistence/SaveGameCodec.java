@@ -140,6 +140,10 @@ public final class SaveGameCodec {
                     .put("statuses", statuses(u.statuses()))
                     .put("shield", u.shield())
                     .put("shieldUntilTick", u.shieldUntilTick()));
+            // A creature's skills, only when it has cast or wears a ring: most units never do.
+            JSONObject unit = units.getJSONObject(units.length() - 1);
+            if (!u.skillReadyAt().isEmpty()) unit.put("skillReadyAt", new JSONObject(u.skillReadyAt()));
+            if (u.shieldBreaks() != null) unit.put("shieldBreaks", u.shieldBreaks());
         }
         JSONArray corpses = new JSONArray();
         for (Corpse c : engine.corpses()) {
@@ -223,7 +227,9 @@ public final class SaveGameCodec {
                     // Saves from before raised units expired carry no time: the engine gives them a full one.
                     u.optLong("expiresAtTick", Unit.NO_EXPIRY),
                     // Saves from before statuses, shields and cooldowns were kept had none of them.
-                    statuses(u.optJSONArray("statuses")), u.optInt("shield", 0), u.optLong("shieldUntilTick", 0));
+                    statuses(u.optJSONArray("statuses")), u.optInt("shield", 0), u.optLong("shieldUntilTick", 0),
+                    // Saves from before creature skills were kept: nothing had cast, nothing wore a ring.
+                    cooldowns(u.optJSONObject("skillReadyAt")), u.has("shieldBreaks") ? u.getString("shieldBreaks") : null);
         });
         List<Corpse> corpses = list(json.getJSONArray("corpses"), c -> new Corpse(c.getInt("id"),
                 UnitType.valueOf(c.getString("type")), new Position(c.getInt("x"), c.getInt("y")), c.getLong("decaysAtTick")));

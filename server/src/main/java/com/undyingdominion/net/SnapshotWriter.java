@@ -7,6 +7,7 @@ import com.undyingdominion.game.GameEngine;
 import com.undyingdominion.game.GameEvent;
 import com.undyingdominion.game.GameRules;
 import com.undyingdominion.game.Player;
+import com.undyingdominion.game.Skill;
 import com.undyingdominion.game.Status;
 import com.undyingdominion.game.StatusEffect;
 import com.undyingdominion.game.Trap;
@@ -100,9 +101,22 @@ public final class SnapshotWriter {
                     .put("element", type.element.name())
                     .put("immune", new JSONArray(type.immune.stream().map(Enum::name).toList()))
                     .put("resist", new JSONArray(type.resist.stream().map(Enum::name).toList()))
-                    .put("variants", new JSONArray(type.variants.stream().map(UnitType::name).toList())));
+                    .put("variants", new JSONArray(type.variants.stream().map(UnitType::name).toList()))
+                    .put("controlImmune", type.controlImmune)
+                    .put("skills", skills(type)));
         }
         return types;
+    }
+
+    /** What the tooltip lists of a creature's skills; cooldowns and numbers stay on the server. */
+    private static JSONArray skills(UnitType type) {
+        JSONArray out = new JSONArray();
+        for (Skill skill : type.skills) {
+            Ability a = skill.ability();
+            out.put(new JSONObject().put("id", a.id()).put("label", a.label()).put("target", a.target().name())
+                    .put("range", a.range()).put("radius", a.radius()));
+        }
+        return out;
     }
 
     public static JSONObject mapJson(GameMap map) {

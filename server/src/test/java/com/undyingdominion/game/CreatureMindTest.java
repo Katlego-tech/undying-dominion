@@ -65,8 +65,11 @@ class CreatureMindTest {
     }
 
     private static GameEngine newEngine(long seed, GameMap map) {
-        GameRules rules = GameRules.defaults().maxNeutrals(0).soulRegenPerSecond(0).startingSoul(100).corpses(false);
-        return new GameEngine(map, rules, new Random(seed));
+        return new GameEngine(map, rules(), new Random(seed));
+    }
+
+    private static GameRules rules() {
+        return GameRules.defaults().maxNeutrals(0).soulRegenPerSecond(0).startingSoul(100).corpses(false);
     }
 
     /** A player whose necromancer stands in the far corner, out of every fight. */
@@ -428,27 +431,42 @@ class CreatureMindTest {
 
     @Test
     void skillsReplayFromASeedAndASave() {
-        List<String> first = skirmish(11);
-        List<String> second = skirmish(11);
+        List<String> first = skirmish(11, -1);
+        List<String> second = skirmish(11, -1);
 
         assertTrue(first.size() > 5, "the boss casts through the fight: " + first);
         assertEquals(first, second, "two runs from one seed cast the same skills on the same ticks");
+
+        List<String> resumed = skirmish(11, 200);
+        assertTrue(first.stream().anyMatch(c -> Long.parseLong(c.split(":")[0]) >= 200), "it casts after the save too");
+        assertEquals(first, resumed, "saved mid-fight and resumed, it casts the same skills on the same ticks");
     }
 
-    /** The boss against a small legion that fights back, wounded below half at 15 s, for 40 s; every cast as tick:caster:ability. */
-    private static List<String> skirmish(long seed) {
-        GameEngine world = newEngine(seed);
+    /**
+     * The boss against a small legion that fights back, wounded below half at 15 s, for 40 s; every cast
+     * as tick:caster:ability. At tick {@code saveAt} (-1 for never) the world is captured and played on
+     * from a rebuild, with the generator carried over as a save carries it.
+     */
+    private static List<String> skirmish(long seed, int saveAt) {
+        Random random = new Random(seed);
+        GameEngine world = new GameEngine(new GameMap(30, 30, List.of()), rules(), random);
         Player player = join(world);
-        Unit boss = world.spawn(tortoise, Unit.NEUTRAL, new Position(15, 10));
+        int bossId = world.spawn(tortoise, Unit.NEUTRAL, new Position(15, 10)).getId();
         List<Integer> legion = new ArrayList<>();
         for (int i = 0; i < 4; i++) {
             legion.add(world.spawn(UnitType.SKELETON_WARRIOR, player.getId(), new Position(10 + i, 14)).getId());
         }
-        world.submit(new Command.Attack(player.getId(), legion, boss.getId()));
+        world.submit(new Command.Attack(player.getId(), legion, bossId));
         world.spawn(POST, player.getId(), new Position(15, 6));  // keeps it in combat once the legion is bone
         List<String> casts = new ArrayList<>();
         for (int i = 0; i < 400; i++) {
-            if (i == 150) boss.takeDamage(900, player.getId());
+            if (i == saveAt) {
+                Random carried = com.undyingdominion.persistence.RandomState.restore(
+                        com.undyingdominion.persistence.RandomState.of(random));
+                world = GameEngine.rebuild(world.getMap(), world.getRules(), carried, world.capture());
+                random = carried;
+            }
+            if (i == 150) world.getUnit(bossId).takeDamage(900, player.getId());
             world.tick();
             for (GameEvent e : world.getEvents()) {
                 if (e.kind() == GameEvent.Kind.CAST) casts.add(world.getTick() - 1 + ":" + e.a() + ":" + e.ability());
