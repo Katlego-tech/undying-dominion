@@ -1096,9 +1096,34 @@
                   "look": {
                     "type": "string",
                     "description": "How the client draws it, e.g. BEAST or UNDEAD."
+                  },
+                  "element": {
+                    "$ref": "#/components/schemas/element",
+                    "description": "What its strikes are made of; the client colours a strike by it."
+                  },
+                  "immune": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/element"
+                    },
+                    "description": "Elements it takes nothing from."
+                  },
+                  "resist": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/element"
+                    },
+                    "description": "Elements it takes half from."
+                  },
+                  "variants": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "A summon entry's real types: summoning it places one of these at random. [] for every other type."
                   }
                 },
-                "description": "summonCost and raiseCost are -1 where the unit can't be summoned or raised."
+                "description": "summonCost and raiseCost are -1 where the unit can't be summoned or raised; -1 raiseCost also means it leaves no corpse."
               }
             },
             "commander": {
@@ -1178,7 +1203,11 @@
                   "look": "UNDEAD",
                   "level": 1,
                   "boss": false,
-                  "stationary": false
+                  "stationary": false,
+                  "element": "PHYSICAL",
+                  "immune": [],
+                  "resist": [],
+                  "variants": []
                 }
               }
             }
@@ -1385,7 +1414,8 @@
                             "regen",
                             "burning",
                             "cleaving",
-                            "evading"
+                            "evading",
+                            "intangible"
                           ]
                         },
                         "for": {
@@ -2251,6 +2281,18 @@
       }
     },
     "schemas": {
+      "element": {
+        "type": "string",
+        "enum": [
+          "PHYSICAL",
+          "FIRE",
+          "ICE",
+          "LIGHTNING",
+          "WIND",
+          "HOLY"
+        ],
+        "description": "What a hit is made of (docs/design/elements.md)."
+      },
       "kit": {
         "type": "object",
         "description": "A commander as commanders/roster.json writes it: who they are, their unit, the retinue they summon or call, three abilities on R, F and X, and a passive. Times are in seconds.",
@@ -2542,7 +2584,8 @@
               "REGEN",
               "BURNING",
               "CLEAVING",
-              "EVADING"
+              "EVADING",
+              "INTANGIBLE"
             ]
           },
           "magnitude": {
@@ -2628,7 +2671,8 @@
               "REGEN",
               "BURNING",
               "CLEAVING",
-              "EVADING"
+              "EVADING",
+              "INTANGIBLE"
             ]
           },
           "magnitude": {

@@ -1,6 +1,7 @@
 package com.undyingdominion.story;
 
 import com.undyingdominion.game.Commander;
+import com.undyingdominion.game.Element;
 import com.undyingdominion.game.Player;
 import com.undyingdominion.game.Roster;
 import com.undyingdominion.game.UnitType;
@@ -213,6 +214,7 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
     // ------------------------------------------------------------------ parsing
 
     private static UnitType creature(String name, JSONObject c) {
+        checkElements(name, c);
         return UnitType.builder(name, c.getString("label"))
                 .stats(c.getInt("hp"), c.optInt("damage", 8), c.optInt("range", 1),
                         c.optInt("attackCooldown", 10), c.optInt("moveCooldown", 4))
@@ -224,7 +226,36 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
                 .level(c.optInt("level", 0))
                 .boss(c.optBoolean("boss", false))
                 .stationary(c.optBoolean("stationary", false))
+                .element(element(name, c.optString("element", "PHYSICAL")))
+                .immune(elements(name, c.optJSONArray("immune")))
+                .resist(elements(name, c.optJSONArray("resist")))
                 .build();
+    }
+
+    /** An element named in a creature, or the load stops: {@code campaign.json: creature {NAME}: unknown element {value}}. */
+    private static Element element(String creature, String value) {
+        try {
+            return Element.valueOf(value);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("campaign.json: creature " + creature + ": unknown element " + value);
+        }
+    }
+
+    private static Element[] elements(String creature, JSONArray list) {
+        if (list == null) return new Element[0];
+        Element[] out = new Element[list.length()];
+        for (int i = 0; i < list.length(); i++) out[i] = element(creature, String.valueOf(list.get(i)));
+        return out;
+    }
+
+    /** {@code immune} and {@code resist} never share an element (docs/design/elements.md §3). */
+    private static void checkElements(String creature, JSONObject c) {
+        List<Element> immune = List.of(elements(creature, c.optJSONArray("immune")));
+        for (Element e : elements(creature, c.optJSONArray("resist"))) {
+            if (immune.contains(e)) {
+                throw new IllegalArgumentException("campaign.json: creature " + creature + ": " + e + " is both immune and resisted");
+            }
+        }
     }
 
     private static Chapter chapter(JSONObject c) {
