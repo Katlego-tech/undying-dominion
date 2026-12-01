@@ -82,7 +82,7 @@ class SnapshotWriterTest {
 
         JSONObject you = new JSONObject(SnapshotWriter.state(engine, vesper, new JSONArray())).getJSONObject("you");
         assertEquals(List.of("LICH", KitFixture.SKILL), you.getJSONArray("locked").toList(), "roster order");
-        assertEquals(List.of("SKELETON_MAGE"), new JSONObject(SnapshotWriter.state(engine, rook, new JSONArray()))
+        assertEquals(List.of("SKELETON_MAGE", "bone-armor"), new JSONObject(SnapshotWriter.state(engine, rook, new JSONArray()))
                 .getJSONObject("you").getJSONArray("locked").toList(), "the shipped necromancer locks only what Arc 2 teaches");
 
         engine.learn("LICH", true);
