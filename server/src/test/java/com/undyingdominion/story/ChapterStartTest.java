@@ -366,9 +366,36 @@ class ChapterStartTest {
         engine.tick();
         List<String> heard = rook.takeNotices();
         assertFalse(heard.stream().anyMatch(n -> n.endsWith("is not learned yet.")), heard.toString());
-        assertEquals(List.of("SKELETON_MAGE", "bone-armor", "corpse-throw"), engine.lockedFor(rook), "only what Arc 1 never teaches");
+        assertEquals(List.of("SKELETON_MAGE", "bone-armor", "corpse-throw", "slow-curse"), engine.lockedFor(rook), "only what Arc 1 never teaches");
         assertEquals(1, engine.legionSizeOf(rook), "the shipped necromancer summons the Lich");
         assertTrue(engine.isLocked(vesper, "LICH"), "while the kit fixture's necromancer still has it locked");
+    }
+
+    @Test
+    void theCurseIsLockedUntilTaught() throws IOException {
+        GameEngine engine = new GameEngine(campaign.loadMap(campaign.chapters().get(0)),
+                com.undyingdominion.game.GameRules.defaults().maxNeutrals(0).soulRegenPerSecond(0).startingSoul(100),
+                new Random(2));
+        int id = engine.allocatePlayerId();
+        engine.submit(new Command.Join(id, "Rook"));
+        engine.tick();
+        Player rook = engine.getPlayer(id);
+        rook.takeNotices();
+        Position tile = engine.getUnit(rook.getNecromancerId()).getPosition().offset(3, 0);
+        assertTrue(engine.isLocked(rook, "slow-curse"), "the shipped necromancer begins without it");
+
+        engine.submit(new Command.Cast(id, "slow-curse", null, tile));
+        engine.tick();
+        assertEquals(List.of("Slow Curse is not learned yet."), rook.takeNotices());
+        assertEquals(100, rook.getSoul(), "nothing was spent");
+        assertEquals(0, rook.cooldownLeft("slow-curse", engine.getTick()), "its cooldown didn't start");
+
+        engine.learn("slow-curse", true);
+        assertEquals(List.of("You learned Slow Curse."), rook.takeNotices());
+        engine.submit(new Command.Cast(id, "slow-curse", null, tile));
+        engine.tick();
+        assertEquals(70, rook.getSoul(), "taught, it's cast for 30 soul");
+        assertTrue(rook.cooldownLeft("slow-curse", engine.getTick()) > 0);
     }
 
     @Test

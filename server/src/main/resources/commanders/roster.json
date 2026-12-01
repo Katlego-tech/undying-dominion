@@ -423,7 +423,7 @@
     "GRAVE_WARDEN",
     "SKELETON_MAGE"
   ],
-  "locked": ["SKELETON_MAGE", "bone-armor", "corpse-throw"],
+  "locked": ["SKELETON_MAGE", "bone-armor", "corpse-throw", "slow-curse"],
   "abilities": [
     {"id": "raise", "label": "Raise", "slot": "BASIC", "target": "CORPSE", "cost": 0, "cooldown": 0, "effects": [{"kind": "raise"}]},
     {"id": "fuse", "label": "Fuse", "slot": "UTILITY", "target": "SELECTION", "cost": 0, "cooldown": 0, "effects": [{"kind": "fuse"}]},
@@ -431,7 +431,10 @@
     {"id": "bone-armor", "label": "Bone Armor", "slot": "UTILITY", "target": "SELF", "cost": 25,
      "cooldown": 30, "effects": [{"kind": "shield", "amount": 80, "seconds": 12}]},
     {"id": "corpse-throw", "label": "Corpse Throw", "target": "SELF", "cost": 0, "cooldown": 0, "range": 14,
-     "effects": [{"kind": "throw"}]}
+     "effects": [{"kind": "throw"}]},
+    {"id": "slow-curse", "label": "Slow Curse", "slot": "UTILITY", "target": "TILE", "cost": 30,
+     "cooldown": 20, "range": 8, "radius": 3, "affects": "ENEMIES",
+     "effects": [{"kind": "status", "status": "SLOW", "magnitude": 50, "seconds": 6}]}
   ],
   "passive": {"id": "soul-harvest", "label": "Soul Harvest", "kind": "soulHarvest"}
 }
