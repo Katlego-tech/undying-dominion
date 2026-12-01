@@ -8,8 +8,15 @@ public sealed interface Effect {
 
     Ability.Affects affects();
 
-    /** {@code stealthBonus}: extra damage, in percent, when the caster was stealthed as it cast. */
-    record Damage(int amount, int stealthBonus, Ability.Affects affects) implements Effect {}
+    /**
+     * {@code stealthBonus}: extra damage, in percent, when the caster was stealthed as it cast.
+     * {@code element}: what the hit is made of; {@code PHYSICAL} unless the roster says otherwise.
+     */
+    record Damage(int amount, int stealthBonus, Ability.Affects affects, Element element) implements Effect {
+        public Damage(int amount, int stealthBonus, Ability.Affects affects) {
+            this(amount, stealthBonus, affects, Element.PHYSICAL);
+        }
+    }
 
     record Heal(int amount, Ability.Affects affects) implements Effect {}
 

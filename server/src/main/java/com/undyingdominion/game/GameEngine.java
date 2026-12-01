@@ -9,8 +9,10 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Queue;
 import java.util.Random;
@@ -67,6 +69,11 @@ public class GameEngine {
      * Read by the snapshot as well as the loop.
      */
     private final Set<String> learned = ConcurrentHashMap.newKeySet();
+    /**
+     * Who has been told which type is immune to which element, as "playerId:TYPE:ELEMENT", so each is told
+     * once (docs/design/elements.md §6). Per world, never saved.
+     */
+    private final Set<String> immunityTold = new HashSet<>();
 
     private record Scheduled(int unitId, Status status, int magnitude, int ticks, long atTick, int sourceUnitId) {}
 
@@ -449,7 +456,7 @@ public class GameEngine {
             for (Unit unit : units.values()) {
                 if (unit.isAlive() && unit.getOwnerId() != player.getId()
                         && unit.getPosition().distanceTo(from) <= rules.explodeRadius()) {
-                    unit.takeDamage(blast, player.getId());
+                    hit(unit, blast, Element.PHYSICAL, player.getId());
                 }
             }
             events.add(new GameEvent(GameEvent.Kind.EXPLOSION, player.getId(), rules.explodeRadius(), from.x(), from.y(), 0, 0));
@@ -459,7 +466,7 @@ public class GameEngine {
         events.add(new GameEvent(GameEvent.Kind.EXPLOSION, player.getId(), 0, from.x(), from.y(), 0, 0));
         for (Unit target : targets) {
             Position at = target.getPosition();
-            target.takeDamage(share, player.getId());
+            hit(target, share, Element.PHYSICAL, player.getId());
             events.add(new GameEvent(GameEvent.Kind.CORPSE_STRIKE, player.getId(), target.getId(), from.x(), from.y(), at.x(), at.y()));
         }
     }
@@ -648,7 +655,7 @@ public class GameEngine {
             StatusEffect burning = unit.status(Status.BURNING);
             if (burning != null) {
                 Unit source = units.get(burning.sourceUnitId());
-                unit.takeDamage(burning.magnitude(), source == null ? Unit.NEUTRAL : source.getOwnerId());
+                hit(unit, burning.magnitude(), Element.FIRE, source == null ? Unit.NEUTRAL : source.getOwnerId());
             }
         }
     }
@@ -721,8 +728,28 @@ public class GameEngine {
         return Math.max(0, base * percent / 100);
     }
 
-    void abilityDamage(Unit caster, Unit target, int amount) {
-        target.takeDamage(outgoing(caster, target, amount), caster.getOwnerId());
+    void abilityDamage(Unit caster, Unit target, int amount, Element element) {
+        hit(target, outgoing(caster, target, amount), element, caster.getOwnerId());
+    }
+
+    /** Damage from a player's unit, ability, trap or corpse, and the immunity notice if it couldn't hurt. */
+    private void hit(Unit target, int amount, Element element, int attackerOwner) {
+        tellImmunity(target, element, attackerOwner);
+        target.takeDamage(amount, element, attackerOwner);
+    }
+
+    /**
+     * The first time a player hits a type it can't hurt with an element (immune, or INTANGIBLE against
+     * physical), it hears so, once per type and element in this world.
+     */
+    private void tellImmunity(Unit target, Element element, int attackerOwner) {
+        if (target.percentTaken(element) != 0) return;
+        Player player = players.get(attackerOwner);
+        if (player == null) return;
+        UnitType type = target.getType();
+        if (immunityTold.add(attackerOwner + ":" + type.name() + ":" + element.name())) {
+            player.notice(type.label + " is immune to " + element.name().toLowerCase(Locale.ROOT) + " damage.");
+        }
     }
 
     /** Whether a stealthed unit can be noticed by this one: next to it, or found by its owner's sight. */
@@ -979,7 +1006,7 @@ public class GameEngine {
 
     private void springTrap(Unit victim, Trap trap) {
         traps.remove(trap.position());
-        victim.takeDamage(rules.trapDamage(), trap.ownerId());
+        hit(victim, rules.trapDamage(), Element.PHYSICAL, trap.ownerId());
         events.add(GameEvent.at(GameEvent.Kind.TRAP_SPRUNG, victim, trap.position()));
     }
 
@@ -1021,8 +1048,8 @@ public class GameEngine {
     }
 
     /**
-     * One blow. EMPOWERED changes it once, and striking ends stealth. Splash, and CLEAVING within a
-     * tile, hit the enemies around the target for half.
+     * One blow, of the attacker type's element. EMPOWERED changes it once, and striking ends stealth.
+     * Splash, and CLEAVING within a tile, hit the enemies around the target for half, of the same element.
      */
     private void strike(Unit attacker, Unit target) {
         UnitType type = attacker.getType();
@@ -1033,14 +1060,15 @@ public class GameEngine {
             damage = damage * attacker.magnitude(Status.EMPOWERED) / 100;
             attacker.remove(Status.EMPOWERED);
         }
-        target.takeStrike(damage, attacker.getOwnerId(), random);
+        Element element = type.element;
+        if (target.takeStrike(damage, element, attacker.getOwnerId(), random)) tellImmunity(target, element, attacker.getOwnerId());
 
         int around = Math.max(type.splashRadius, attacker.has(Status.CLEAVING) ? 1 : 0);
         if (around > 0) {
             for (Unit other : units.values()) {
                 if (other == target || !other.isAlive() || !attacker.isHostileTo(other)) continue;
                 if (other.getPosition().distanceTo(target.getPosition()) <= around) {
-                    other.takeDamage(damage / 2, attacker.getOwnerId());
+                    other.takeDamage(damage / 2, element, attacker.getOwnerId());
                 }
             }
         }

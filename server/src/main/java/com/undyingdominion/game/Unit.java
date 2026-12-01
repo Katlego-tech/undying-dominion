@@ -77,12 +77,14 @@ public class Unit {
     }
 
     /**
-     * Takes damage and remembers who dealt it, so the kill can be credited. A unit setting a trap
-     * has its guard down and takes double, as a robot's shields drop while it sets a mine. WARD and
-     * EXPOSED change the amount, then a shield soaks up what it can.
+     * Takes damage and remembers who dealt it, so the kill can be credited. The element comes first: an
+     * immune unit takes nothing and a resistant one half, rounded down. A unit setting a trap has its
+     * guard down and takes double, as a robot's shields drop while it sets a mine. WARD and EXPOSED
+     * change the amount, then a shield soaks up what it can.
      */
-    public void takeDamage(int amount, int attackerOwner) {
-        int dealt = order == Order.SET_TRAP ? amount * 2 : amount;
+    public void takeDamage(int amount, Element element, int attackerOwner) {
+        int dealt = amount * percentTaken(element) / 100;
+        dealt = order == Order.SET_TRAP ? dealt * 2 : dealt;
         dealt = dealt * (100 - magnitude(Status.WARD) + magnitude(Status.EXPOSED)) / 100;
         int absorbed = Math.min(shield, Math.max(0, dealt));
         shield -= absorbed;
@@ -91,11 +93,27 @@ public class Unit {
         hasBeenHit = true;
     }
 
+    /** Physical damage. */
+    public void takeDamage(int amount, int attackerOwner) {
+        takeDamage(amount, Element.PHYSICAL, attackerOwner);
+    }
+
     /** A blow from another unit, which an EVADING unit may dodge. Returns whether it landed. */
-    public boolean takeStrike(int amount, int attackerOwner, Random random) {
+    public boolean takeStrike(int amount, Element element, int attackerOwner, Random random) {
         if (has(Status.EVADING) && random.nextInt(100) < magnitude(Status.EVADING)) return false;
-        takeDamage(amount, attackerOwner);
+        takeDamage(amount, element, attackerOwner);
         return true;
+    }
+
+    /** A physical blow. */
+    public boolean takeStrike(int amount, int attackerOwner, Random random) {
+        return takeStrike(amount, Element.PHYSICAL, attackerOwner, random);
+    }
+
+    /** How much of a hit of this element the unit takes, in percent: none of a physical one while INTANGIBLE, else as its type. */
+    public int percentTaken(Element element) {
+        if (element == Element.PHYSICAL && has(Status.INTANGIBLE)) return 0;
+        return type.percentTaken(element);
     }
 
     /** Restores up to {@code amount}, never above full health. */

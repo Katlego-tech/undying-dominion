@@ -264,6 +264,26 @@ class RosterTest {
     }
 
     @Test
+    void aDamageEffectIsPhysicalUnlessItSays() throws IOException {
+        for (Commander c : roster.pvp()) {
+            for (Ability a : c.abilities()) {
+                for (Effect e : a.effects()) {
+                    if (e instanceof Effect.Damage d) assertEquals(Element.PHYSICAL, d.element(), c.id() + " " + a.id());
+                }
+            }
+        }
+
+        JSONObject hexer = hexer();
+        renameUnits(hexer, "_FIRE");
+        effect(hexer, 0, 0).put("element", "FIRE");
+        Effect.Damage hexfire = (Effect.Damage) load(new JSONArray().put(hexer)).get("HEXER").ability("hexfire").effects().get(0);
+        assertEquals(Element.FIRE, hexfire.element());
+
+        assertRefused("roster.json: HEXER.abilities[0].effects[0]: unknown element FOG",
+                h -> effect(h, 0, 0).put("element", "FOG"));
+    }
+
+    @Test
     void aWellFormedEntryLoadsWithoutRegisteringAnything() throws IOException {
         JSONObject hexer = hexer();
         renameUnits(hexer, "_UNREGISTERED");
