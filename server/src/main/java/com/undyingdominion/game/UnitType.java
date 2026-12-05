@@ -1,5 +1,7 @@
 package com.undyingdominion.game;
 
+import com.undyingdominion.world.Movement;
+
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -92,6 +94,8 @@ public final class UnitType {
     public final boolean controlImmune;
     /** What a creature's mind may cast, in the order it tries them. Empty for every type a player commands. */
     public final List<Skill> skills;
+    /** Where it may stand and route (docs/design/structures-and-flight.md §3). {@code GROUND} for every built-in type. */
+    public final Movement movement;
 
     private UnitType(Builder b) {
         this.name = b.name;
@@ -121,6 +125,7 @@ public final class UnitType {
         this.variants = List.copyOf(b.variants);
         this.controlImmune = b.controlImmune;
         this.skills = List.copyOf(b.skills);
+        this.movement = b.movement;
     }
 
     private static UnitType builtIn(String name, String label, int maxHp, int damage, int range, int attackCooldown,
@@ -177,6 +182,8 @@ public final class UnitType {
     public boolean canAttack()    { return damage > 0; }
     public boolean laysTraps()    { return this == GRAVE_WARDEN; }
     public boolean isCommander()  { return commander; }
+    /** Strikes only what is beside it: range 1 or less. */
+    public boolean isMelee()      { return range <= 1; }
 
     /** How much of a hit of this element the type takes, in percent: 0 if immune, 50 if resisted, else 100. */
     public int percentTaken(Element element) {
@@ -208,6 +215,7 @@ public final class UnitType {
         private Look look = Look.BEAST;
         private int level;
         private Element element = Element.PHYSICAL;
+        private Movement movement = Movement.GROUND;
         private final Set<Element> immune = EnumSet.noneOf(Element.class);
         private final Set<Element> resist = EnumSet.noneOf(Element.class);
         private final List<UnitType> variants = new ArrayList<>();
@@ -262,6 +270,7 @@ public final class UnitType {
         public Builder variants(UnitType... types) { variants.addAll(List.of(types)); return this; }
         public Builder controlImmune(boolean immune) { this.controlImmune = immune; return this; }
         public Builder skills(List<Skill> skills) { this.skills.addAll(skills); return this; }
+        public Builder movement(Movement movement) { this.movement = movement; return this; }
 
         public UnitType build() {
             if (stationary) chasesWhenIdle = false;

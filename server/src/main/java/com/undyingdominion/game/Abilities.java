@@ -1,5 +1,6 @@
 package com.undyingdominion.game;
 
+import com.undyingdominion.world.Movement;
 import com.undyingdominion.world.Position;
 
 import java.util.ArrayList;
@@ -272,25 +273,26 @@ final class Abilities {
 
         /**
          * Along the path, at most {@code tiles} steps, in one tick, hitting each enemy passed beside
-         * once. Over terrain it flies straight and lands on the nearest free tile.
+         * once. Over terrain it flies straight and lands on the nearest free tile. A flyer's dash is always
+         * over terrain, and lands on the nearest tile free in the air (structures-and-flight.md §3).
          */
         private void dash(Effect.Dash d) {
             Position from = caster.getPosition();
             Position goal = target != null ? target.getPosition() : centre;
             Position landing;
             List<Position> passed = new ArrayList<>();
-            if (d.overTerrain()) {
+            if (d.overTerrain() || caster.getType().movement == Movement.FLIES) {
                 Position end = from;
                 for (Position p : line(from, goal)) {
                     if (passed.size() >= d.tiles()) break;
                     passed.add(p);
                     end = p;
                 }
-                landing = end.equals(from) ? null : engine.freeTileNear(end, 2);
+                landing = end.equals(from) ? null : engine.landingNear(end, 2, caster.getType());
             } else {
                 landing = from;
                 for (Position step : engine.pathFor(caster, goal)) {
-                    if (passed.size() >= d.tiles() || !engine.isFree(step)) break;
+                    if (passed.size() >= d.tiles() || !engine.isFree(step, caster.getType())) break;
                     passed.add(step);
                     landing = step;
                 }
@@ -314,7 +316,7 @@ final class Abilities {
             for (Unit u : hit) engine.abilityDamage(caster, u, d.damage(), Element.PHYSICAL);
         }
 
-        /** Straight away from the caster, stopping at anything in the way. */
+        /** Straight away from the caster, stopping at anything in the way in its own layer, or where it can't stand. */
         private void push(Unit unit, int tiles) {
             if (unit.getType().stationary || unit == caster) return;
             int dx = Integer.signum(unit.getPosition().x() - caster.getPosition().x());
@@ -323,7 +325,7 @@ final class Abilities {
             Position to = unit.getPosition();
             for (int i = 0; i < tiles; i++) {
                 Position next = to.offset(dx, dy);
-                if (!engine.isFree(next)) break;
+                if (!engine.isFree(next, unit.getType())) break;
                 to = next;
             }
             if (to.equals(unit.getPosition())) return;
@@ -343,7 +345,7 @@ final class Abilities {
             int placed = 0;
             for (int i = 0; i < s.count(); i++) {
                 if (engine.legionSizeOf(player) >= player.legionCap()) break;
-                Position spot = engine.freeTileNear(centre, 3);
+                Position spot = engine.freeTileNear(centre, 3, s.unit());
                 if (spot == null) break;
                 summoned = engine.summonFree(s.unit(), player, spot, s.ticks());
                 placed++;
@@ -360,7 +362,7 @@ final class Abilities {
             if (caster.has(Status.SEALED)) return;
             UnitType type = UnitType.valueOf(s.unit().name());
             for (int i = 0; i < s.count(); i++) {
-                Position spot = engine.freeTileNear(centre, 3);
+                Position spot = engine.freeTileNear(centre, 3, type);
                 if (spot == null) return;
                 summoned = engine.summonFree(type, caster.getOwnerId(), spot, s.ticks());
             }

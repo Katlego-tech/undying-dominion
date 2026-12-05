@@ -1,7 +1,9 @@
 package com.undyingdominion.game;
 
 import com.undyingdominion.game.Unit.Order;
+import com.undyingdominion.world.Elevation;
 import com.undyingdominion.world.GameMap;
+import com.undyingdominion.world.Movement;
 import com.undyingdominion.world.Pathfinder;
 import com.undyingdominion.world.Position;
 
@@ -21,6 +23,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Predicate;
+import java.util.function.ToIntFunction;
 
 /**
  * The authoritative simulation. Advances one fixed step per {@link #tick()}.
@@ -51,7 +54,13 @@ public class GameEngine {
     /** Where necromancers rise, or null for anywhere on the map. */
     private int[] startArea;
     private final Map<Integer, Unit> units = new LinkedHashMap<>();
+    /** The ground layer: one unit per tile, every unit that doesn't fly. */
     private final Map<Position, Unit> occupancy = new HashMap<>();
+    /**
+     * The air layer: one flyer per tile (docs/design/structures-and-flight.md §3). A flyer never blocks a
+     * ground unit nor a ground unit a flyer. Empty in a world with no flyer, which then plays as before.
+     */
+    private final Map<Position, Unit> air = new HashMap<>();
     private final Map<Integer, Corpse> corpses = new LinkedHashMap<>();
     /** Guard duty, by guard unit id (docs/design/bodyguards.md §3). Not saved: a resumed world starts with none. */
     private final Map<Integer, Guard> guards = new LinkedHashMap<>();
@@ -80,6 +89,9 @@ public class GameEngine {
      * once (docs/design/elements.md §6). Per world, never saved.
      */
     private final Set<String> immunityTold = new HashSet<>();
+
+    /** No tile costs more to route over than its terrain (structures-and-flight.md §6: the extra cost is 0). */
+    private static final ToIntFunction<Position> NO_EXTRA_COST = p -> 0;
 
     private record Scheduled(int unitId, Status status, int magnitude, int ticks, long atTick, int sourceUnitId) {}
 
@@ -228,7 +240,7 @@ public class GameEngine {
     }
 
     private boolean placeNear(Unit necromancer, UnitType type, Player player, boolean raised) {
-        Position spot = freeTileNear(necromancer.getPosition(), 4);
+        Position spot = freeTileNear(necromancer.getPosition(), 4, type);
         if (spot == null) return false;
         addUnit(type, player.getId(), spot, raised);
         return true;
@@ -287,7 +299,7 @@ public class GameEngine {
             player.notice("Not enough " + energy + " for a " + type.label + ".");
             return;
         }
-        Position spot = freeTileNear(necromancer.getPosition(), 2);
+        Position spot = freeTileNear(necromancer.getPosition(), 2, type);
         if (spot == null) {
             player.notice("No room to summon.");
             return;
@@ -303,7 +315,9 @@ public class GameEngine {
         if (movers.isEmpty()) return;
 
         movers.sort(Comparator.comparingInt(u -> u.getPosition().distanceTo(move.target())));
-        List<Position> slots = formationSlots(move.target(), movers.size());
+        // A flight goes where it's sent; anything that walks is sent to walkable tiles.
+        Movement movement = movers.stream().allMatch(u -> flies(u.getType())) ? Movement.FLIES : Movement.GROUND;
+        List<Position> slots = formationSlots(move.target(), movers.size(), movement);
         for (int i = 0; i < movers.size(); i++) {
             Position slot = i < slots.size() ? slots.get(i) : move.target();
             movers.get(i).orderMove(slot, move.attackMove());
@@ -345,7 +359,7 @@ public class GameEngine {
             player.notice("Not enough soul energy to raise a " + corpse.type().label + ".");
             return;
         }
-        Position spot = freeTileNear(corpse.position(), 2);
+        Position spot = freeTileNear(corpse.position(), 2, corpse.type());
         if (spot == null) {
             player.notice("No room to raise it.");
             return;
@@ -608,7 +622,7 @@ public class GameEngine {
         for (Unit warrior : chosen) {
             removeUnit(warrior);
         }
-        Position spot = freeTileNear(centre, rules.fuseRadius() + 1);
+        Position spot = freeTileNear(centre, rules.fuseRadius() + 1, UnitType.SKELETON_KING);
         if (spot == null) spot = chosen.get(0).getPosition();
         Unit king = addUnit(UnitType.SKELETON_KING, player.getId(), spot, false);
         events.add(GameEvent.at(GameEvent.Kind.FUSE, king));
@@ -655,8 +669,10 @@ public class GameEngine {
 
     /** Puts the player's commander on the field: the one they picked while down, if any, every ability ready. */
     private void spawnCommander(Player player) {
-        Position spot = startArea == null ? randomFreeTile(6) : randomFreeTileIn(startArea);
-        if (spot == null) spot = randomFreeTile(0);
+        // The commander they rise as: a pick made while down takes over at the rise.
+        UnitType type = (player.nextCommander() != null ? player.nextCommander() : player.commander()).unit();
+        Position spot = startArea == null ? randomFreeTile(6, layerOf(type)) : randomFreeTileIn(startArea, type);
+        if (spot == null) spot = randomFreeTile(0, layerOf(type));
         if (spot == null) {
             player.setRespawnAtTick(tick + 1);
             return;
@@ -687,7 +703,7 @@ public class GameEngine {
         long wild = units.values().stream().filter(u -> u.getOwnerId() == Unit.NEUTRAL).count();
         if (wild >= rules.maxNeutrals()) return;
 
-        Position spot = randomFreeTile(rules.neutralSpawnClearance());
+        Position spot = randomFreeTile(rules.neutralSpawnClearance(), occupancy);  // every wild type here walks
         if (spot == null) return;
         UnitType type = NEUTRAL_TYPES[random.nextInt(NEUTRAL_TYPES.length)];
         Unit unit = addUnit(type, Unit.NEUTRAL, spot, false);
@@ -975,9 +991,22 @@ public class GameEngine {
         }
     }
 
-    /** The dead stay until raised or exploded. Past the cap the oldest crumble, the map keeping the newest. */
+    /**
+     * The dead stay until raised or exploded. Past the cap the oldest crumble, the map keeping the newest.
+     * A corpse lies on the ground: on the unit's tile if that's walkable, else (a flyer over the abyss or the
+     * ruins) on the first walkable tile of the nearest ring within 2, else nowhere: it fell into the rift.
+     */
     private void leaveCorpse(Unit unit) {
-        layCorpse(unit.getType(), unit.getPosition());
+        if (map.isWalkable(unit.getPosition())) {
+            layCorpse(unit.getType(), unit.getPosition());
+            return;
+        }
+        for (Position at : rings(unit.getPosition(), 2)) {
+            if (map.isWalkable(at)) {
+                layCorpse(unit.getType(), at);
+                return;
+            }
+        }
     }
 
     /** Lays a fresh corpse on the field, with a full decay timer. */
@@ -1244,7 +1273,7 @@ public class GameEngine {
         events.add(GameEvent.at(GameEvent.Kind.TRAP_SET, warden));
 
         Position ahead = warden.ahead();
-        if (map.inBounds(ahead) && map.isWalkable(ahead) && !occupancy.containsKey(ahead)) {
+        if (canStand(warden.getType(), ahead)) {
             moveUnit(warden, ahead);
         } else {
             springTrap(warden, trap);
@@ -1346,7 +1375,8 @@ public class GameEngine {
         unit.setNextWanderTick(tick + 50 + random.nextInt(100));
         Position here = unit.getPosition();
         Position spot = here.offset(random.nextInt(9) - 4, random.nextInt(9) - 4);
-        if (map.inBounds(spot) && map.isWalkable(spot) && !occupancy.containsKey(spot)) {
+        // On walkable ground only, a flyer too, so the wild never drift over the rift.
+        if (map.inBounds(spot) && map.isWalkable(spot) && !layerOf(unit.getType()).containsKey(spot)) {
             unit.orderMove(spot, true);
         }
     }
@@ -1362,7 +1392,10 @@ public class GameEngine {
         if (unit.getType().stationary) return false;
         if (tick < unit.getMoveReadyTick() || unit.has(Status.ROOTED)) return true;
 
-        Predicate<Position> ownTrap = p -> {
+        UnitType type = unit.getType();
+        Map<Position, Unit> layer = layerOf(type);
+        // A flyer springs no trap, so it routes round none.
+        Predicate<Position> ownTrap = layer == air ? p -> false : p -> {
             Trap trap = traps.get(p);
             return trap != null && (trap.ownerId() == unit.getOwnerId() || sides.friendly(trap.ownerId(), unit.allegiance()));
         };
@@ -1370,21 +1403,21 @@ public class GameEngine {
         boolean goalMoved = !goal.equals(unit.getPathGoal());
         boolean due = tick - unit.getPathComputedTick() >= 3;
         if (unit.path().isEmpty() ? (goalMoved || due) : (goalMoved && due)) {
-            unit.setPath(pathfinder.findPath(unit.getPosition(), goal, ownTrap), goal, tick);
+            unit.setPath(pathfinder.findPath(unit.getPosition(), goal, ownTrap, type.movement, NO_EXTRA_COST), goal, tick);
         }
         Position next = unit.path().peekFirst();
         if (next == null) return false;
 
-        Unit blocker = occupancy.get(next);
+        Unit blocker = layer.get(next);
         if (blocker != null && blocker != unit) {
             unit.incrementBlocked();
             if (unit.getBlockedTicks() < 3) return true;
             if (!chasing && next.equals(goal)) return false;
 
             List<Position> detour = pathfinder.findPath(unit.getPosition(), goal, p -> {
-                Unit other = occupancy.get(p);
+                Unit other = layer.get(p);
                 return (other != null && other != unit) || ownTrap.test(p);
-            });
+            }, type.movement, NO_EXTRA_COST);
             unit.setPath(detour, goal, tick);
             return !detour.isEmpty() || chasing;
         }
@@ -1398,7 +1431,9 @@ public class GameEngine {
     /** Moves a unit one tile, charges its move cooldown, and springs any trap it lands on. */
     private void moveUnit(Unit unit, Position next) {
         place(unit, next);
-        long cooldown = (long) unit.getType().moveCooldown * map.terrainAt(next).moveCostMultiplier;
+        // A flyer's step costs the same over any terrain.
+        long cooldown = flies(unit.getType()) ? unit.getType().moveCooldown
+                : (long) unit.getType().moveCooldown * map.terrainAt(next).moveCostMultiplier;
         int pace = 100 - unit.magnitude(Status.HASTE) + unit.magnitude(Status.SLOW);
         unit.setMoveReadyTick(tick + Math.max(1, cooldown * pace / 100));
     }
@@ -1406,11 +1441,14 @@ public class GameEngine {
     /**
      * Puts a unit on a tile at once, as a step or a dash does, springing any trap there on the trap's
      * owner's units (a warden left standing on its own trap) and on the hostile; a team-mate passes over it.
+     * A flyer passes over every trap.
      */
     void place(Unit unit, Position next) {
-        occupancy.remove(unit.getPosition());
+        Map<Position, Unit> layer = layerOf(unit.getType());
+        layer.remove(unit.getPosition());
         unit.stepTo(next);
-        occupancy.put(next, unit);
+        layer.put(next, unit);
+        if (layer == air) return;
 
         Trap trap = traps.get(next);
         if (trap != null && (trap.ownerId() == unit.getOwnerId() || !sides.friendly(trap.ownerId(), unit.allegiance()))) {
@@ -1423,14 +1461,29 @@ public class GameEngine {
     private Unit addUnit(UnitType type, int ownerId, Position position, boolean raised) {
         Unit unit = new Unit(nextUnitId++, type, ownerId, position, raised);
         units.put(unit.getId(), unit);
-        occupancy.put(position, unit);
+        layerOf(type).put(position, unit);
         return unit;
     }
 
     private void removeUnit(Unit unit) {
         units.remove(unit.getId());
         guards.remove(unit.getId());
-        if (occupancy.get(unit.getPosition()) == unit) occupancy.remove(unit.getPosition());
+        Map<Position, Unit> layer = layerOf(unit.getType());
+        if (layer.get(unit.getPosition()) == unit) layer.remove(unit.getPosition());
+    }
+
+    /** The layer a unit of this type stands in: the air for a flyer, else the ground. */
+    private Map<Position, Unit> layerOf(UnitType type) {
+        return flies(type) ? air : occupancy;
+    }
+
+    private static boolean flies(UnitType type) {
+        return type.movement == Movement.FLIES;
+    }
+
+    /** How high the unit stands: from how it moves and the tile under it, never stored. */
+    Elevation elevation(Unit unit) {
+        return Elevation.of(unit.getType().movement, map.terrainAt(unit.getPosition()));
     }
 
     /** The player's commander unit, alive, or null while they're down. */
@@ -1459,12 +1512,13 @@ public class GameEngine {
         reveals.add(reveal);
     }
 
-    /** A route for a dash, around other units. */
+    /** A route for a dash, around other units in its layer. */
     List<Position> pathFor(Unit unit, Position goal) {
+        Map<Position, Unit> layer = layerOf(unit.getType());
         return pathfinder.findPath(unit.getPosition(), goal, p -> {
-            Unit other = occupancy.get(p);
+            Unit other = layer.get(p);
             return other != null && other != unit;
-        });
+        }, unit.getType().movement, NO_EXTRA_COST);
     }
 
     /** A unit an ability places for no energy: in the legion, and crumbling after {@code ticks} if that's not 0. */
@@ -1547,19 +1601,31 @@ public class GameEngine {
         return new Position((int) Math.round(x / group.size()), (int) Math.round(y / group.size()));
     }
 
-    /** The nearest walkable, empty tile within {@code radius} of {@code centre}, searching ring by ring. */
-    Position freeTileNear(Position centre, int radius) {
+    /**
+     * The nearest walkable tile within {@code radius} of {@code centre} that is empty in the type's layer,
+     * searching ring by ring. Walkable even for a flyer: a summoned or raised flyer rises from the ground.
+     */
+    Position freeTileNear(Position centre, int radius, UnitType type) {
+        Map<Position, Unit> layer = layerOf(type);
         for (Position p : rings(centre, radius)) {
-            if (map.isWalkable(p) && !occupancy.containsKey(p)) return p;
+            if (map.isWalkable(p) && !layer.containsKey(p)) return p;
         }
         return null;
     }
 
-    /** Walkable tiles around {@code target}, nearest first, one per unit in a group move. */
-    private List<Position> formationSlots(Position target, int count) {
+    /** The nearest tile within {@code radius} of {@code centre} where a unit of this type {@link #canStand}, ring by ring. */
+    Position landingNear(Position centre, int radius, UnitType type) {
+        for (Position p : rings(centre, radius)) {
+            if (canStand(type, p)) return p;
+        }
+        return null;
+    }
+
+    /** Tiles around {@code target} the movement may stand on, nearest first, one per unit in a group move. */
+    private List<Position> formationSlots(Position target, int count, Movement movement) {
         List<Position> slots = new ArrayList<>();
         for (Position p : rings(target, 8)) {
-            if (map.isWalkable(p)) slots.add(p);
+            if (movement.canStand(map.terrainAt(p))) slots.add(p);
             if (slots.size() == count) break;
         }
         return slots;
@@ -1579,21 +1645,23 @@ public class GameEngine {
         return out;
     }
 
-    private Position randomFreeTile(int clearanceFromNecromancers) {
+    /** A random walkable tile, empty in {@code layer} and not trapped. */
+    private Position randomFreeTile(int clearanceFromNecromancers, Map<Position, Unit> layer) {
         for (int attempt = 0; attempt < 500; attempt++) {
             Position p = new Position(random.nextInt(map.getWidth()), random.nextInt(map.getHeight()));
-            if (!map.isWalkable(p) || occupancy.containsKey(p) || traps.containsKey(p)) continue;
+            if (!map.isWalkable(p) || layer.containsKey(p) || traps.containsKey(p)) continue;
             if (clearanceFromNecromancers > 0 && nearACommander(p, clearanceFromNecromancers)) continue;
             return p;
         }
         return null;
     }
 
-    private Position randomFreeTileIn(int[] area) {
+    /** A random tile in the area where a unit of this type may rise: walkable ground, free in its layer. */
+    private Position randomFreeTileIn(int[] area, UnitType type) {
         for (int attempt = 0; attempt < 300; attempt++) {
             Position p = new Position(area[0] + random.nextInt(area[2] - area[0] + 1),
                     area[1] + random.nextInt(area[3] - area[1] + 1));
-            if (isFree(p)) return p;
+            if (map.isWalkable(p) && isFree(p, type)) return p;
         }
         return null;
     }
@@ -1684,7 +1752,7 @@ public class GameEngine {
         for (UnitState saved : state.units()) {
             Unit unit = Unit.restore(saved);
             engine.units.put(unit.getId(), unit);
-            engine.occupancy.put(unit.getPosition(), unit);
+            engine.layerOf(unit.getType()).put(unit.getPosition(), unit);
         }
         // The charm's side isn't saved, only its source; nothing else about the unit changes.
         for (Unit unit : engine.units.values()) {
@@ -1736,6 +1804,14 @@ public class GameEngine {
         return map.inBounds(p) && map.isWalkable(p) && !occupancy.containsKey(p) && !traps.containsKey(p);
     }
 
+    /**
+     * Whether a unit of this type could be put here: where it {@link #canStand}, and for one that doesn't
+     * fly, not trapped. For a ground type, exactly {@link #isFree(Position)}.
+     */
+    public boolean isFree(Position p, UnitType type) {
+        return canStand(type, p) && (flies(type) || !traps.containsKey(p));
+    }
+
     /** Makes necromancers rise inside this rectangle, as a chapter's starting ground. */
     public void setStartArea(int x1, int y1, int x2, int y2) {
         startArea = new int[]{Math.min(x1, x2), Math.min(y1, y2), Math.max(x1, x2), Math.max(y1, y2)};
@@ -1750,9 +1826,17 @@ public class GameEngine {
         return nextPlayerId.get();
     }
 
+    /**
+     * Whether a unit of this type could stand here now: on the map, on terrain its movement allows (any
+     * for a flyer), with its layer empty. Traps aren't its business.
+     */
+    public boolean canStand(UnitType type, Position p) {
+        return map.inBounds(p) && type.movement.canStand(map.terrainAt(p)) && !layerOf(type).containsKey(p);
+    }
+
     /** Puts a unit down directly. For tests and scripted scenarios. */
     public Unit spawn(UnitType type, int ownerId, Position position) {
-        if (occupancy.containsKey(position) || !map.isWalkable(position)) {
+        if (!canStand(type, position)) {
             throw new IllegalArgumentException("Cannot place a unit at " + position);
         }
         return addUnit(type, ownerId, position, false);

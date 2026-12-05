@@ -296,7 +296,7 @@ public class ChapterRun {
         UnitType type = UnitType.valueOf(spawn.unitType());
         for (int[] p : spawn.at()) {
             Position position = new Position(p[0], p[1]);
-            if (engine.isFree(position)) {
+            if (engine.isFree(position, type)) {
                 creatures.add(engine.spawn(type, Unit.NEUTRAL, position).getId());
                 seenTypes.add(type.name());
             }
@@ -310,7 +310,7 @@ public class ChapterRun {
         int placed = 0;
         for (int attempt = 0; attempt < spawn.count() * 40 && placed < spawn.count(); attempt++) {
             Position position = new Position(a[0] + random.nextInt(a[2] - a[0] + 1), a[1] + random.nextInt(a[3] - a[1] + 1));
-            if (engine.isFree(position) && !nearStart(position)) {
+            if (engine.isFree(position, type) && !nearStart(position)) {
                 creatures.add(engine.spawn(type, Unit.NEUTRAL, position).getId());
                 seenTypes.add(type.name());
                 placed++;
