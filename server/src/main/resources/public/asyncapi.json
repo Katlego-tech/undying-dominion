@@ -1743,7 +1743,7 @@
             },
             "match": {
               "type": "object",
-              "description": "Match servers only (`--match`), in every state. The match's notices arrive in `you.notices`: `The match begins: {minutes}. Each commander rises once.` (`1 minute`, `10 minutes`), `{name} has fallen. One rise left.`, `{name} has fallen and is out.`, `Time. {names} are level on {score}. Sudden death: no rises, last one standing wins.`, `{name} is the last one standing.`, `{name} wins the match with {score}.`, `The match is drawn between {names}.` and `Back to the lobby. Ready up for the next match.` `{names}` reads `A`, `A and B` or `A, B and C`, in standings order.",
+              "description": "Match servers only (`--match`), in every state. The match's notices arrive in `you.notices`: `The match begins: {minutes}. Each commander rises once.` (`1 minute`, `10 minutes`), `{name} has fallen. One rise left.`, `{name} has fallen and is out.`, `Time. {names} are level on {score}. Sudden death: no rises, last one standing wins.`, `{name} is the last one standing.`, `{name} wins the match with {score}.`, `The match is drawn between {names}.` and `Back to the lobby. Ready up for the next match.` `{names}` reads `A`, `A and B` or `A, B and C`, in standings order. With `--teams`, each joiner is put on the team with the fewest players (ties to the lowest number) and can move in the lobby with `team`; a join is refused with `Every team is full` once every team is.",
               "properties": {
                 "phase": {
                   "type": "string",
@@ -1765,6 +1765,10 @@
                   "type": "integer",
                   "description": "The match length, from `--match`."
                 },
+                "teamSize": {
+                  "type": "integer",
+                  "description": "The team size, from `--teams`, 1 to 4. 1 plays without teams: `teams` is empty and every `team` is 0."
+                },
                 "you": {
                   "type": "object",
                   "properties": {
@@ -1782,19 +1786,72 @@
                     },
                     "ready": {
                       "type": "boolean",
-                      "description": "Ready in the lobby. Cleared as the match begins, so false while it runs."
+                      "description": "Ready in the lobby. Cleared as the match begins, so false while it runs, and when you move to another team."
+                    },
+                    "team": {
+                      "type": "integer",
+                      "description": "Your team, 1 to 4 (Dusk, Moss, Blood, Tide); 0 with no teams."
                     }
                   },
                   "required": [
                     "score",
                     "risesLeft",
                     "out",
-                    "ready"
+                    "ready",
+                    "team"
                   ]
+                },
+                "teams": {
+                  "type": "array",
+                  "description": "With teams: in the lobby all four, empty ones included; in a match, the teams that began with members. By score (highest first), then those still in, then number. Empty without teams.",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "team": {
+                        "type": "integer",
+                        "description": "1 to 4."
+                      },
+                      "name": {
+                        "type": "string",
+                        "enum": [
+                          "Dusk",
+                          "Moss",
+                          "Blood",
+                          "Tide"
+                        ]
+                      },
+                      "color": {
+                        "type": "string"
+                      },
+                      "score": {
+                        "type": "integer",
+                        "description": "The members' scores summed, leavers included."
+                      },
+                      "in": {
+                        "type": "boolean",
+                        "description": "True while any member is still in."
+                      },
+                      "members": {
+                        "type": "array",
+                        "items": {
+                          "type": "integer"
+                        },
+                        "description": "Player ids, in standings order."
+                      }
+                    },
+                    "required": [
+                      "team",
+                      "name",
+                      "color",
+                      "score",
+                      "in",
+                      "members"
+                    ]
+                  }
                 },
                 "standings": {
                   "type": "array",
-                  "description": "Every player in the match, leavers included, by score (highest first), then those still in, then name.",
+                  "description": "Every player in the match, leavers included, by score (highest first), then those still in, then name. With teams, by team first, in `teams` order.",
                   "items": {
                     "type": "object",
                     "properties": {
@@ -1803,6 +1860,10 @@
                       },
                       "name": {
                         "type": "string"
+                      },
+                      "team": {
+                        "type": "integer",
+                        "description": "The player's team, 1 to 4; 0 with no teams."
                       },
                       "score": {
                         "type": "integer"
@@ -1836,6 +1897,7 @@
                     "required": [
                       "id",
                       "name",
+                      "team",
                       "score",
                       "kills",
                       "commanderKills",
@@ -1908,7 +1970,9 @@
                 "phase",
                 "endsIn",
                 "minutes",
+                "teamSize",
                 "you",
+                "teams",
                 "standings",
                 "contenders",
                 "winner",

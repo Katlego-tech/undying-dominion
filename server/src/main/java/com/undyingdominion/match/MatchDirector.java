@@ -7,6 +7,7 @@ import com.undyingdominion.game.GameRules;
 import com.undyingdominion.game.Player;
 import com.undyingdominion.game.Unit;
 import com.undyingdominion.net.GameServer;
+import com.undyingdominion.net.ProtocolParser;
 import com.undyingdominion.net.SeatTable;
 import com.undyingdominion.net.SnapshotWriter;
 import com.undyingdominion.persistence.MatchDao;
@@ -63,6 +64,9 @@ public final class MatchDirector {
     static final String UNDER_WAY = "A match is already under way";
     static final int RESULTS_LISTED = 10;
     static final String BACK_TO_LOBBY = "Back to the lobby. Ready up for the next match.";
+    static final String TEAM_FULL = "That team is full";
+    static final String TEAMS_OFF = "Teams are off in this match";
+    static final String EVERY_TEAM_FULL = "Every team is full";
 
     private static final Logger log = LoggerFactory.getLogger(MatchDirector.class);
 
@@ -107,6 +111,8 @@ public final class MatchDirector {
     private final Map<Integer, Fielded> fielded = new HashMap<>();
     /** Who was seated as the match began, by id, for a leaver whose join into it hadn't landed. */
     private final Map<Integer, Line> starting = new HashMap<>();
+    /** Each seated player's team, 1 to {@code teamCount}, with teams on (docs/design/teams.md §4); empty without. */
+    private final Map<Integer, Integer> teams = new HashMap<>();
 
     /** {@code host} names this Dominion in the results: its {@code --map} file's name. */
     public MatchDirector(GameMap homeMap, MatchRules rules, MatchDao results, String host, Random random) {
@@ -134,7 +140,10 @@ public final class MatchDirector {
         this.server = server;
         server.setMatch(this::status);
         server.setReadyHandler(this::ready);
-        server.setJoinGate(() -> phase == Phase.LOBBY ? null : JOINS_CLOSED);
+        server.setTeamHandler(this::team);
+        server.setJoinGate(this::joinRefusal);
+        // On the loop, in join order, so each joiner finds the teams as the joins before them left them.
+        if (rules.teams()) server.addJoinListener(playerId -> server.runOnLoop(() -> assign(playerId)));
         server.setSeesAll(this::isOut);
         server.setMatchPause(() -> switch (phase) {
             case LOBBY -> "lobby";
@@ -166,6 +175,35 @@ public final class MatchDirector {
         } else {
             this.ready.remove(playerId);
         }
+    }
+
+    /**
+     * A player moves to another team in the lobby (docs/design/teams.md §4), which clears their ready.
+     * Loop thread, once their join has landed; a refusal is sent to them as {@code ready}'s are.
+     */
+    public void team(int playerId, int team) {
+        Player player = server.engine().getPlayer(playerId);
+        if (player == null) return;
+        String refusal = !rules.teams() ? TEAMS_OFF
+                : phase != Phase.LOBBY ? ALREADY_BEGUN
+                : team < 1 || team > rules.teamCount() ? ProtocolParser.BAD_ARGUMENTS
+                : teams.getOrDefault(playerId, 0) == team ? null
+                : membersOf(team) >= rules.teamSize() ? TEAM_FULL
+                : null;
+        if (refusal != null) {
+            log.info("{} was refused team: {}", player.getName(), refusal);
+            server.sendTo(playerId, SnapshotWriter.error(refusal));
+            return;
+        }
+        if (teams.getOrDefault(playerId, 0) == team) return;
+        teams.put(playerId, team);
+        ready.remove(playerId);
+        log.info("{} moved to Team {}", player.getName(), Team.of(team).name());
+    }
+
+    /** The player's team, 1 to {@code teamCount}; 0 with no teams, or before their join is assigned one. */
+    public int teamOf(int playerId) {
+        return teams.getOrDefault(playerId, 0);
     }
 
     /** The host's {@code start}: begins the match from the lobby, ready or not. Loop thread; returns the console line. */
@@ -245,6 +283,28 @@ public final class MatchDirector {
         if (reason != null) entry.put("reason", reason);
         return entry.put("phase", label(phase)).put("minutes", minutes).put("players", players).put("max", max)
                 .put("endsIn", endsIn == null ? JSONObject.NULL : endsIn);
+    }
+
+    /** The join gate: closed while a match runs, and, with teams, once every team is full. Any thread. */
+    private String joinRefusal() {
+        if (phase != Phase.LOBBY) return JOINS_CLOSED;
+        if (rules.teams() && server.joinedCount() >= (long) rules.teamSize() * rules.teamCount()) return EVERY_TEAM_FULL;
+        return null;
+    }
+
+    /** The team a joiner is put on: the one with the fewest players, ties to the lowest number (§4). */
+    static int smallestTeam(MatchRules rules, Map<Integer, Integer> teams) {
+        int smallest = 1;
+        int fewest = Integer.MAX_VALUE;
+        for (int team = 1; team <= rules.teamCount(); team++) {
+            int members = 0;
+            for (int on : teams.values()) if (on == team) members++;
+            if (members < fewest) {
+                smallest = team;
+                fewest = members;
+            }
+        }
+        return smallest;
     }
 
     // ------------------------------------------------------------------ the rules, as tested in MatchDirectorTest
@@ -337,7 +397,8 @@ public final class MatchDirector {
         // Until the joins into the match world land, a leaver is only in the lobby world.
         for (Player player : server.engine().getPlayers()) {
             Commander fielding = player.nextCommander() != null ? player.nextCommander() : player.commander();
-            starting.put(player.getId(), new Line(player.getId(), new Standing(player.getName(), 0, 0, 0, false),
+            starting.put(player.getId(), new Line(player.getId(), new Standing(player.getName(), 0, 0, 0, false,
+                    teamOf(player.getId())),
                     fielding.id()));
         }
         startedAtTick = next.getTick();
@@ -451,16 +512,37 @@ public final class MatchDirector {
     private void toLobby() {
         phase = Phase.LOBBY;
         ready.clear();
+        // Teams are kept for the next match; only those who left lose theirs.
+        Set<Integer> staying = new HashSet<>();
+        for (Player player : server.engine().getPlayers()) if (!leavers.containsKey(player.getId())) staying.add(player.getId());
+        teams.keySet().retainAll(staying);
         clearMatch();
         server.replaceEngine(lobbyWorld(), false);
         server.runAfterStep(() -> announce(BACK_TO_LOBBY));
         log.info("Back to the lobby");
     }
 
+    /** A joiner's team, once their seat is taken. Loop thread. */
+    private void assign(int playerId) {
+        if (teams.containsKey(playerId) || !server.isSeated(playerId)) return;
+        int team = smallestTeam(rules, teams);
+        teams.put(playerId, team);
+        log.info("Player {} is on Team {}", playerId, Team.of(team).name());
+    }
+
+    private int membersOf(int team) {
+        int members = 0;
+        for (int on : teams.values()) if (on == team) members++;
+        return members;
+    }
+
     /** A seat gone for good. In a match, leaving counts as being out, and they keep the line they had. */
     private void left(int playerId) {
         ready.remove(playerId);
-        if (phase == Phase.LOBBY) return;
+        if (phase == Phase.LOBBY) {
+            teams.remove(playerId);
+            return;
+        }
         if (leavers.containsKey(playerId)) return;
         Player player = server.engine().getPlayer(playerId);
         if (player == null) {
@@ -531,12 +613,34 @@ public final class MatchDirector {
         GameEngine engine = server.engine();
         Player me = engine.getPlayer(playerId);
         if (me == null) return null;
+        List<Line> lines = lines();
+        List<TeamLine> teamLines = teamLines(lines);
+        List<Integer> teamOrder = teamLines.stream().map(t -> t.team().number()).toList();
+        if (rules.teams()) {
+            lines.sort(Comparator.comparingInt((Line line) -> {
+                int at = teamOrder.indexOf(line.standing().team());
+                return at < 0 ? teamOrder.size() : at;
+            }).thenComparing(Line::standing, STANDINGS_ORDER));
+        }
+        JSONArray teamsJson = new JSONArray();
+        for (TeamLine t : teamLines) {
+            JSONArray members = new JSONArray();
+            for (Line line : lines) if (line.standing().team() == t.team().number()) members.put(line.id());
+            teamsJson.put(new JSONObject()
+                    .put("team", t.team().number())
+                    .put("name", t.team().name())
+                    .put("color", t.team().color())
+                    .put("score", t.score())
+                    .put("in", t.in())
+                    .put("members", members));
+        }
         JSONArray standings = new JSONArray();
-        for (Line line : lines()) {
+        for (Line line : lines) {
             Standing s = line.standing();
             standings.put(new JSONObject()
                     .put("id", line.id())
                     .put("name", s.name())
+                    .put("team", s.team())
                     .put("score", s.score())
                     .put("kills", s.kills())
                     .put("commanderKills", s.commanderKills())
@@ -553,17 +657,48 @@ public final class MatchDirector {
                 .put("phase", label(phase))
                 .put("endsIn", endsIn == null ? JSONObject.NULL : endsIn)
                 .put("minutes", rules.minutes())
+                .put("teamSize", rules.teamSize())
                 .put("you", new JSONObject()
                         .put("score", rules.score(me.getKills(), me.getCommanderKills()))
                         .put("risesLeft", risesLeft(rules, me.getRises(), me.getDeaths()))
                         .put("out", out.contains(playerId))
-                        .put("ready", ready.contains(playerId)))
+                        .put("ready", ready.contains(playerId))
+                        .put("team", teamOf(playerId)))
+                .put("teams", teamsJson)
                 .put("standings", standings)
                 .put("contenders", fighting)
                 .put("winner", over && winner != null ? winner : JSONObject.NULL)
                 .put("draw", over && draw)
                 .put("finalBlow", over && finalBlow != null ? blowJson(finalBlow) : JSONObject.NULL)
                 .put("highlightFor", over ? seconds(highlightSteps, engine.getRules().ticksPerSecond()) : 0);
+    }
+
+    /** A team's line in the state: its score (the members' sum, leavers included) and whether any member is in. */
+    private record TeamLine(Team team, int score, boolean in) {}
+
+    /**
+     * The {@code teams} in the state (teams.md §6): all four in the lobby, empty ones included; in a match,
+     * those with members. By score, then those in, then number. None without teams.
+     */
+    private List<TeamLine> teamLines(List<Line> lines) {
+        List<TeamLine> teamLines = new ArrayList<>();
+        if (!rules.teams()) return teamLines;
+        for (int number = 1; number <= rules.teamCount(); number++) {
+            int score = 0;
+            boolean in = false;
+            boolean members = false;
+            for (Line line : lines) {
+                if (line.standing().team() != number) continue;
+                members = true;
+                score += line.standing().score();
+                in |= line.standing().in();
+            }
+            if (members || phase == Phase.LOBBY) teamLines.add(new TeamLine(Team.of(number), score, in));
+        }
+        teamLines.sort(Comparator.comparingInt(TeamLine::score).reversed()
+                .thenComparing(t -> !t.in())
+                .thenComparingInt(t -> t.team().number()));
+        return teamLines;
     }
 
     /** Whole seconds left in the phase; null in the lobby. */
@@ -590,7 +725,7 @@ public final class MatchDirector {
     private Line lineOf(Player player) {
         int score = rules.score(player.getKills(), player.getCommanderKills());
         Standing standing = new Standing(player.getName(), score, player.getKills(), player.getCommanderKills(),
-                !out.contains(player.getId()));
+                !out.contains(player.getId()), teamOf(player.getId()));
         return new Line(player.getId(), standing, commanderShown(player));
     }
 

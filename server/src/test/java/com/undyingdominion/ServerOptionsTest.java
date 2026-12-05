@@ -99,4 +99,24 @@ class ServerOptionsTest {
             assertEquals("--match-minutes is for a plain start, which runs every mode", e.getMessage());
         }
     }
+
+    @Test
+    void teamsTakeOneToFourWithAMatch() {
+        assertEquals(1, ServerOptions.parse(new String[]{"--match", "10"}).teams(), "no teams unless asked for");
+        assertEquals(1, ServerOptions.parse(new String[0]).teams());
+        for (int size = 1; size <= 4; size++) {
+            assertEquals(size, ServerOptions.parse(new String[]{"--match", "10", "--teams", String.valueOf(size)}).teams());
+        }
+        for (String bad : new String[]{"0", "5", "two", "-1"}) {
+            IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                    () -> ServerOptions.parse(new String[]{"--match", "10", "--teams", bad}), bad);
+            assertEquals("--teams takes 1 to 4", e.getMessage());
+        }
+        IllegalArgumentException alone = assertThrows(IllegalArgumentException.class,
+                () -> ServerOptions.parse(new String[]{"--teams", "2"}));
+        assertEquals("--teams needs --match", alone.getMessage());
+        IllegalArgumentException missing = assertThrows(IllegalArgumentException.class,
+                () -> ServerOptions.parse(new String[]{"--match", "10", "--teams"}));
+        assertEquals("Missing value for option: --teams", missing.getMessage());
+    }
 }
