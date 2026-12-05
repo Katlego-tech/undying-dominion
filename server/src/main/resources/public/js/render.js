@@ -12,6 +12,7 @@ const TAU = Math.PI * 2;
 const BONE = '#e8e2d0';
 const SOUL = '#5eead4';
 const VOID = '#0b0a0e';
+const VIOLET = '#a78bfa';
 
 /**
  * The element colours, from style.css's tokens (elements.md §7): read once, with the token values as the
@@ -535,7 +536,9 @@ export function createRenderer(canvas, minimap) {
     const p = renderPos(unit, now);
     const cx = (p.x + 0.5) * TILE;
     const cy = (p.y + 0.5) * TILE;
-    const r = unitRadius(unit.type);
+    // Your own necromancer stands out from the legion (controls.md §11.3): bigger, bone, on a violet ring.
+    const me = unit.id === game.you?.necromancerId;
+    const r = unitRadius(unit.type) * (me ? 1.4 : 1);
     const color = colorOf(unit.owner);
     const selected = game.selection.has(unit.id);
     const stealthed = unit.statuses?.some((s) => s.id === 'stealthed');
@@ -545,6 +548,16 @@ export function createRenderer(canvas, minimap) {
     ctx.beginPath();
     ctx.ellipse(cx, cy + r * 0.8, r * 0.9, r * 0.3, 0, 0, TAU);
     ctx.fill();
+    if (me) {
+      const alpha = ctx.globalAlpha;
+      ctx.globalAlpha = alpha * 0.85;
+      ctx.strokeStyle = VIOLET;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy + r * 0.55, r * 1.5, r * 0.65, 0, 0, TAU);
+      ctx.stroke();
+      ctx.globalAlpha = alpha;
+    }
 
     if (selected) {
       ctx.strokeStyle = SOUL;
@@ -569,9 +582,9 @@ export function createRenderer(canvas, minimap) {
       }
     }
 
-    ctx.fillStyle = darken(color, 0.78);
+    ctx.fillStyle = me ? BONE : darken(color, 0.78);
     ctx.strokeStyle = color;
-    ctx.lineWidth = isMine(unit) ? 2 : 1.5;
+    ctx.lineWidth = me ? 2.5 : isMine(unit) ? 2 : 1.5;
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, TAU);
     ctx.fill();
