@@ -404,10 +404,19 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
             if (heal < 0) throw new IllegalArgumentException(at + "heal must be 0 or more");
             if (soul == 0 && heal == 0) throw new IllegalArgumentException(at + "needs soul or heal");
             List<int[]> placed = new ArrayList<>();
-            for (int j = 0; j < tiles.length(); j++) placed.add(ints(tiles.getJSONArray(j)));
+            for (int j = 0; j < tiles.length(); j++) placed.add(tile(tiles.opt(j), at));
             pickups.add(new Pickup(p.getString("id"), p.getString("label"), soul, heal, placed));
         }
         return List.copyOf(pickups);
+    }
+
+    /** One tile of a pickup's {@code at}: an array of two whole numbers, or the load stops. */
+    private static int[] tile(Object value, String at) {
+        if (value instanceof JSONArray xy && xy.length() == 2
+                && xy.opt(0) instanceof Integer x && xy.opt(1) instanceof Integer y) {
+            return new int[] {x, y};
+        }
+        throw new IllegalArgumentException(at + "each tile in at must be [x, y]");
     }
 
     /** A {@code PICKUP} trigger names a pickup of its own chapter: {@code {chapter id}: trigger {i}: no pickup {id}}. */

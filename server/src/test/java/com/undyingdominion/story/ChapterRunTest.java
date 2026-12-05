@@ -675,6 +675,13 @@ class ChapterRunTest {
         assertRefusedDunes(dir, "dunes: pickup 0: soul must be 0 or more", p -> p.put("soul", -5));
         assertRefusedDunes(dir, "dunes: pickup 0: heal must be 0 or more", p -> p.put("heal", -5));
         assertRefusedDunes(dir, "dunes: pickup 0: id must be UPPER_SNAKE", p -> p.put("id", "dusk-berry"));
+        assertRefusedDunes(dir, "dunes: pickup 0: each tile in at must be [x, y]",
+                p -> p.getJSONArray("at").put(new org.json.JSONArray("[3]")));
+        assertRefusedDunes(dir, "dunes: pickup 0: each tile in at must be [x, y]",
+                p -> p.getJSONArray("at").put(new org.json.JSONArray("[3, 4, 5]")));
+        assertRefusedDunes(dir, "dunes: pickup 0: each tile in at must be [x, y]", p -> p.getJSONArray("at").put(7));
+        assertRefusedDunes(dir, "dunes: pickup 0: each tile in at must be [x, y]",
+                p -> p.getJSONArray("at").put(new org.json.JSONArray("[\"a\", 4]")));
         assertRefusedDunes(dir, "dunes: pickup DUSK_BERRY at 10,2: not walkable",
                 p -> p.getJSONArray("at").put(new org.json.JSONArray("[10, 2]")));
         assertRefusedDunes(dir, "dunes: pickup DUSK_BERRY at 30,2: not walkable",
