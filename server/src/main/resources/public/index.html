@@ -116,37 +116,40 @@
 
     <!-- The phone HUD (docs/design/controls.md §9; mockups/hud-src/): touch mode only, in place of the
          player card, the soul panel, the objective panel and the notices. hud.js fills it. -->
-    <div class="t-status touch-hud" id="t-status">
-      <div class="t-lvl" id="t-lvl" role="img" aria-label="Level 1"><b id="t-level">1</b></div>
-      <div class="t-bars">
-        <div class="t-meter t-soul"><i class="ph-fill ph-drop" aria-hidden="true"></i><span class="tag" id="t-energy">Soul</span><span class="track"><span class="fill" id="t-soul-fill"></span></span><span class="num"><b id="t-soul">0</b></span></div>
-        <div class="t-meter t-legion"><i class="ph-fill ph-skull" aria-hidden="true"></i><span class="tag">Legion</span><span class="track"><span class="fill" id="t-legion-fill"></span></span><span class="num" id="t-legion">0/0</span></div>
-        <div class="t-meter t-ossuary" id="t-ossuary" hidden><i class="ph ph-archive" aria-hidden="true"></i><span class="tag">Ossuary</span><span class="pips" id="t-pips"></span><span class="num" id="t-ossuary-num">0/0</span></div>
+    <!-- Touch: one column on the top left (controls.md §11.2): the bars, your statuses, then every piece
+         of in-play text in this order. On a desktop and in the lobby it lays nothing out itself. -->
+    <div class="t-column" id="t-column">
+      <div class="t-status touch-hud" id="t-status">
+        <div class="t-lvl" id="t-lvl" role="img" aria-label="Level 1"><b id="t-level">1</b></div>
+        <div class="t-bars">
+          <div class="t-meter t-soul"><i class="ph-fill ph-drop" aria-hidden="true"></i><span class="tag" id="t-energy">Soul</span><span class="track"><span class="fill" id="t-soul-fill"></span></span><span class="num"><b id="t-soul">0</b></span></div>
+          <div class="t-meter t-legion"><i class="ph-fill ph-skull" aria-hidden="true"></i><span class="tag">Legion</span><span class="track"><span class="fill" id="t-legion-fill"></span></span><span class="num" id="t-legion">0/0</span></div>
+          <div class="t-meter t-ossuary" id="t-ossuary" hidden><i class="ph ph-archive" aria-hidden="true"></i><span class="tag">Ossuary</span><span class="pips" id="t-pips"></span><span class="num" id="t-ossuary-num">0/0</span></div>
+        </div>
+      </div>
+      <div class="t-statuses touch-hud" id="t-statuses" aria-label="Your statuses" hidden></div>
+      <div class="mode-hint" id="mode-hint" hidden></div>
+      <div class="camera-hint" id="camera-hint" hidden>
+        <span class="desk-only">Free look · <kbd>Space</kbd> to follow</span>
+        <span class="touch-only">Free look · tap to follow</span>
+      </div>
+      <div class="t-toasts touch-hud" id="t-toasts" aria-live="polite"></div>
+      <div class="t-intro touch-hud" id="t-intro" role="status" hidden>
+        <div class="ch" id="t-intro-ch"></div>
+        <h3 id="t-intro-title"></h3>
+        <p id="t-intro-text"></p>
+        <div class="goal"><i class="ph-fill ph-skull" aria-hidden="true"></i><span id="t-intro-goal"></span></div>
+        <div class="later"><span></span></div>
+        <div class="hint">Folds away in a few seconds. Tap to close now.</div>
       </div>
     </div>
-    <div class="t-statuses touch-hud" id="t-statuses" aria-label="Your statuses" hidden></div>
     <button type="button" class="t-tracker touch-hud" id="t-tracker" hidden>
       <span class="ring" id="t-ring" aria-hidden="true"></span><i class="ph ph-check" id="t-done" aria-hidden="true" hidden></i><span class="frac" id="t-frac"></span><span class="clock" id="t-clock" hidden></span>
     </button>
     <button type="button" class="t-pause touch-hud" id="t-pause" aria-label="Pause"><i class="ph-fill ph-pause" aria-hidden="true"></i></button>
-    <div class="t-toasts touch-hud" id="t-toasts" aria-live="polite"></div>
-    <div class="t-intro touch-hud" id="t-intro" role="status" hidden>
-      <div class="ch" id="t-intro-ch"></div>
-      <h3 id="t-intro-title"></h3>
-      <p id="t-intro-text"></p>
-      <div class="goal"><i class="ph-fill ph-skull" aria-hidden="true"></i><span id="t-intro-goal"></span></div>
-      <div class="later"><span></span></div>
-      <div class="hint">Folds into the tracker above in a few seconds. Tap to close now.</div>
-    </div>
     <div class="t-who touch-hud" id="t-who"></div>
 
-    <div class="mode-hint" id="mode-hint" hidden></div>
-    <div class="camera-hint" id="camera-hint" hidden>
-      <span class="desk-only">Free look · <kbd>Space</kbd> to follow</span>
-      <span class="touch-only">Free look · tap to follow</span>
-    </div>
-
-    <!-- Touch: the floating stick, drawn where a thumb lands on the left half (controls.md §9.2), and
+    <!-- Touch: the floating stick, drawn where a thumb lands on the left third (controls.md §9.2, §11.1), and
          the four hold-and-drag buttons and the Legion selector (§9.3), which hud.js builds. -->
     <div class="t-stick touch-hud" id="stick" aria-hidden="true"><div class="knob" id="stick-knob"></div></div>
     <div class="t-selector touch-hud" id="t-selector" role="group" aria-label="Who your orders go to"></div>

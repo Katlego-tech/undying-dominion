@@ -1423,6 +1423,31 @@ body.touch .mode-hint, body.touch .camera-hint {
 body.touch .camera-hint { white-space: nowrap; }
 body.touch .mode-hint:not([hidden]) + .camera-hint { bottom: 80px; }
 
+/* Round 3 (§11.2): in play on touch, the bars, your statuses and every piece of in-play text stack in
+   one column on the top left, in the order index.html gives them: the mode pill, the free-look pill,
+   the announcements, the objective card. Each keeps its own look. On a desktop and in the lobby the
+   column lays nothing out (display: contents), so the rules above still place its children there. */
+.t-column { display: contents; }
+#hud > .t-column { pointer-events: none; }
+#hud > .t-column > * { pointer-events: auto; }
+#hud.faded > .t-column > * { pointer-events: none; }
+body.touch:not(.lobby) .t-column {
+  position: absolute; left: 12px; top: 8px; width: 300px;
+  display: flex; flex-direction: column; align-items: flex-start; gap: 6px;
+}
+body.touch:not(.lobby) .t-column > * { position: static; transform: none; max-width: 300px; }
+body.touch:not(.lobby) .t-column .mode-hint,
+body.touch:not(.lobby) .t-column .camera-hint { width: max-content; text-align: left; }
+body.touch:not(.lobby) .t-column .t-toasts { justify-items: start; }
+body.touch:not(.lobby) .t-column .t-toasts:empty { display: none; }
+body.touch:not(.lobby) .t-column .t-toast { max-width: 300px; text-align: left; }
+body.touch:not(.lobby) .t-column .t-intro {
+  width: 300px; text-align: left; padding: 12px 14px 10px; border-radius: 14px; transform-origin: top left;
+}
+body.touch:not(.lobby) .t-column .t-intro h3 { font-size: 17px; }
+body.touch:not(.lobby) .t-column .t-intro.folding { animation: t-fold-left 0.35s ease-in forwards; }
+@keyframes t-fold-left { to { opacity: 0; transform: translate(-8px, -24px) scale(0.4); } }
+
 /* Popups that wait for the player get a 36 px X in the top-right corner (§9.6). */
 /* Doubled, to win over the overlays' own button rules. */
 .t-x.t-x {
