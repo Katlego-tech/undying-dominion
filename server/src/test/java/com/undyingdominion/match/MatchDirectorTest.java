@@ -14,7 +14,9 @@ import org.json.JSONObject;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 
@@ -37,6 +39,30 @@ class MatchDirectorTest {
     void aMatchIsTimedAndScoredByTheRulesOfTheDoc() {
         MatchRules rules = MatchRules.of(7);
         assertEquals(new MatchRules(7, 3, 20, 2, 1, 5, 1, 4), rules);
+    }
+
+    @Test
+    void teamsAreASettingOfTheRules() {
+        assertEquals(new MatchRules(7, 3, 20, 2, 1, 5, 1, 4, 1, 4), MatchRules.of(7), "no teams, four banners");
+        assertEquals(new MatchRules(7, 3, 20, 2, 1, 5, 1, 4, 3, 4), MatchRules.of(7, 3));
+        assertFalse(MatchRules.of(7).teams());
+        assertTrue(MatchRules.of(7, 2).teams());
+        assertEquals(List.of("Dusk", "Moss", "Blood", "Tide"), Team.ALL.stream().map(Team::name).toList());
+    }
+
+    @Test
+    void aJoinerGoesToTheSmallestTeamTiesToTheLowest() {
+        MatchRules rules = MatchRules.of(10, 2);
+        Map<Integer, Integer> teams = new HashMap<>();
+        assertEquals(1, MatchDirector.smallestTeam(rules, teams));
+        teams.put(1, 1);
+        teams.put(2, 2);
+        assertEquals(3, MatchDirector.smallestTeam(rules, teams), "Blood before a second Dusk");
+        teams.put(3, 3);
+        teams.put(4, 4);
+        teams.put(5, 1);
+        teams.put(6, 3);
+        assertEquals(2, MatchDirector.smallestTeam(rules, teams));
     }
 
     private record Scoring(int kills, int commanderKills, int score) {}

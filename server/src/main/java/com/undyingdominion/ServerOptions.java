@@ -34,6 +34,8 @@ public class ServerOptions {
     private int hubMatchMinutes = DEFAULT_HUB_MATCH_MINUTES;
     private boolean hubMatchMinutesGiven;
     private String logDir = DEFAULT_LOG_DIR;
+    private int teams = 1;
+    private boolean teamsGiven;
 
     /** Options built in code rather than read from the command line. */
     public static ServerOptions of(int port, int maxPlayers, String mapLocation, Long seed, boolean wildCreatures) {
@@ -76,11 +78,18 @@ public class ServerOptions {
                     options.hubMatchMinutesGiven = true;
                 }
                 case "--log-dir" -> options.logDir = value(args, ++i, flag);
+                case "--teams" -> {
+                    options.teams = teams(value(args, ++i, flag));
+                    options.teamsGiven = true;
+                }
                 default -> throw new IllegalArgumentException("Unknown option: " + flag);
             }
         }
         if (options.hubMatchMinutesGiven && !options.hub()) {
             throw new IllegalArgumentException("--match-minutes is for a plain start, which runs every mode");
+        }
+        if (options.teamsGiven && options.matchMinutes == 0) {
+            throw new IllegalArgumentException("--teams needs --match");
         }
         if (options.matchMinutes > 0 && (options.campaignFolder != null || options.resume != null)) {
             throw new IllegalArgumentException("--match plays on a map; drop --campaign and --resume");
@@ -131,6 +140,16 @@ public class ServerOptions {
         throw new IllegalArgumentException("--match takes 1 to 60 minutes");
     }
 
+    private static int teams(String raw) {
+        try {
+            int size = Integer.parseInt(raw);
+            if (size >= 1 && size <= 4) return size;
+        } catch (NumberFormatException e) {
+            // refused below, like a value out of range
+        }
+        throw new IllegalArgumentException("--teams takes 1 to 4");
+    }
+
     private static int hubMatchMinutes(String raw) {
         try {
             int minutes = Integer.parseInt(raw);
@@ -169,6 +188,8 @@ public class ServerOptions {
     public int beaconPort()       { return beaconPort; }
     /** The length of each match with {@code --match}, 1 to 60 minutes; 0 when this Dominion runs no matches. */
     public int matchMinutes()     { return matchMinutes; }
+    /** The team size with {@code --teams}, 1 to 4 (docs/design/teams.md §6); 1, no teams, by default. */
+    public int teams()            { return teams; }
     /**
      * The length of the hub's matches with {@code --match-minutes}, 1 to 60 (10 by default); 0 when the
      * hub runs no match world, and on a single-mode server (docs/design/modes.md §11.2).

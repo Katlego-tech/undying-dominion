@@ -493,6 +493,24 @@ body.phone .story-lines p { margin-bottom: 8px; font-size: 14px; line-height: 1.
 body.phone .story-objective { margin-top: 10px; padding: 6px 12px; font-size: 13px; }
 body.phone .story-box button { margin-top: 12px; padding: 10px 24px; }
 
+/* A record chapter's clear time under the victory lines (pickups-records-curse.md §6,
+   mockups/pickups-victory-*.png): the objective's shape, bone for a time, soul teal for a new best. */
+.story-time {
+  display: flex; align-items: center; gap: 10px;
+  margin: 18px 0 0; padding: 10px 14px;
+  border-left: 2px solid var(--bone-faint);
+  background: rgba(232, 226, 208, 0.04);
+  color: var(--bone); font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+.story-time[hidden] { display: none; }
+.story-time i { font-size: 18px; color: var(--bone-dim); }
+.story-time.new-best { border-left-color: var(--soul); background: rgba(94, 234, 212, 0.07); }
+.story-time.new-best i { color: var(--soul); }
+.finale-sheet .story-time { margin: 0 0 12px; font-size: 13px; }
+body.phone .story-time { margin-top: 10px; padding: 6px 12px; font-size: 13px; }
+body.phone .story-time i { font-size: 15px; }
+
 /* ---------------------------------------------------------------- commanders: the picker */
 
 .mark { width: 16px; height: 16px; flex: none; fill: currentColor; fill-rule: evenodd; }

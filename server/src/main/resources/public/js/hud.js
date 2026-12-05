@@ -56,9 +56,12 @@ function lockedNow() {
 }
 let lockedBuiltFor = '';
 
-/** The necromancer's own kit abilities with a tile in the row after Fuse king, and their keys (elements.md §6). */
-const KIT_TILES = ['bone-armor'];
-const KIT_TILE_KEYS = { 'bone-armor': 'V' };
+/**
+ * The necromancer's own kit abilities with a tile in the row after Fuse king, and their keys: Bone Armor
+ * (elements.md §6) and the Slow Curse (pickups-records-curse.md §6), each hidden while locked.
+ */
+const KIT_TILES = ['bone-armor', 'slow-curse'];
+const KIT_TILE_KEYS = { 'bone-armor': 'V', 'slow-curse': 'Z' };
 /** One of the commander's kit abilities by id, or null if the kit has none. */
 const kitAbilityById = (id) => game.commander?.abilities?.find((a) => a.id === id) ?? null;
 
@@ -186,7 +189,7 @@ export function updateHud() {
   }
   for (const el of $('ability-buttons').children) {
     el.disabled = !enabled[el.dataset.ability];
-    el.classList.toggle('active', inMode(game.mode, el.dataset.ability));
+    el.classList.toggle('active', inMode(game.mode, el.dataset.ability) || game.mode === `cast:${el.dataset.ability}`);
   }
   updateKitTiles(alive);
 
@@ -430,7 +433,7 @@ export function showModeHint(mode) {
   // shows; touch layouts place it themselves.
   hint.style.bottom = touch() ? '' : `${$('command').offsetHeight + 28 + (docked ? 44 : 0)}px`;
   for (const el of $('ability-buttons').children) {
-    el.classList.toggle('active', inMode(mode, el.dataset.ability));
+    el.classList.toggle('active', inMode(mode, el.dataset.ability) || mode === `cast:${el.dataset.ability}`);
   }
   for (const el of $('kit-bar').querySelectorAll('button.ability')) {
     el.classList.toggle('aiming', mode === `cast:${el.dataset.ability}`);
@@ -611,6 +614,36 @@ const STORY_KICKERS = {
   defeat: (m) => `Chapter ${m.chapter} · failed`,
 };
 
+/** Seconds as m:ss, rounded down: 252.1 is 4:12 (pickups-records-curse.md §6 Protocol). */
+export function minutesSeconds(seconds) {
+  const whole = Math.floor(seconds);
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
+}
+
+/**
+ * The line under a record chapter's victory lines (§6 Protocol), verbatim; null when the message has no
+ * time (a chapter without `record`). A best of null with newBest false is a best that couldn't be read.
+ */
+export function clearTimeLine(message) {
+  if (typeof message.time !== 'number') return null;
+  const time = minutesSeconds(message.time);
+  if (message.newBest) return `Cleared in ${time}. A new best.`;
+  if (typeof message.best === 'number') return `Cleared in ${time}. Best: ${minutesSeconds(message.best)}.`;
+  return `Cleared in ${time}.`;
+}
+
+/** Fills (or hides) a card's time line: a timer mark, then the line; a new best wears the soul colour. */
+function showClearTime(el, message) {
+  const line = clearTimeLine(message);
+  el.hidden = !line;
+  el.classList.toggle('new-best', !!message.newBest);
+  if (!line) return;
+  const mark = document.createElement('i');
+  mark.className = 'ph ph-timer';
+  mark.setAttribute('aria-hidden', 'true');
+  el.replaceChildren(mark, line);
+}
+
 let sayTimer = null;
 /** The kind of the story card last opened: closing a briefing shows the objective in words on touch. */
 let storyKind = null;
@@ -643,6 +676,7 @@ export function showStory(message) {
     return p;
   }));
   $('story-objective').textContent = message.kind === 'briefing' ? `Objective: ${message.objective}` : '';
+  showClearTime($('story-time'), message);
   $('story-close').textContent = message.kind === 'briefing' ? 'Begin' : 'Continue';
   $('story').hidden = false;
   storyKind = message.kind;
@@ -712,6 +746,7 @@ function showFinale(message) {
     p.textContent = line;
     return p;
   }));
+  showClearTime($('finale-time'), message);
   $('finale-next').hidden = !next;
   $('finale-go').hidden = !next;
   if (next) {
@@ -1036,9 +1071,9 @@ function touchButtons() {
     const a = game.commander?.abilities?.find((x) => x.slot === slot);
     return a ? { label: a.label, icon, cost: `${a.cost} ${energy}`, ability: a, act: () => cmd.useAbility(slot) } : null;
   };
-  const boneArmor = () => {
-    const a = kitAbilityById('bone-armor');
-    return a && knows(a.id) ? { label: a.label, icon: 'ph-shield-chevron', cost: `${a.cost} ${energy}`, ability: a,
+  const kitTile = (id, icon) => {
+    const a = kitAbilityById(id);
+    return a && knows(a.id) ? { label: a.label, icon, cost: `${a.cost} ${energy}`, ability: a,
       act: () => cmd.useAbilityById(a.id) } : null;
   };
   const summon = { tap: null, up: null, down: null, left: null, right: null };
@@ -1082,8 +1117,9 @@ function touchButtons() {
     { id: 'skill', name: 'Skill', icon: 'ph-sparkle', pos: 'bottom',
       tap: necromancer ? { label: 'Mend', act: cmd.mend } : kitAbility('BASIC', 'ph-sparkle'),
       // The necromancer's Bone Armor, once taught, is the up petal (controls.md §9, elements.md §6).
-      up: necromancer ? boneArmor() : kitAbility('SIGNATURE', 'ph-lightning'),
-      left: necromancer ? null : kitAbility('UTILITY', 'ph-wind'),
+      up: necromancer ? kitTile('bone-armor', 'ph-shield-chevron') : kitAbility('SIGNATURE', 'ph-lightning'),
+      // The Slow Curse, once taught, is the left petal, the kit's UTILITY slot (pickups-records-curse.md §6).
+      left: necromancer ? kitTile('slow-curse', 'ph-spiral') : kitAbility('UTILITY', 'ph-wind'),
       right: { label: 'Lay trap', icon: 'ph-warning-diamond', act: cmd.layTrap },
       down: null },
   ];

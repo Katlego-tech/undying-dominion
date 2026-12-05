@@ -16,7 +16,7 @@ public class Main {
             options = ServerOptions.parse(args);
         } catch (IllegalArgumentException e) {
             System.err.println(e.getMessage());
-            System.err.println("Usage: [-p port] [-m map.properties | --campaign folder | --resume save] [--match minutes] [--match-minutes minutes] [--db saves.db]"
+            System.err.println("Usage: [-p port] [-m map.properties | --campaign folder | --resume save] [--match minutes [--teams size]] [--match-minutes minutes] [--db saves.db]"
                     + " [-mc max-players] [--grace seconds] [--seed n] [--no-wild] [--log-dir folder|none] [--plain]");
             System.exit(2);
             return;
