@@ -47,19 +47,19 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
     public record Chapter(String id, String title, String source, String mapFile, int[] startArea,
                           int startingSoul, List<String> briefing, Objective objective, List<Spawn> spawns,
                           List<Trigger> triggers, List<String> victory, int timeLimitSeconds,
-                          int startLevel, List<String> unlocked, List<Pickup> pickups) {
+                          int startLevel, List<String> unlocked, boolean record, List<Pickup> pickups) {
 
         public Chapter {
             unlocked = List.copyOf(unlocked);
             pickups = List.copyOf(pickups);
         }
 
-        /** A chapter with no pickups. */
+        /** A chapter that keeps no best time and has no pickups. */
         public Chapter(String id, String title, String source, String mapFile, int[] startArea, int startingSoul,
                        List<String> briefing, Objective objective, List<Spawn> spawns, List<Trigger> triggers,
                        List<String> victory, int timeLimitSeconds, int startLevel, List<String> unlocked) {
             this(id, title, source, mapFile, startArea, startingSoul, briefing, objective, spawns, triggers,
-                    victory, timeLimitSeconds, startLevel, unlocked, List.of());
+                    victory, timeLimitSeconds, startLevel, unlocked, false, List.of());
         }
 
         /** Today's shape, for tests: startLevel 1, unlocked nothing. */
@@ -72,7 +72,7 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
 
         private Chapter resolved(int level, List<String> learned) {
             return new Chapter(id, title, source, mapFile, startArea, startingSoul, briefing, objective, spawns,
-                    triggers, victory, timeLimitSeconds, level, learned, pickups);
+                    triggers, victory, timeLimitSeconds, level, learned, record, pickups);
         }
     }
 
@@ -383,7 +383,8 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
                 c.getString("map"), ints(start.getJSONArray("area")), start.optInt("soul", 80),
                 strings(c.optJSONArray("briefing")), objective(c.getJSONObject("objective")),
                 spawns(c.optJSONArray("spawns")), List.copyOf(triggers), strings(c.optJSONArray("victory")),
-                c.optInt("timeLimitSeconds", 0), level, strings(start.optJSONArray("unlock")), pickups);
+                c.optInt("timeLimitSeconds", 0), level, strings(start.optJSONArray("unlock")),
+                c.optBoolean("record", false), pickups);
     }
 
     /** A chapter's {@code pickups}; a mistake stops the load as {@code {chapter id}: pickup {i}: {problem}}. */

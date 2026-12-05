@@ -733,7 +733,7 @@ class ChapterRunTest {
     private static Chapter withPickups(Chapter c, List<Campaign.Pickup> pickups) {
         return new Chapter(c.id(), c.title(), c.source(), c.mapFile(), c.startArea(), c.startingSoul(), c.briefing(),
                 c.objective(), List.of(), List.of(), c.victory(), c.timeLimitSeconds(), c.startLevel(), c.unlocked(),
-                pickups);
+                false, pickups);
     }
 
     private static final java.util.Comparator<Position> BY_TILE =

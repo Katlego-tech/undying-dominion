@@ -567,7 +567,8 @@ The folder holds a `campaign.json` and the map files it names:
                   "say": ["The queen shrieks. The walls start to move."],
                   "spawns": [{"unit": "CAVE_SPIDER", "area": [20, 10, 30, 20], "count": 8}]}],
     "victory": ["The nest is silent."],
-    "timeLimitSeconds": 600
+    "timeLimitSeconds": 600,
+    "record": true
   }]
 }
 ```
@@ -608,6 +609,11 @@ The folder holds a `campaign.json` and the map files it names:
   `TYPE_CLEARED` (`unit`, after it has appeared and every one has fallen) or `PICKUP` (`pickup`, the
   first time a pickup of that `id` is taken). Each can `say` lines of story, bring more `spawns`, and
   `unlock` locked summons and skills (below).
+- **Best times:** a chapter with `"record": true` keeps its fastest clear in the save database
+  (`--db`), per campaign title and chapter id, with the names of whoever played it. Its victory card
+  shows the clear's time in game seconds (a pause doesn't count, and a save resumed is timed from the
+  chapter's start) and the best before it. A database that can't be read or written only leaves the
+  best off the card, with a warning in the log.
 - **Pickups** are map items a chapter places, one on each tile of `at`, e.g.
   `"pickups": [{"id": "DUSK_BERRY", "label": "Dusk Berry", "soul": 40, "at": [[14, 9], [30, 12]]}]`.
   A living commander that stands on one takes it: its player gets `soul` and the commander `heal`

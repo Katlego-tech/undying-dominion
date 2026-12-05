@@ -57,6 +57,8 @@ public class ChapterRun {
     /** How few creatures must remain before a clearing chapter shows where they are. */
     public static final int STRAGGLERS_SHOWN = 5;
     private Outcome outcome = Outcome.PLAYING;
+    /** The tick the chapter was won on, or -1 while it hasn't been. */
+    private long wonAtTick = -1;
 
     public ChapterRun(Chapter chapter, GameEngine engine, Random random) {
         this.chapter = chapter;
@@ -142,6 +144,7 @@ public class ChapterRun {
 
         if (objectiveMet()) {
             outcome = Outcome.WON;
+            wonAtTick = engine.getTick();
         } else if (chapter.timeLimitSeconds() > 0 && elapsedSeconds() >= chapter.timeLimitSeconds()) {
             outcome = Outcome.LOST;
         }
@@ -269,6 +272,14 @@ public class ChapterRun {
         List<String> lines = List.copyOf(pendingLines);
         pendingLines.clear();
         return lines;
+    }
+
+    /**
+     * The game ticks from the chapter's start to its win, or -1 while it is being played. A pause doesn't
+     * tick the engine, and a resumed save keeps its start, so neither changes it.
+     */
+    public long clearTicks() {
+        return wonAtTick < 0 ? -1 : wonAtTick - startTick;
     }
 
     public int elapsedSeconds() {

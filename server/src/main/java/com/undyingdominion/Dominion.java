@@ -13,6 +13,7 @@ import com.undyingdominion.net.GameServer;
 import com.undyingdominion.persistence.SaveService;
 import com.undyingdominion.persistence.SaveDao;
 import com.undyingdominion.persistence.SqliteMatchDao;
+import com.undyingdominion.persistence.SqliteBestTimes;
 import com.undyingdominion.persistence.SqliteSaveDao;
 import com.undyingdominion.story.Campaign;
 import com.undyingdominion.story.StoryDirector;
@@ -115,7 +116,11 @@ public record Dominion(GameServer server, StoryDirector story, SaveService saves
             server.stop();
             throw e;
         }
-        if (story != null) story.attach(server);
+        if (story != null) {
+            // A campaign's best times live in the save database, beside the saves.
+            story.setBestTimes(new SqliteBestTimes(Path.of(options.database())));
+            story.attach(server);
+        }
         SaveService saves = new SaveService(server, story, dao);
         server.setSaveHandler((playerId, name, force) -> saves.save(name, force, message -> {
             Player player = server.engine().getPlayer(playerId);
