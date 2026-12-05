@@ -629,7 +629,7 @@ class GameEngineTest {
 
     @Test
     void aCorpseTooFarAwayCannotBeDetonated() {
-        Corpse corpse = corpseOfWolfAt(engine.getRules().raiseRange() + 2);
+        Corpse corpse = corpseOfWolfAt(engine.getRules().raiseRange() + engine.getRules().explodeWalkSlack() + 1);
         vesper.takeNotices();
 
         engine.submit(new Command.Explode(vesper.getId(), corpse.id()));
@@ -665,7 +665,7 @@ class GameEngineTest {
         vesper.restoreProgress(6, 0, 0, 0);
         Corpse corpse = corpseOfWolfAt(3);
         int reach = engine.getRules().explodeTargetRange();
-        Unit far = spawnNear(UnitType.KNIGHT, Unit.NEUTRAL, corpse.position(), reach + 2, 0);
+        Unit far = spawnNear(UnitType.KNIGHT, Unit.NEUTRAL, corpse.position(), reach + engine.getRules().explodeWalkSlack() + 1, 0);
         vesper.setSoul(50);
         vesper.takeNotices();
 
@@ -701,6 +701,111 @@ class GameEngineTest {
         assertTrue(knights.get(0).getHp() <= UnitType.KNIGHT.maxHp - share);
         assertTrue(knights.get(1).getHp() <= UnitType.KNIGHT.maxHp - share);
         assertTrue(knights.get(2).getHp() > UnitType.KNIGHT.maxHp - share, "an unmarked enemy is spared");
+    }
+
+    // ------------------------------------------------------------------ reach forgives walking (corpse-explosion.md §7)
+
+    @Test
+    void atDirectedATargetTwoTilesPastReachIsStruckAndThreeIsRefused() {
+        vesper.restoreProgress(6, 0, 0, 0);
+        Corpse corpse = corpseOfWolfAt(3);
+        int reach = engine.getRules().explodeTargetRange();
+        int slack = engine.getRules().explodeWalkSlack();
+        assertEquals(2, slack);
+        Unit inSlack = seenKnightAt(corpse.position(), 0, reach + slack);
+        Unit past = seenKnightAt(corpse.position(), 6, reach + slack + 1);
+        assertEquals(reach + slack, corpse.position().distanceTo(inSlack.getPosition()));
+        assertEquals(reach + slack + 1, corpse.position().distanceTo(past.getPosition()));
+        vesper.setSoul(50);
+        vesper.takeNotices();
+
+        // Both in one tick, before anyone walks: the first is refused and keeps the corpse for the second.
+        engine.submit(new Command.Explode(vesper.getId(), corpse.id(), null, null, List.of(past.getId())));
+        engine.submit(new Command.Explode(vesper.getId(), corpse.id(), null, null, List.of(inSlack.getId())));
+        engine.tick();
+        assertEquals(List.of("Too far from the corpse. Targets must be within " + reach + " tiles of it."), vesper.takeNotices());
+        assertTrue(past.getHp() > UnitType.KNIGHT.maxHp - UnitType.WOLF.maxHp * engine.getRules().explodeTargetPercent() / 100,
+                "three tiles past reach is refused");
+        int blast = UnitType.WOLF.maxHp * engine.getRules().explodeTargetPercent() / 100;
+        assertTrue(inSlack.getHp() <= UnitType.KNIGHT.maxHp - blast, "the slack forgives two tiles of walking");
+        assertTrue(engine.getCorpses().isEmpty());
+        assertEquals(50 - engine.getRules().explodeSoulCost(), vesper.getSoul());
+    }
+
+    @Test
+    void aFieldCorpseTwoTilesPastRaisingRangeExplodes() {
+        Corpse corpse = corpseOfWolfAt(engine.getRules().raiseRange() + engine.getRules().explodeWalkSlack());
+        assertEquals(engine.getRules().raiseRange() + engine.getRules().explodeWalkSlack(),
+                necromancerOf(vesper).getPosition().distanceTo(corpse.position()));
+        vesper.setSoul(50);
+        vesper.takeNotices();
+
+        engine.submit(new Command.Explode(vesper.getId(), corpse.id()));
+        engine.tick();
+
+        assertTrue(engine.getCorpses().isEmpty(), vesper.takeNotices().toString());
+        assertEquals(50 - engine.getRules().explodeSoulCost(), vesper.getSoul());
+    }
+
+    @Test
+    void aDropTileTwoTilesPastThrowRangeIsAccepted() {
+        vesper.restoreOssuary(List.of(UnitType.WOLF));
+        Position at = necromancerOf(vesper).getPosition();
+        int sx = at.x() < SIZE / 2 ? 1 : -1;
+        Position spot = at.offset(sx * (engine.explodeThrowRange(vesper) + engine.getRules().explodeWalkSlack()), 0);
+        vesper.setSoul(50);
+        vesper.takeNotices();
+
+        engine.submit(new Command.Explode(vesper.getId(), null, 0, spot, List.of()));
+        engine.tick();
+
+        assertTrue(vesper.ossuary().isEmpty(), vesper.takeNotices().toString());
+        assertEquals(50 - engine.getRules().explodeSoulCost(), vesper.getSoul());
+    }
+
+    @Test
+    void atSplitAMarkOutOfReachIsSkippedAndTheRestShareTheBlast() {
+        vesper.restoreProgress(9, 0, 0, 0);
+        Corpse corpse = corpseOfWolfAt(3);
+        int reach = engine.getRules().explodeTargetRange();
+        Unit first = spawnNear(UnitType.KNIGHT, Unit.NEUTRAL, corpse.position(), 4, 1);
+        Unit second = spawnNear(UnitType.KNIGHT, Unit.NEUTRAL, corpse.position(), 4, 3);
+        Unit drifted = seenKnightAt(corpse.position(), 0, reach + engine.getRules().explodeWalkSlack() + 1);
+        vesper.setSoul(50);
+        vesper.takeNotices();
+
+        engine.submit(new Command.Explode(vesper.getId(), corpse.id(), null, null,
+                List.of(first.getId(), drifted.getId(), second.getId())));
+        engine.tick();
+
+        int share = UnitType.WOLF.maxHp * engine.getRules().explodeSplitPercent() / 100 / 2;
+        assertEquals(List.of("1 of 3 marks were out of reach."), vesper.takeNotices());
+        assertTrue(first.getHp() <= UnitType.KNIGHT.maxHp - share, "the blast is shared between the two in reach");
+        assertTrue(second.getHp() <= UnitType.KNIGHT.maxHp - share);
+        assertTrue(drifted.getHp() > UnitType.KNIGHT.maxHp - share, "the drifted mark is spared");
+        assertTrue(engine.getCorpses().isEmpty());
+        assertEquals(50 - engine.getRules().explodeSoulCost(), vesper.getSoul());
+    }
+
+    @Test
+    void atSplitWithEveryMarkOutOfReachTheBlastIsRefusedAndNothingSpent() {
+        vesper.restoreProgress(9, 0, 0, 0);
+        Corpse corpse = corpseOfWolfAt(3);
+        int reach = engine.getRules().explodeTargetRange();
+        int past = reach + engine.getRules().explodeWalkSlack() + 1;
+        List<Integer> marks = List.of(seenKnightAt(corpse.position(), 0, past).getId(),
+                seenKnightAt(corpse.position(), 5, past).getId(),
+                seenKnightAt(corpse.position(), 10, past).getId());
+        vesper.setSoul(50);
+        vesper.takeNotices();
+
+        engine.submit(new Command.Explode(vesper.getId(), corpse.id(), null, null, marks));
+        engine.tick();
+
+        assertEquals(List.of("None of the marked enemies is in reach. Targets must be within " + reach + " tiles."),
+                vesper.takeNotices());
+        assertEquals(1, engine.getCorpses().size(), "the corpse is kept");
+        assertEquals(50, vesper.getSoul(), "no soul is spent");
     }
 
     @Test
@@ -1020,6 +1125,19 @@ class GameEngineTest {
             if (!taken && engine.getMap().inBounds(p)) return engine.spawn(type, owner, p);
         }
         throw new IllegalStateException("No room near " + origin);
+    }
+
+    /**
+     * A wild knight at this offset from {@code origin}, with one of the player's skeletons two tiles
+     * beyond it so the player sees it: reach, not sight, is what the test measures.
+     */
+    private Unit seenKnightAt(Position origin, int dx, int dy) {
+        Unit knight = spawnNear(UnitType.KNIGHT, Unit.NEUTRAL, origin, dx, dy);
+        int sy = origin.y() < SIZE / 2 ? 1 : -1;
+        Position eye = knight.getPosition().offset(0, sy * 2);
+        if (!engine.getMap().inBounds(eye)) eye = knight.getPosition().offset(2, 0);
+        engine.spawn(UnitType.SKELETON_WARRIOR, vesper.getId(), eye);
+        return knight;
     }
 
     /** Fells a wild unit of this type at an offset from the necromancer and returns its new corpse. */

@@ -381,7 +381,8 @@ class CreatureMindTest {
         assertEquals(6, world.getRules().explodeThrowRange(), "by default a corpse is thrown as far as one is raised");
         assertEquals(6, world.explodeThrowRange(player));
 
-        assertEquals(List.of("Too far away. Move within 6 tiles of the spot."), drop(world, player, 11, 15));
+        // The reach forgives 2 tiles of walking (corpse-explosion.md §7), so 9 tiles is the first refused.
+        assertEquals(List.of("Too far away. Move within 6 tiles of the spot."), drop(world, player, 13, 15));
         assertEquals(List.of(), drop(world, player, 10, 15), "6 tiles, onto the rift's edge");
         assertEquals(new Position(10, 15), lastExplosion(world));
         assertEquals(3, player.ossuary().size());
@@ -396,7 +397,7 @@ class CreatureMindTest {
 
         assertEquals(List.of(), drop(world, player, 18, 15), "14 tiles, across the rift");
         assertEquals(new Position(18, 15), lastExplosion(world));
-        assertEquals(List.of("Too far away. Move within 14 tiles of the spot."), drop(world, player, 19, 15));
+        assertEquals(List.of("Too far away. Move within 14 tiles of the spot."), drop(world, player, 21, 15));
         assertEquals(List.of("You can't see that spot."), drop(world, player, 17, 3), "within reach but in the dark");
         assertEquals(2, player.ossuary().size());
 
