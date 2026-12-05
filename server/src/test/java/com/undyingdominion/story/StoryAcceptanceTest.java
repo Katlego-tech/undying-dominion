@@ -202,8 +202,7 @@ class StoryAcceptanceTest {
         director.attach(server);
         socket = TestSocket.join(server.port(), "Vesper");
         socket.awaitState(m -> m.has("story") && !m.getJSONObject("you").isNull("necromancerId"));
-        times.awaitRead();
-        socket.collect(300);
+        awaitBestHandedBack(times);
 
         long won = slayTheMatriarch() + 1;
         JSONObject first = socket.awaitType("story", m -> m.getString("kind").equals("finale"));
@@ -216,7 +215,7 @@ class StoryAcceptanceTest {
 
         // Again, slower: the best read at the start is the first clear, and it stands.
         server.runOnLoop(() -> director.jumpTo(1));
-        times.awaitRead();
+        awaitBestHandedBack(times);
         socket.awaitState(m -> m.getJSONObject("story").getString("outcome").equals("PLAYING")
                 && m.getInt("tick") > won + 5);
         slayTheMatriarch();
@@ -241,7 +240,7 @@ class StoryAcceptanceTest {
         long began = System.nanoTime();
         socket = TestSocket.join(server.port(), "Vesper");
         socket.awaitState(m -> m.has("story") && !m.getJSONObject("you").isNull("necromancerId"));
-        times.awaitRead();
+        awaitBestHandedBack(times);
 
         server.pauseByHost();
         socket.awaitState(m -> m.has("paused"));
@@ -258,7 +257,7 @@ class StoryAcceptanceTest {
 
         // Saved some way in, resumed on a new server, won there: timed from the saved start.
         server.runOnLoop(() -> director.jumpTo(1));
-        times.awaitRead();
+        awaitBestHandedBack(times);
         socket.awaitState(m -> m.getJSONObject("story").getString("outcome").equals("PLAYING") && m.getInt("tick") >= 30);
         java.util.concurrent.CompletableFuture<StoryState> story = new java.util.concurrent.CompletableFuture<>();
         java.util.concurrent.CompletableFuture<com.undyingdominion.game.EngineState> world = new java.util.concurrent.CompletableFuture<>();
@@ -277,8 +276,7 @@ class StoryAcceptanceTest {
         resumed.attach(server);
         socket = TestSocket.join(server.port(), "Rook");
         socket.awaitState(m -> m.has("story") && !m.getJSONObject("you").isNull("necromancerId"));
-        times.awaitRead();
-        socket.collect(300);
+        awaitBestHandedBack(times);
         long resumedWon = slayTheMatriarch() + 1;
         JSONObject again = socket.awaitType("story", m -> m.getString("kind").equals("finale"));
         assertEquals(resumedWon * 10 / server.engine().getRules().ticksPerSecond() / 10.0, again.getDouble("time"), 1e-9,
@@ -335,6 +333,17 @@ class StoryAcceptanceTest {
         throw new AssertionError("no warning starting " + prefix + " in " + logged.list);
     }
 
+    /**
+     * Waits until the director has the best it read: the read's thread has queued its hand-back, and a
+     * loop task queued after it has run, so the hand-back ran first.
+     */
+    private void awaitBestHandedBack(Recording times) throws Exception {
+        times.awaitRead();
+        java.util.concurrent.CompletableFuture<Void> behind = new java.util.concurrent.CompletableFuture<>();
+        server.runOnLoop(() -> behind.complete(null));
+        behind.get(5, java.util.concurrent.TimeUnit.SECONDS);
+    }
+
     /** Kills the sand matriarch on the loop; returns the tick it fell before, so the win is the next one. */
     private long slayTheMatriarch() throws Exception {
         java.util.concurrent.CompletableFuture<Long> tick = new java.util.concurrent.CompletableFuture<>();
@@ -350,7 +359,8 @@ class StoryAcceptanceTest {
     /** The real table, telling the test when a read or an offer has been made. */
     private static final class Recording implements BestTimes {
         private final BestTimes table;
-        private final java.util.concurrent.BlockingQueue<Boolean> reads = new java.util.concurrent.LinkedBlockingQueue<>();
+        /** The threads that read the best, so a test can wait for each to finish handing its result back. */
+        private final java.util.concurrent.BlockingQueue<Thread> reads = new java.util.concurrent.LinkedBlockingQueue<>();
         private final java.util.concurrent.BlockingQueue<BestTime> offers = new java.util.concurrent.LinkedBlockingQueue<>();
 
         Recording(BestTimes table) {
@@ -360,7 +370,7 @@ class StoryAcceptanceTest {
         @Override
         public java.util.OptionalLong best(String campaign, String chapterId) {
             java.util.OptionalLong best = table.best(campaign, chapterId);
-            reads.add(true);
+            reads.add(Thread.currentThread());
             return best;
         }
 
@@ -371,8 +381,12 @@ class StoryAcceptanceTest {
             return kept;
         }
 
+        /** Waits for the next read's thread to end, which it does only after queuing its hand-back on the loop. */
         void awaitRead() throws InterruptedException {
-            assertTrue(reads.poll(5, java.util.concurrent.TimeUnit.SECONDS) != null, "the best was never read");
+            Thread reader = reads.poll(5, java.util.concurrent.TimeUnit.SECONDS);
+            assertTrue(reader != null, "the best was never read");
+            reader.join(5_000);
+            assertFalse(reader.isAlive(), "the read never handed its result back");
         }
 
         BestTime awaitOffer() throws InterruptedException {
