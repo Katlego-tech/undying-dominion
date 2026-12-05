@@ -391,6 +391,8 @@ public class GameEngine {
         }
         if (refusedAsStunned(player)) return;
         ExplodeStage stage = explodeStage(player);
+        // Every reach below forgives a little walking: the client aims from where the necromancer is drawn (§7).
+        int slack = rules.explodeWalkSlack();
         Corpse corpse = null;
         UnitType type;
         Position from;
@@ -410,7 +412,7 @@ public class GameEngine {
                     return;
                 }
                 int reach = explodeThrowRange(player);
-                if (from.distanceTo(order.tile()) > reach) {
+                if (from.distanceTo(order.tile()) > reach + slack) {
                     player.notice("Too far away. Move within " + reach + " tiles of the spot.");
                     return;
                 }
@@ -426,7 +428,7 @@ public class GameEngine {
                 player.notice("That corpse has already gone.");
                 return;
             }
-            if (necromancer.getPosition().distanceTo(corpse.position()) > rules.raiseRange()) {
+            if (necromancer.getPosition().distanceTo(corpse.position()) > rules.raiseRange() + slack) {
                 player.notice("Too far away. Move within " + rules.raiseRange() + " tiles of the corpse.");
                 return;
             }
@@ -447,21 +449,29 @@ public class GameEngine {
                 return;
             }
             Visibility sight = sightOf(player);
-            for (int id : ids.stream().distinct().toList()) {
+            List<Integer> marks = ids.stream().distinct().toList();
+            for (int id : marks) {
                 Unit target = units.get(id);
+                String refusal = null;
                 if (target == null || !target.isAlive() || !necromancer.isHostileTo(target, sides)) {
-                    player.notice("That target is gone.");
+                    refusal = "That target is gone.";
+                } else if (from.distanceTo(target.getPosition()) > rules.explodeTargetRange() + slack) {
+                    refusal = "Too far from the corpse. Targets must be within " + rules.explodeTargetRange() + " tiles of it.";
+                } else if (!sight.shows(target)) {
+                    refusal = "You can't see that target.";
+                }
+                if (refusal == null) {
+                    targets.add(target);
+                } else if (stage == ExplodeStage.DIRECTED) {
+                    player.notice(refusal);
                     return;
                 }
-                if (from.distanceTo(target.getPosition()) > rules.explodeTargetRange()) {
-                    player.notice("Too far from the corpse. Targets must be within " + rules.explodeTargetRange() + " tiles of it.");
-                    return;
-                }
-                if (!sight.shows(target)) {
-                    player.notice("You can't see that target.");
-                    return;
-                }
-                targets.add(target);
+                // At Split a mark that drifted away, fell or went unseen is skipped; the rest share the blast.
+            }
+            if (targets.isEmpty()) {
+                player.notice("None of the marked enemies is in reach. Targets must be within "
+                        + rules.explodeTargetRange() + " tiles.");
+                return;
             }
         }
         if (!player.spendSoul(rules.explodeSoulCost())) {
@@ -470,6 +480,12 @@ public class GameEngine {
         }
         if (corpse != null) corpses.remove(corpse.id());
         else player.takeStored(order.stored());
+        if (stage == ExplodeStage.SPLIT) {
+            int marked = (int) order.targets().stream().distinct().count();
+            if (targets.size() < marked) {
+                player.notice((marked - targets.size()) + " of " + marked + " marks were out of reach.");
+            }
+        }
 
         int blast = blastOf(player, type);
         if (stage == ExplodeStage.BURST) {
