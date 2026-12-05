@@ -782,6 +782,9 @@ class GameEngineTest {
         assertEquals(List.of("1 of 3 marks were out of reach."), vesper.takeNotices());
         assertTrue(first.getHp() <= UnitType.KNIGHT.maxHp - share, "the blast is shared between the two in reach");
         assertTrue(second.getHp() <= UnitType.KNIGHT.maxHp - share);
+        // A share, not the whole blast (the necromancer's own swing may land on one of them in the same tick).
+        assertTrue(first.getHp() > UnitType.KNIGHT.maxHp - 2 * share, "each takes a share, not the whole blast");
+        assertTrue(second.getHp() > UnitType.KNIGHT.maxHp - 2 * share, "each takes a share, not the whole blast");
         assertTrue(drifted.getHp() > UnitType.KNIGHT.maxHp - share, "the drifted mark is spared");
         assertTrue(engine.getCorpses().isEmpty());
         assertEquals(50 - engine.getRules().explodeSoulCost(), vesper.getSoul());
