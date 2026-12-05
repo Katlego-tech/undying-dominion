@@ -18,6 +18,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -46,10 +47,19 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
     public record Chapter(String id, String title, String source, String mapFile, int[] startArea,
                           int startingSoul, List<String> briefing, Objective objective, List<Spawn> spawns,
                           List<Trigger> triggers, List<String> victory, int timeLimitSeconds,
-                          int startLevel, List<String> unlocked) {
+                          int startLevel, List<String> unlocked, List<Pickup> pickups) {
 
         public Chapter {
             unlocked = List.copyOf(unlocked);
+            pickups = List.copyOf(pickups);
+        }
+
+        /** A chapter with no pickups. */
+        public Chapter(String id, String title, String source, String mapFile, int[] startArea, int startingSoul,
+                       List<String> briefing, Objective objective, List<Spawn> spawns, List<Trigger> triggers,
+                       List<String> victory, int timeLimitSeconds, int startLevel, List<String> unlocked) {
+            this(id, title, source, mapFile, startArea, startingSoul, briefing, objective, spawns, triggers,
+                    victory, timeLimitSeconds, startLevel, unlocked, List.of());
         }
 
         /** Today's shape, for tests: startLevel 1, unlocked nothing. */
@@ -62,7 +72,25 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
 
         private Chapter resolved(int level, List<String> learned) {
             return new Chapter(id, title, source, mapFile, startArea, startingSoul, briefing, objective, spawns,
-                    triggers, victory, timeLimitSeconds, level, learned);
+                    triggers, victory, timeLimitSeconds, level, learned, pickups);
+        }
+    }
+
+    /**
+     * Map items of one kind, one on each tile of {@code at}, taken by a commander that stands on one: the
+     * player gets {@code soul} and the commander {@code heal}, each capped (docs/design/pickups-records-curse.md §3).
+     */
+    public record Pickup(String id, String label, int soul, int heal, List<int[]> at) {
+
+        public Pickup {
+            at = List.copyOf(at);
+        }
+
+        /** What the player hears on taking one: {@code The {label} restores {soul} soul energy and {heal} life.} */
+        public String notice() {
+            String restores = soul > 0 && heal > 0 ? soul + " soul energy and " + heal + " life"
+                    : soul > 0 ? soul + " soul energy" : heal + " life";
+            return "The " + label + " restores " + restores + ".";
         }
     }
 
@@ -76,15 +104,21 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
 
     /**
      * Something that happens once during a chapter: after some seconds, when a boss is wounded below a
-     * share of its life, or when every creature of a type has fallen. It can bring more creatures and
-     * show a line of story.
+     * share of its life, when every creature of a type has fallen, or when the first pickup of a kind is
+     * taken. It can bring more creatures, teach, and show a line of story.
      */
     public record Trigger(When when, int seconds, String unitType, int percent, List<Spawn> spawns, List<String> say,
-                          List<String> unlock) {
-        public enum When { AT_SECOND, BOSS_HP_BELOW, TYPE_CLEARED }
+                          List<String> unlock, String pickup) {
+        public enum When { AT_SECOND, BOSS_HP_BELOW, TYPE_CLEARED, PICKUP }
 
         public Trigger {
             unlock = List.copyOf(unlock);
+        }
+
+        /** A trigger that names no pickup. */
+        public Trigger(When when, int seconds, String unitType, int percent, List<Spawn> spawns, List<String> say,
+                       List<String> unlock) {
+            this(when, seconds, unitType, percent, spawns, say, unlock, null);
         }
 
         /** A trigger that teaches nothing. */
@@ -173,6 +207,21 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
             }
             if (chapter.objective().unitType() != null) {
                 for (String name : chapter.objective().unitType().split(",")) UnitType.valueOf(name);
+            }
+            checkPickupTiles(chapter, map);
+        }
+    }
+
+    /** Each pickup on a walkable tile of the map, and never two on one tile. */
+    private static void checkPickupTiles(Chapter chapter, GameMap map) {
+        Set<String> used = new HashSet<>();
+        for (Pickup pickup : chapter.pickups()) {
+            for (int[] p : pickup.at()) {
+                String where = chapter.id() + ": pickup " + pickup.id() + " at " + p[0] + "," + p[1] + ": ";
+                if (!map.inBounds(p[0], p[1]) || !map.isWalkable(p[0], p[1])) {
+                    throw new IllegalArgumentException(where + "not walkable");
+                }
+                if (!used.add(p[0] + "," + p[1])) throw new IllegalArgumentException(where + "another pickup is there");
             }
         }
     }
@@ -316,11 +365,16 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
     }
 
     private static Chapter chapter(JSONObject c) {
+        String id = c.getString("id");
+        List<Pickup> pickups = pickups(id, c.optJSONArray("pickups", new JSONArray()));
         List<Trigger> triggers = new ArrayList<>();
         JSONArray t = c.optJSONArray("triggers", new JSONArray());
-        for (int i = 0; i < t.length(); i++) triggers.add(trigger(t.getJSONObject(i)));
+        for (int i = 0; i < t.length(); i++) {
+            Trigger trigger = trigger(t.getJSONObject(i));
+            if (trigger.when() == Trigger.When.PICKUP) checkPickupNamed(id, i, trigger.pickup(), pickups);
+            triggers.add(trigger);
+        }
         JSONObject start = c.getJSONObject("start");
-        String id = c.getString("id");
         int level = start.optInt("level", 0);
         if (start.has("level") && (level < 1 || level > Player.MAX_LEVEL)) {
             throw new IllegalArgumentException(id + ": start.level must be 1 to " + Player.MAX_LEVEL + ", got " + start.get("level"));
@@ -329,7 +383,37 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
                 c.getString("map"), ints(start.getJSONArray("area")), start.optInt("soul", 80),
                 strings(c.optJSONArray("briefing")), objective(c.getJSONObject("objective")),
                 spawns(c.optJSONArray("spawns")), List.copyOf(triggers), strings(c.optJSONArray("victory")),
-                c.optInt("timeLimitSeconds", 0), level, strings(start.optJSONArray("unlock")));
+                c.optInt("timeLimitSeconds", 0), level, strings(start.optJSONArray("unlock")), pickups);
+    }
+
+    /** A chapter's {@code pickups}; a mistake stops the load as {@code {chapter id}: pickup {i}: {problem}}. */
+    private static List<Pickup> pickups(String chapterId, JSONArray list) {
+        List<Pickup> pickups = new ArrayList<>();
+        for (int i = 0; i < list.length(); i++) {
+            JSONObject p = list.getJSONObject(i);
+            String at = chapterId + ": pickup " + i + ": ";
+            if (!p.has("id")) throw new IllegalArgumentException(at + "needs an id");
+            if (!p.getString("id").matches("[A-Z][A-Z0-9_]*")) throw new IllegalArgumentException(at + "id must be UPPER_SNAKE");
+            if (!p.has("label")) throw new IllegalArgumentException(at + "needs a label");
+            JSONArray tiles = p.optJSONArray("at");
+            if (tiles == null || tiles.isEmpty()) throw new IllegalArgumentException(at + "needs at least one tile in at");
+            int soul = p.optInt("soul", 0);
+            int heal = p.optInt("heal", 0);
+            if (soul < 0) throw new IllegalArgumentException(at + "soul must be 0 or more");
+            if (heal < 0) throw new IllegalArgumentException(at + "heal must be 0 or more");
+            if (soul == 0 && heal == 0) throw new IllegalArgumentException(at + "needs soul or heal");
+            List<int[]> placed = new ArrayList<>();
+            for (int j = 0; j < tiles.length(); j++) placed.add(ints(tiles.getJSONArray(j)));
+            pickups.add(new Pickup(p.getString("id"), p.getString("label"), soul, heal, placed));
+        }
+        return List.copyOf(pickups);
+    }
+
+    /** A {@code PICKUP} trigger names a pickup of its own chapter: {@code {chapter id}: trigger {i}: no pickup {id}}. */
+    private static void checkPickupNamed(String chapterId, int index, String pickup, List<Pickup> pickups) {
+        String at = chapterId + ": trigger " + index + ": ";
+        if (pickup == null) throw new IllegalArgumentException(at + "PICKUP needs a pickup");
+        if (pickups.stream().noneMatch(p -> p.id().equals(pickup))) throw new IllegalArgumentException(at + "no pickup " + pickup);
     }
 
     private static Objective objective(JSONObject o) {
@@ -341,7 +425,7 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
         Trigger.When when = Trigger.When.valueOf(t.getString("when"));
         return new Trigger(when, t.optInt("seconds", 0), t.has("unit") ? t.getString("unit") : null,
                 t.optInt("percent", 0), spawns(t.optJSONArray("spawns")), strings(t.optJSONArray("say")),
-                strings(t.optJSONArray("unlock")));
+                strings(t.optJSONArray("unlock")), t.has("pickup") ? t.getString("pickup") : null);
     }
 
     private static List<Spawn> spawns(JSONArray array) {

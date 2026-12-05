@@ -548,6 +548,194 @@ class ChapterRunTest {
         assertTrue(!untimed.has("timeLeft") && !untimed.has("timeLimit"), "no limit, no clock");
     }
 
+    // ------------------------------------------------------------------ pickups (docs/design/pickups-records-curse.md §3)
+
+    static Path dunesFolder() throws URISyntaxException {
+        return Path.of(ChapterRunTest.class.getResource("/campaigns/dunes/campaign.json").toURI()).getParent();
+    }
+
+    private static final String BERRY = "The Dusk Berry restores 40 soul energy.";
+
+    @Test
+    void aCommanderTakesAPickup() throws Exception {
+        Chapter dunes = Campaign.load(dunesFolder()).chapters().get(0);
+        GameEngine engine = new GameEngine(Campaign.load(dunesFolder()).loadMap(dunes), StoryDirector.rulesFor(dunes), new Random(2));
+        ChapterRun run = new ChapterRun(dunes, engine, new Random(2));
+        Player vesper = joinVesper(engine, run);
+
+        // A skeleton standing on a berry leaves it.
+        Unit skeleton = engine.spawn(UnitType.SKELETON_WARRIOR, vesper.getId(), new Position(14, 8));
+        engine.tick();
+        int soul = vesper.getSoul();
+        run.update();
+        assertEquals(soul, vesper.getSoul(), "a skeleton takes nothing");
+        assertFalse(vesper.takeNotices().contains(BERRY));
+        skeleton.takeDamage(10_000, Unit.NEUTRAL);
+
+        walkOnto(engine, run, vesper, 5, 2);
+        vesper.setSoul(20);
+        run.update();
+        assertEquals(60, vesper.getSoul(), "the berry's soul");
+        assertEquals(1, vesper.takeNotices().stream().filter(BERRY::equals).count());
+        for (int i = 0; i < 5; i++) {
+            engine.tick();
+            run.update();
+        }
+        assertFalse(vesper.takeNotices().contains(BERRY), "taken once: standing on its tile takes nothing more");
+
+        vesper.setSoul(vesper.soulMax() - 10);
+        walkOnto(engine, run, vesper, 7, 6);
+        run.update();
+        assertEquals(vesper.soulMax(), vesper.getSoul(), "capped at the pool");
+        assertTrue(vesper.takeNotices().contains(BERRY), "the notice names what the berry gives, not what fitted");
+
+        // Life, and both at once, on the yard with test pickups.
+        Chapter yard = campaign.chapters().get(0);
+        Chapter salves = withPickups(yard, List.of(
+                new Campaign.Pickup("TEST_SALVE", "Test Salve", 0, 30, List.of(new int[] {5, 2})),
+                new Campaign.Pickup("TEST_TONIC", "Test Tonic", 15, 500, List.of(new int[] {6, 4}))));
+        GameEngine second = new GameEngine(campaign.loadMap(salves), StoryDirector.rulesFor(salves), new Random(2));
+        ChapterRun salveRun = new ChapterRun(salves, second, new Random(2));
+        Player rook = joinVesper(second, salveRun);
+        Unit commander = second.getUnit(rook.getNecromancerId());
+        commander.takeDamage(50, Unit.NEUTRAL);
+        walkOnto(second, salveRun, rook, 5, 2);
+        int hp = commander.getHp();
+        soul = rook.getSoul();
+        salveRun.update();
+        assertEquals(hp + 30, commander.getHp());
+        assertEquals(soul, rook.getSoul(), "a salve restores no soul");
+        assertTrue(rook.takeNotices().contains("The Test Salve restores 30 life."));
+
+        walkOnto(second, salveRun, rook, 6, 4);
+        rook.setSoul(20);
+        soul = rook.getSoul();
+        salveRun.update();
+        assertEquals(commander.getType().maxHp, commander.getHp(), "healed up to full, never past it");
+        assertEquals(soul + 15, rook.getSoul());
+        assertTrue(rook.takeNotices().contains("The Test Tonic restores 15 soul energy and 500 life."));
+    }
+
+    @Test
+    void theFirstPickupFiresItsTrigger() throws Exception {
+        Campaign dunesCampaign = Campaign.load(dunesFolder());
+        Chapter dunes = dunesCampaign.chapters().get(0);
+        GameEngine engine = new GameEngine(dunesCampaign.loadMap(dunes), StoryDirector.rulesFor(dunes), new Random(2));
+        ChapterRun run = new ChapterRun(dunes, engine, new Random(2));
+        Player vesper = joinVesper(engine, run);
+        assertTrue(engine.isLocked(vesper, "SKELETON_MAGE"));
+        assertTrue(run.takeLines().isEmpty());
+
+        walkOnto(engine, run, vesper, 5, 2);
+        run.update();
+        engine.tick();
+        run.update();
+        assertEquals(List.of(BERRY, "You learned Skeleton Mage."), vesper.takeNotices(), "the berry, then what it taught");
+        assertFalse(engine.isLocked(vesper, "SKELETON_MAGE"));
+        assertEquals(List.of("Something in the fruit wakes a colder art."), run.takeLines());
+
+        walkOnto(engine, run, vesper, 7, 6);
+        run.update();
+        engine.tick();
+        run.update();
+        assertEquals(List.of(BERRY), vesper.takeNotices(), "the second berry teaches nothing more");
+        assertTrue(run.takeLines().isEmpty(), "the trigger fired once");
+    }
+
+    @Test
+    void aRestartedChapterHasItsPickupsBack() throws Exception {
+        Campaign dunesCampaign = Campaign.load(dunesFolder());
+        Chapter dunes = dunesCampaign.chapters().get(0);
+        GameEngine lost = new GameEngine(dunesCampaign.loadMap(dunes), StoryDirector.rulesFor(dunes), new Random(2));
+        ChapterRun first = new ChapterRun(dunes, lost, new Random(2));
+        Player vesper = joinVesper(lost, first);
+        walkOnto(lost, first, vesper, 5, 2);
+        first.update();
+        assertTrue(vesper.takeNotices().contains(BERRY));
+
+        GameEngine again = new GameEngine(dunesCampaign.loadMap(dunes), StoryDirector.rulesFor(dunes), new Random(2));
+        ChapterRun second = new ChapterRun(dunes, again, new Random(2));
+        Player rook = joinVesper(again, second);
+        assertTrue(again.isLocked(rook, "SKELETON_MAGE"), "a new world, untaught");
+        walkOnto(again, second, rook, 5, 2);
+        rook.setSoul(20);
+        second.update();
+        assertEquals(60, rook.getSoul(), "the same berry, there again");
+        assertTrue(rook.takeNotices().contains(BERRY));
+        assertEquals(List.of("Something in the fruit wakes a colder art."), second.takeLines(), "and it teaches again");
+    }
+
+    @Test
+    void badPickupsAreRefusedWhenLoading(@org.junit.jupiter.api.io.TempDir Path dir) throws Exception {
+        assertRefusedDunes(dir, "dunes: pickup 0: needs an id", p -> p.remove("id"));
+        assertRefusedDunes(dir, "dunes: pickup 0: needs a label", p -> p.remove("label"));
+        assertRefusedDunes(dir, "dunes: pickup 0: needs at least one tile in at", p -> p.remove("at"));
+        assertRefusedDunes(dir, "dunes: pickup 0: needs at least one tile in at", p -> p.put("at", new org.json.JSONArray()));
+        assertRefusedDunes(dir, "dunes: pickup 0: needs soul or heal", p -> p.remove("soul"));
+        assertRefusedDunes(dir, "dunes: pickup 0: soul must be 0 or more", p -> p.put("soul", -5));
+        assertRefusedDunes(dir, "dunes: pickup 0: heal must be 0 or more", p -> p.put("heal", -5));
+        assertRefusedDunes(dir, "dunes: pickup 0: id must be UPPER_SNAKE", p -> p.put("id", "dusk-berry"));
+        assertRefusedDunes(dir, "dunes: pickup DUSK_BERRY at 10,2: not walkable",
+                p -> p.getJSONArray("at").put(new org.json.JSONArray("[10, 2]")));
+        assertRefusedDunes(dir, "dunes: pickup DUSK_BERRY at 30,2: not walkable",
+                p -> p.getJSONArray("at").put(new org.json.JSONArray("[30, 2]")));
+        assertRefusedDunes(dir, "dunes: pickup DUSK_BERRY at 7,6: another pickup is there",
+                p -> p.getJSONArray("at").put(new org.json.JSONArray("[7, 6]")));
+        assertRefusedDunesChapter(dir, "dunes: trigger 0: no pickup UNKNOWN_PICKUP",
+                c -> c.getJSONArray("triggers").getJSONObject(0).put("pickup", "UNKNOWN_PICKUP"));
+        assertRefusedDunesChapter(dir, "dunes: trigger 0: PICKUP needs a pickup",
+                c -> c.getJSONArray("triggers").getJSONObject(0).remove("pickup"));
+    }
+
+    private static void assertRefusedDunes(Path dir, String message,
+                                           java.util.function.Consumer<org.json.JSONObject> breakPickup) throws Exception {
+        assertRefusedDunesChapter(dir, message, c -> breakPickup.accept(c.getJSONArray("pickups").getJSONObject(0)));
+    }
+
+    private static void assertRefusedDunesChapter(Path dir, String message,
+                                                  java.util.function.Consumer<org.json.JSONObject> breakChapter) throws Exception {
+        Path copy = Files.createTempDirectory(dir, "dunes");
+        Files.createDirectories(copy.resolve("maps"));
+        Files.copy(dunesFolder().resolve("maps/dunes.properties"), copy.resolve("maps/dunes.properties"));
+        org.json.JSONObject json = new org.json.JSONObject(Files.readString(dunesFolder().resolve("campaign.json")));
+        breakChapter.accept(json.getJSONArray("chapters").getJSONObject(0));
+        Files.writeString(copy.resolve("campaign.json"), json.toString());
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> Campaign.load(copy));
+        assertEquals(message, e.getMessage());
+    }
+
+    /** Joins a player as the shipped necromancer, lets them rise, and starts the chapter's clock with them in it. */
+    private static Player joinVesper(GameEngine engine, ChapterRun run) {
+        int id = engine.allocatePlayerId();
+        engine.submit(new Command.Join(id, "Vesper"));
+        engine.tick();
+        run.update();
+        engine.getPlayer(id).takeNotices();
+        return engine.getPlayer(id);
+    }
+
+    /**
+     * Walks the player's commander onto a tile, updating the run after every tick but the last, so the
+     * caller sees what the update on arrival does.
+     */
+    private static void walkOnto(GameEngine engine, ChapterRun run, Player player, int x, int y) {
+        Position tile = new Position(x, y);
+        Unit commander = engine.getUnit(player.getNecromancerId());
+        engine.submit(new Command.Move(player.getId(), List.of(commander.getId()), tile, false));
+        for (int i = 0; i < 400; i++) {
+            engine.tick();
+            if (commander.getPosition().equals(tile)) return;
+            run.update();
+        }
+        throw new AssertionError("the commander never reached " + tile + "; it stands at " + commander.getPosition());
+    }
+
+    private static Chapter withPickups(Chapter c, List<Campaign.Pickup> pickups) {
+        return new Chapter(c.id(), c.title(), c.source(), c.mapFile(), c.startArea(), c.startingSoul(), c.briefing(),
+                c.objective(), List.of(), List.of(), c.victory(), c.timeLimitSeconds(), c.startLevel(), c.unlocked(),
+                pickups);
+    }
+
     private static final java.util.Comparator<Position> BY_TILE =
             java.util.Comparator.comparingInt(Position::y).thenComparingInt(Position::x);
 

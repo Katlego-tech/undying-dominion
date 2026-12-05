@@ -2,15 +2,18 @@ package com.undyingdominion.story;
 
 import com.undyingdominion.game.GameEngine;
 import com.undyingdominion.game.GameEvent;
+import com.undyingdominion.game.Player;
 import com.undyingdominion.game.Unit;
 import com.undyingdominion.game.UnitType;
 import com.undyingdominion.story.Campaign.Chapter;
 import com.undyingdominion.story.Campaign.Objective;
+import com.undyingdominion.story.Campaign.Pickup;
 import com.undyingdominion.story.Campaign.Spawn;
 import com.undyingdominion.story.Campaign.Trigger;
 import com.undyingdominion.world.Position;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.OptionalInt;
@@ -42,6 +45,10 @@ public class ChapterRun {
     /** Types that have been on the field this chapter, so "all of them are dead" means something. */
     private final Set<String> seenTypes = new HashSet<>();
     private final List<String> pendingLines = new ArrayList<>();
+    /** The pickups taken in this world, as indices into the chapter's pickups, one per tile in file order. */
+    private final Set<Integer> taken = new HashSet<>();
+    /** The kinds of pickup taken at least once, which is what a {@code PICKUP} trigger waits for. */
+    private final Set<String> pickedKinds = new HashSet<>();
     private int kills;
     private boolean bossSeen;
     /** How few creatures must remain before a clearing chapter shows where they are. */
@@ -76,6 +83,13 @@ public class ChapterRun {
         }
         seenTypes.addAll(state.seenTypes());
         pendingLines.addAll(state.pendingLines());
+        taken.addAll(state.takenPickups());
+        int index = 0;
+        for (Pickup pickup : chapter.pickups()) {
+            for (int i = 0; i < pickup.at().size(); i++, index++) {
+                if (taken.contains(index)) pickedKinds.add(pickup.id());
+            }
+        }
         kills = state.kills();
         bossSeen = state.bossSeen();
         outcome = state.outcome();
@@ -93,7 +107,8 @@ public class ChapterRun {
             if (fired.contains(triggers.get(i))) firedTriggers.add(i);
         }
         return new ChapterRunState(startTick, creatures.stream().sorted().toList(), List.copyOf(firedTriggers),
-                seenTypes.stream().sorted().toList(), List.copyOf(pendingLines), kills, bossSeen, outcome);
+                seenTypes.stream().sorted().toList(), List.copyOf(pendingLines), kills, bossSeen, outcome,
+                taken.stream().sorted().toList());
     }
 
     /** Fixed placements go down first, so scattered creatures never take a boss's tile. */
@@ -112,6 +127,7 @@ public class ChapterRun {
         for (Unit unit : engine.getUnits()) {
             if (unit.isAlive()) seenTypes.add(unit.getType().name());
         }
+        takePickups();
         for (Trigger trigger : chapter.triggers()) {
             if (!fired.contains(trigger) && due(trigger)) {
                 fired.add(trigger);
@@ -136,7 +152,36 @@ public class ChapterRun {
                     .anyMatch(u -> u.getOwnerId() == Unit.NEUTRAL && u.getType().name().equals(trigger.unitType())
                             && u.getHp() * 100 < u.getType().maxHp * trigger.percent());
             case TYPE_CLEARED -> seenTypes.contains(trigger.unitType()) && aliveOfType(trigger.unitType()) == 0;
+            case PICKUP -> pickedKinds.contains(trigger.pickup());
         };
+    }
+
+    /**
+     * Each player's living commander, players in id order, takes an untaken pickup on its tile: the
+     * player gets its soul and the commander its life, each capped, and hears the notice. Skeletons
+     * walk over pickups and leave them.
+     */
+    private void takePickups() {
+        if (chapter.pickups().isEmpty()) return;
+        List<Player> players = engine.getPlayers().stream().sorted(Comparator.comparingInt(Player::getId)).toList();
+        for (Player player : players) {
+            Integer commanderId = player.getNecromancerId();
+            Unit commander = commanderId == null ? null : engine.getUnit(commanderId);
+            if (commander == null || !commander.isAlive()) continue;
+            Position at = commander.getPosition();
+            int index = 0;
+            for (Pickup pickup : chapter.pickups()) {
+                for (int[] tile : pickup.at()) {
+                    if (tile[0] == at.x() && tile[1] == at.y() && taken.add(index)) {
+                        player.addSoul(pickup.soul());
+                        commander.heal(pickup.heal());
+                        player.notice(pickup.notice());
+                        pickedKinds.add(pickup.id());
+                    }
+                    index++;
+                }
+            }
+        }
     }
 
     private boolean objectiveMet() {
