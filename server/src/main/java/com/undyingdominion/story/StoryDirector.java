@@ -222,7 +222,20 @@ public class StoryDirector {
                 .put("objective", current().objective().text())
                 .put("progress", run.progress())
                 .put("outcome", run.outcome().name())
-                .put("stragglers", stragglers())));
+                .put("stragglers", stragglers())
+                .put("pickups", pickups())));
+    }
+
+    /**
+     * The untaken pickups, {@code [{id, label, x, y}]}, the same for every player: they are features of the
+     * map, seen through fog as terrain is (docs/design/pickups-records-curse.md §3).
+     */
+    private JSONArray pickups() {
+        JSONArray list = new JSONArray();
+        for (ChapterRun.PickupAt p : run.remainingPickups()) {
+            list.put(new JSONObject().put("id", p.id()).put("label", p.label()).put("x", p.x()).put("y", p.y()));
+        }
+        return list;
     }
 
     /**

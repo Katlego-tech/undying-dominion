@@ -155,6 +155,38 @@ class StoryAcceptanceTest {
     }
 
     @Test
+    void pickupsShowThroughTheFog() throws Exception {
+        StoryDirector director = new StoryDirector(Campaign.load(ChapterRunTest.dunesFolder()), new Random(4));
+        server = new GameServer(director.firstEngine(), 4);
+        server.start(0);
+        director.attach(server);
+        socket = TestSocket.join(server.port(), "Vesper");
+        TestSocket rook = TestSocket.join(server.port(), "Rook");
+        try {
+            JSONObject state = socket.awaitState(m -> m.has("story") && !m.getJSONObject("you").isNull("necromancerId"));
+            JSONObject rookState = rook.awaitState(m -> m.has("story") && !m.getJSONObject("you").isNull("necromancerId"));
+            String all = "[{\"id\":\"DUSK_BERRY\",\"label\":\"Dusk Berry\",\"x\":5,\"y\":2},"
+                    + "{\"id\":\"DUSK_BERRY\",\"label\":\"Dusk Berry\",\"x\":7,\"y\":6},"
+                    + "{\"id\":\"DUSK_BERRY\",\"label\":\"Dusk Berry\",\"x\":14,\"y\":8}]";
+            assertEquals(new org.json.JSONArray(all).toString(), state.getJSONObject("story").getJSONArray("pickups").toString());
+            assertEquals(new org.json.JSONArray(all).toString(), rookState.getJSONObject("story").getJSONArray("pickups").toString(),
+                    "every player sees every berry");
+            assertFalse(state.getJSONArray("units").toString().contains("SAND_MATRIARCH"),
+                    "the far side of the dunes is fogged, yet its berry at 14,8 is listed");
+
+            int commander = state.getJSONObject("you").getInt("necromancerId");
+            socket.send(new JSONObject().put("command", "move").put("units", new org.json.JSONArray().put(commander))
+                    .put("x", 5).put("y", 2).toString());
+            socket.awaitNotice("The Dusk Berry restores 40 soul energy.");
+            JSONObject after = rook.awaitState(m -> m.getJSONObject("story").getJSONArray("pickups").length() == 2);
+            assertEquals(7, after.getJSONObject("story").getJSONArray("pickups").getJSONObject(0).getInt("x"),
+                    "the taken berry is gone for everyone");
+        } finally {
+            rook.abort();
+        }
+    }
+
+    @Test
     void aResumedCampaignSaysWhichChapterItResumesAt() throws Exception {
         Campaign campaign = Campaign.load(ChapterRunTest.folder());
         assertEquals("Campaign \"" + campaign.title() + "\" begins with chapter 1: The Yard",

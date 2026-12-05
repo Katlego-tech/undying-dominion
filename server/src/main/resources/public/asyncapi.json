@@ -1655,6 +1655,20 @@
                   },
                   "description": "In a chapter won by clearing every creature, the tiles [x, y] of the last few (5 or fewer) once no timed wave is still to come, regardless of fog. Empty otherwise."
                 },
+                "pickups": {
+                  "type": "array",
+                  "description": "The chapter's map items not yet taken, in its order, the same for every player and regardless of fog (docs/design/pickups-records-curse.md §3). A living commander standing on one takes it. Empty when none.",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": { "type": "string", "description": "The kind, e.g. DUSK_BERRY." },
+                      "label": { "type": "string", "description": "Its name, for the tooltip." },
+                      "x": { "type": "integer" },
+                      "y": { "type": "integer" }
+                    },
+                    "required": ["id", "label", "x", "y"]
+                  }
+                },
                 "arcWon": {
                   "type": "boolean",
                   "description": "Present (true) only while the arc's last chapter stands won: the finale can be opened again (docs/design/modes.md §12.2)."

@@ -31,6 +31,9 @@ public class ChapterRun {
     /** How close the objective is, as numbers for the phone's tracker: {@code done} of {@code of}. */
     public record Goal(Objective.Kind kind, long done, long of) {}
 
+    /** An untaken pickup where it lies, as {@code state.story.pickups} lists it. */
+    public record PickupAt(String id, String label, int x, int y) {}
+
     private static final int START_CLEARANCE = 6;
 
     private final Chapter chapter;
@@ -246,6 +249,19 @@ public class ChapterRun {
                 .filter(u -> u.isAlive() && u.getOwnerId() == Unit.NEUTRAL)
                 .map(Unit::getPosition)
                 .toList();
+    }
+
+    /** The pickups not yet taken in this world, in the chapter's order; [] when none. */
+    public List<PickupAt> remainingPickups() {
+        List<PickupAt> remaining = new ArrayList<>();
+        int index = 0;
+        for (Pickup pickup : chapter.pickups()) {
+            for (int[] tile : pickup.at()) {
+                if (!taken.contains(index)) remaining.add(new PickupAt(pickup.id(), pickup.label(), tile[0], tile[1]));
+                index++;
+            }
+        }
+        return remaining;
     }
 
     /** Story lines released by triggers since the last call. */

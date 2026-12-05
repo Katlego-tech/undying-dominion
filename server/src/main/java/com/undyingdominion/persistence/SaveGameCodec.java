@@ -65,19 +65,22 @@ public final class SaveGameCodec {
 
     private static JSONObject story(StoryState story) {
         ChapterRunState run = story.run();
+        JSONObject runJson = new JSONObject()
+                .put("startTick", run.startTick())
+                .put("creatures", new JSONArray(run.creatures()))
+                .put("firedTriggers", new JSONArray(run.firedTriggers()))
+                .put("seenTypes", new JSONArray(run.seenTypes()))
+                .put("pendingLines", new JSONArray(run.pendingLines()))
+                .put("kills", run.kills())
+                .put("bossSeen", run.bossSeen())
+                .put("outcome", run.outcome().name());
+        // Absent means none taken, as in every save from before pickups.
+        if (!run.takenPickups().isEmpty()) runJson.put("takenPickups", new JSONArray(run.takenPickups()));
         return new JSONObject()
                 .put("chapterIndex", story.chapterIndex())
                 .put("moveOnAtTick", story.moveOnAtTick())
                 .put("moveOnTo", story.moveOnTo())
-                .put("run", new JSONObject()
-                        .put("startTick", run.startTick())
-                        .put("creatures", new JSONArray(run.creatures()))
-                        .put("firedTriggers", new JSONArray(run.firedTriggers()))
-                        .put("seenTypes", new JSONArray(run.seenTypes()))
-                        .put("pendingLines", new JSONArray(run.pendingLines()))
-                        .put("kills", run.kills())
-                        .put("bossSeen", run.bossSeen())
-                        .put("outcome", run.outcome().name()));
+                .put("run", runJson);
     }
 
     private static StoryState story(JSONObject json) {
@@ -86,7 +89,8 @@ public final class SaveGameCodec {
                 new ChapterRunState(run.getLong("startTick"), ints(run.getJSONArray("creatures")),
                         ints(run.getJSONArray("firedTriggers")), strings(run.getJSONArray("seenTypes")),
                         strings(run.getJSONArray("pendingLines")), run.getInt("kills"), run.getBoolean("bossSeen"),
-                        ChapterRun.Outcome.valueOf(run.getString("outcome"))));
+                        ChapterRun.Outcome.valueOf(run.getString("outcome")),
+                        ints(run.optJSONArray("takenPickups", new JSONArray()))));
     }
 
     // ------------------------------------------------------------------ engine

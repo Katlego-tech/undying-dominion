@@ -155,6 +155,20 @@ class ProtocolSpecTest {
     }
 
     @Test
+    void pickupsAreDocumented() throws Exception {
+        Path dunes = Path.of(getClass().getResource("/campaigns/dunes/campaign.json").toURI()).getParent();
+        dominion = Dominion.raise(ServerOptions.parse(new String[] {
+                "-p", "0", "--db", db(), "--seed", "4", "--campaign", dunes.toString()}));
+        TestSocket player = socket(example("join"));
+        JSONObject state = player.awaitState(m -> m.has("story") && !m.getJSONObject("you").isNull("necromancerId"));
+        assertEquals(3, state.getJSONObject("story").getJSONArray("pickups").length());
+        player.collect(300);
+
+        checkAll(player.history());
+        assertTrue(undocumented.isEmpty(), "sent by the server but not in asyncapi.json: " + undocumented);
+    }
+
+    @Test
     void theFinaleAndTheNextArcAreDocumented() throws Exception {
         Path first = Path.of(getClass().getResource("/campaigns/arcs/first/campaign.json").toURI()).getParent();
         dominion = Dominion.raise(ServerOptions.parse(new String[] {
