@@ -1,0 +1,21 @@
+{
+  "title": "A Keep Campaign",
+  "creatures": {
+    "SKY_WATCHER": {"label": "Sky Watcher", "level": 28, "hp": 200, "damage": 18, "range": 8, "aggro": 4,
+                    "vision": 9, "moveCooldown": 4, "movement": "FLIES", "look": "DEMON"},
+    "KEEP_HOUND":  {"label": "Keep Hound", "level": 20, "hp": 80, "damage": 9, "aggro": 4, "look": "BEAST"}
+  },
+  "chapters": [
+    {
+      "id": "keep", "title": "The Keep", "source": "A test", "map": "maps/keep.properties",
+      "start": {"area": [1, 1, 3, 3], "soul": 20},
+      "briefing": ["Hold the keep."],
+      "objective": {"kind": "SURVIVE", "seconds": 60, "text": "Hold for a minute"},
+      "spawns": [
+        {"unit": "SKY_WATCHER", "at": [[5, 17], [16, 17]]},
+        {"unit": "KEEP_HOUND", "at": [[11, 17]]}
+      ],
+      "victory": ["The keep holds."]
+    }
+  ]
+}

@@ -102,7 +102,7 @@ public final class Duel {
 
     private static void place(GameEngine engine, Player player, Position at) {
         Unit unit = engine.commanderOf(player);
-        Position spot = engine.freeTileNear(at, 3);
+        Position spot = engine.freeTileNear(at, 3, unit.getType());
         engine.place(unit, spot);
         unit.orderIdle();
     }

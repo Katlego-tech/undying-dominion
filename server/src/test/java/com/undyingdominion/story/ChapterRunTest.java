@@ -711,6 +711,50 @@ class ChapterRunTest {
         assertEquals(message, e.getMessage());
     }
 
+    // ------------------------------------------------------------------ flyers (docs/design/structures-and-flight.md §6)
+
+    static Path keepFolder() throws URISyntaxException {
+        return Path.of(ChapterRunTest.class.getResource("/campaigns/keep/campaign.json").toURI()).getParent();
+    }
+
+    @Test
+    void theKeepPlacesAFlyerOverTheAbyss() throws Exception {
+        Campaign keep = Campaign.load(keepFolder());
+        Chapter chapter = keep.chapters().get(0);
+        assertEquals(com.undyingdominion.world.Movement.FLIES, UnitType.valueOf("SKY_WATCHER").movement);
+        assertEquals(com.undyingdominion.world.Movement.GROUND, UnitType.valueOf("KEEP_HOUND").movement);
+        GameEngine engine = new GameEngine(keep.loadMap(chapter), StoryDirector.rulesFor(chapter), new Random(2));
+        new ChapterRun(chapter, engine, new Random(2));
+
+        Set<Position> watchers = new java.util.HashSet<>();
+        for (Unit unit : engine.getUnits()) {
+            if (unit.getType().name().equals("SKY_WATCHER")) watchers.add(unit.getPosition());
+        }
+        assertEquals(Set.of(new Position(5, 17), new Position(16, 17)), watchers, "one over ground, one over the abyss");
+    }
+
+    @Test
+    void aBadStructureOrFlyerIsRefusedWhenLoading(@org.junit.jupiter.api.io.TempDir Path dir) throws Exception {
+        assertRefusedCreature(dir, "\"movement\": \"SWIMS\"", "campaign.json: creature BAD_MOTE: unknown movement SWIMS");
+        assertRefusedCreature(dir, "\"movement\": \"flies\"", "campaign.json: creature BAD_MOTE: unknown movement flies");
+        assertRefusedKeep(dir, "keep: KEEP_HOUND placed on an unwalkable tile 16,17",
+                c -> c.getJSONArray("spawns").getJSONObject(1).put("at", new org.json.JSONArray("[[16, 17]]")));
+        assertRefusedKeep(dir, "keep: SKY_WATCHER placed on an unwalkable tile 40,3",
+                c -> c.getJSONArray("spawns").getJSONObject(0).put("at", new org.json.JSONArray("[[40, 3]]")));
+    }
+
+    private static void assertRefusedKeep(Path dir, String message,
+                                          java.util.function.Consumer<org.json.JSONObject> breakChapter) throws Exception {
+        Path copy = Files.createTempDirectory(dir, "keep");
+        Files.createDirectories(copy.resolve("maps"));
+        Files.copy(keepFolder().resolve("maps/keep.properties"), copy.resolve("maps/keep.properties"));
+        org.json.JSONObject json = new org.json.JSONObject(Files.readString(keepFolder().resolve("campaign.json")));
+        breakChapter.accept(json.getJSONArray("chapters").getJSONObject(0));
+        Files.writeString(copy.resolve("campaign.json"), json.toString());
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> Campaign.load(copy));
+        assertEquals(message, e.getMessage());
+    }
+
     /** Joins a player as the shipped necromancer, lets them rise, and starts the chapter's clock with them in it. */
     private static Player joinVesper(GameEngine engine, ChapterRun run) {
         int id = engine.allocatePlayerId();

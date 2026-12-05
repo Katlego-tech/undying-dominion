@@ -9,6 +9,7 @@ import com.undyingdominion.game.Skill;
 import com.undyingdominion.game.UnitType;
 import com.undyingdominion.world.GameMap;
 import com.undyingdominion.world.MapConfig;
+import com.undyingdominion.world.Movement;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.slf4j.Logger;
@@ -197,9 +198,9 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
         for (Chapter chapter : chapters) {
             GameMap map = loadMap(chapter);
             for (Spawn spawn : allSpawns(chapter)) {
-                UnitType.valueOf(spawn.unitType());
+                Movement movement = UnitType.valueOf(spawn.unitType()).movement;
                 for (int[] p : spawn.at()) {
-                    if (!map.inBounds(p[0], p[1]) || !map.isWalkable(p[0], p[1])) {
+                    if (!map.inBounds(p[0], p[1]) || !movement.canStand(map.terrainAt(p[0], p[1]))) {
                         throw new IllegalArgumentException(chapter.id() + ": " + spawn.unitType()
                                 + " placed on an unwalkable tile " + p[0] + "," + p[1]);
                     }
@@ -287,7 +288,17 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
                 .immune(elements(name, c.optJSONArray("immune")))
                 .resist(elements(name, c.optJSONArray("resist")))
                 .skills(skills)
+                .movement(movement(name, c.optString("movement", "GROUND")))
                 .build();
+    }
+
+    /** How a creature moves, or the load stops: {@code campaign.json: creature {NAME}: unknown movement {value}}. */
+    private static Movement movement(String creature, String value) {
+        try {
+            return Movement.valueOf(value);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("campaign.json: creature " + creature + ": unknown movement " + value);
+        }
     }
 
     /**
