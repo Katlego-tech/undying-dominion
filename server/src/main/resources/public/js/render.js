@@ -1373,6 +1373,72 @@ export function createRenderer(canvas, minimap) {
     ctx.stroke();
   }
 
+  /**
+   * The chapter's untaken pickups (state.story.pickups), as mockups/pickups-berry.png draws a Dusk Berry:
+   * a soul-teal glow on the ground, for what it gives back, and three dusk-violet berries on a sprig.
+   */
+  function drawPickups(now) {
+    const pickups = game.story?.pickups;
+    if (!pickups?.length) return;
+    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    for (const p of pickups) {
+      const pulse = still ? 0.6 : 0.5 + 0.5 * Math.sin(now / 520 + p.x * 1.7 + p.y);
+      drawPickup(p, pulse);
+    }
+  }
+
+  function drawPickup(p, pulse) {
+    const cx = (p.x + 0.5) * TILE;
+    const cy = (p.y + 0.5) * TILE;
+    const gy = cy + TILE * 0.2;
+    ctx.save();
+    const glow = ctx.createRadialGradient(cx, gy, 0, cx, gy, TILE * 0.5);
+    glow.addColorStop(0, `rgba(94, 234, 212, ${0.26 + 0.14 * pulse})`);
+    glow.addColorStop(1, 'rgba(94, 234, 212, 0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.ellipse(cx, gy, TILE * 0.5, TILE * 0.26, 0, 0, TAU);
+    ctx.fill();
+    ctx.strokeStyle = `rgba(94, 234, 212, ${0.35 + 0.25 * pulse})`;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.ellipse(cx, gy, TILE * 0.38, TILE * 0.16, 0, 0, TAU);
+    ctx.stroke();
+    // The sprig and its leaf.
+    ctx.strokeStyle = '#3d6b4c';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - TILE * 0.06);
+    ctx.quadraticCurveTo(cx + TILE * 0.02, cy - TILE * 0.26, cx + TILE * 0.1, cy - TILE * 0.32);
+    ctx.stroke();
+    ctx.fillStyle = '#5a9468';
+    ctx.beginPath();
+    ctx.ellipse(cx + TILE * 0.17, cy - TILE * 0.3, TILE * 0.11, TILE * 0.05, -0.5, 0, TAU);
+    ctx.fill();
+    // Three berries, the back one first.
+    for (const [dx, dy] of [[0, -0.1], [-0.12, 0.04], [0.12, 0.05]]) {
+      const bx = cx + dx * TILE;
+      const by = cy + dy * TILE;
+      const r = TILE * 0.13;
+      const g = ctx.createRadialGradient(bx - r * 0.35, by - r * 0.4, r * 0.1, bx, by, r);
+      g.addColorStop(0, '#c4b5fd');
+      g.addColorStop(0.45, '#6d4fc2');
+      g.addColorStop(1, '#2b1d52');
+      ctx.fillStyle = g;
+      ctx.strokeStyle = 'rgba(9, 8, 12, 0.85)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(bx, by, r, 0, TAU);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(244, 241, 234, 0.85)';
+      ctx.beginPath();
+      ctx.arc(bx - r * 0.38, by - r * 0.4, r * 0.2, 0, TAU);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   function drawHoverTile() {
     const { tx, ty, inside } = game.pointer;
     if (!inside || tx < 0 || ty < 0 || tx >= game.map.width || ty >= game.map.height) return;
@@ -1424,12 +1490,22 @@ export function createRenderer(canvas, minimap) {
         text = `${levelledLabel(corpse.type)} corpse · ${raise} · explode ${game.rules.explodeSoulCost}${rots}`;
       }
     }
+    // A pickup under the pointer: its label, after a soul-teal dot (mockups/pickups-berry.png).
+    let dot = false;
+    if (!text) {
+      const pickup = game.story?.pickups?.find((p) => p.x === tx && p.y === ty);
+      if (pickup) {
+        text = pickup.label;
+        dot = true;
+      }
+    }
     if (!text) return;
     const headFont = '500 12px Inter, system-ui, sans-serif';
     const capsFont = '600 9px Inter, system-ui, sans-serif';
     const chipFont = '500 11px Inter, system-ui, sans-serif';
     ctx.font = headFont;
-    let w = ctx.measureText(text).width + 16;
+    const indent = dot ? 12 : 0;
+    let w = ctx.measureText(text).width + 16 + indent;
     ctx.font = chipFont;
     for (const [, list, note] of rows) {
       const chips = list.reduce((sum, chip) => sum + ctx.measureText(chip.text).width + 22, 0);
@@ -1446,8 +1522,14 @@ export function createRenderer(canvas, minimap) {
     ctx.fill();
     ctx.stroke();
     ctx.font = headFont;
+    if (dot) {
+      ctx.fillStyle = SOUL;
+      ctx.beginPath();
+      ctx.arc(x + 11, y + 12, 3, 0, TAU);
+      ctx.fill();
+    }
     ctx.fillStyle = BONE;
-    ctx.fillText(text, x + 8, y + 16);
+    ctx.fillText(text, x + 8 + indent, y + 16);
     rows.forEach(([name, list, note], i) => {
       const ry = y + 26 + i * 22;
       ctx.fillStyle = 'rgba(232, 226, 208, 0.08)';
@@ -1531,6 +1613,8 @@ export function createRenderer(canvas, minimap) {
 
     refreshFog();
     ctx.drawImage(fogCanvas, 0, 0, game.map.width * TILE, game.map.height * TILE);
+    // Pickups show through the fog, as terrain does (pickups-records-curse.md §3).
+    drawPickups(now);
     drawFinalBlow(now);
     drawHoverTile();
     ctx.restore();
