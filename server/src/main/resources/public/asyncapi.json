@@ -1655,6 +1655,20 @@
                   },
                   "description": "In a chapter won by clearing every creature, the tiles [x, y] of the last few (5 or fewer) once no timed wave is still to come, regardless of fog. Empty otherwise."
                 },
+                "pickups": {
+                  "type": "array",
+                  "description": "The chapter's map items not yet taken, in its order, the same for every player and regardless of fog (docs/design/pickups-records-curse.md §3). A living commander standing on one takes it. Empty when none.",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": { "type": "string", "description": "The kind, e.g. DUSK_BERRY." },
+                      "label": { "type": "string", "description": "Its name, for the tooltip." },
+                      "x": { "type": "integer" },
+                      "y": { "type": "integer" }
+                    },
+                    "required": ["id", "label", "x", "y"]
+                  }
+                },
                 "arcWon": {
                   "type": "boolean",
                   "description": "Present (true) only while the arc's last chapter stands won: the finale can be opened again (docs/design/modes.md §12.2)."
@@ -1967,7 +1981,7 @@
       },
       "story": {
         "name": "story",
-        "summary": "In a campaign: a chapter's briefing, a line said mid-chapter, victory, defeat or the finale. The finale, sent when the last chapter is won (and again to a player who joins a won arc), carries next when an arc follows.",
+        "summary": "In a campaign: a chapter's briefing, a line said mid-chapter, victory, defeat or the finale. The finale, sent when the last chapter is won (and again to a player who joins a won arc), carries next when an arc follows. The victory or finale of a chapter that keeps a best time (record) carries time, best and newBest.",
         "payload": {
           "type": "object",
           "properties": {
@@ -2007,6 +2021,18 @@
               "items": {
                 "type": "string"
               }
+            },
+            "time": {
+              "type": ["integer", "number"],
+              "description": "Only on the victory or finale of a chapter with record: how long the clear took, in seconds of game time to one decimal (a pause doesn't count; a resumed save is timed from its saved start)."
+            },
+            "best": {
+              "type": ["integer", "number", "null"],
+              "description": "With time: the chapter's best clear before this one, in seconds to one decimal; null for the first clear, or when the best couldn't be read."
+            },
+            "newBest": {
+              "type": "boolean",
+              "description": "With time: true when this clear is the first or faster than best; false when slower, or when the best couldn't be read."
             },
             "next": {
               "type": "object",

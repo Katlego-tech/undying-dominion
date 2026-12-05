@@ -262,6 +262,56 @@ class SaveGameRoundTripTest {
     }
 
     @Test
+    void takenPickupsRoundTrip() throws Exception {
+        Campaign dunesCampaign = Campaign.load(Path.of(getClass().getResource("/campaigns/dunes/campaign.json").toURI()).getParent());
+        Chapter dunes = dunesCampaign.chapters().get(0);
+        Random dunesRandom = new Random(4);
+        GameEngine world = new GameEngine(dunesCampaign.loadMap(dunes), rules(dunes), dunesRandom);
+        ChapterRun dunesRun = new ChapterRun(dunes, world, dunesRandom);
+        int id = world.allocatePlayerId();
+        world.submit(new Command.Join(id, "Vesper"));
+        world.tick();
+        dunesRun.update();
+        assertEquals(List.of(), dunesRun.capture().takenPickups());
+        Unit commander = world.getUnit(world.getPlayer(id).getNecromancerId());
+        world.submit(new Command.Move(id, List.of(commander.getId()), new Position(7, 6), false));
+        for (int i = 0; i < 400 && !commander.getPosition().equals(new Position(7, 6)); i++) {
+            world.tick();
+            dunesRun.update();
+        }
+        world.getPlayer(id).takeNotices();
+        assertEquals(List.of("Something in the fruit wakes a colder art."), dunesRun.takeLines());
+        ChapterRunState state = dunesRun.capture();
+        assertEquals(List.of(1), state.takenPickups(), "the second berry, by its index");
+
+        SaveGame save = new SaveGame(SaveGame.FORMAT, "dunes", Instant.parse("2026-12-05T09:00:00Z"), "/somewhere/dunes",
+                dunesCampaign.title(), "9f2c", RandomState.of(dunesRandom), new StoryState(0, -1, 0, state), world.capture());
+        String json = SaveGameCodec.toJson(save);
+        assertTrue(json.contains("\"takenPickups\":[1]"), json);
+        SaveGame loaded = SaveGameCodec.fromJson(json);
+        assertEquals(save, loaded);
+
+        GameEngine rebuilt = GameEngine.rebuild(world.getMap(), world.getRules(), new Random(), loaded.engine());
+        ChapterRun resumed = ChapterRun.rebuild(dunes, rebuilt, new Random(), loaded.story().run());
+        assertEquals(List.of(new ChapterRun.PickupAt("DUSK_BERRY", "Dusk Berry", 5, 2),
+                new ChapterRun.PickupAt("DUSK_BERRY", "Dusk Berry", 14, 8)), resumed.remainingPickups());
+        rebuilt.tick();
+        resumed.update();
+        assertFalse(rebuilt.getPlayer(id).takeNotices().contains("The Dusk Berry restores 40 soul energy."),
+                "standing on the taken berry's tile after the resume takes nothing");
+        assertTrue(resumed.takeLines().isEmpty(), "the trigger had fired before the save, so it says nothing again");
+        assertEquals(List.of(1), resumed.capture().takenPickups());
+
+        // A save from before pickups, or with none taken, has no field: none taken.
+        assertFalse(SaveGameCodec.toJson(new SaveGame(SaveGame.FORMAT, "crypt", Instant.parse("2026-11-29T09:00:00Z"),
+                "/somewhere/trial", campaign.title(), "9f2c", RandomState.of(random),
+                new StoryState(0, -1, 0, run.capture()), engine.capture())).contains("takenPickups"));
+        JSONObject old = new JSONObject(json);
+        old.getJSONObject("story").getJSONObject("run").remove("takenPickups");
+        assertEquals(List.of(), SaveGameCodec.fromJson(old.toString()).story().run().takenPickups());
+    }
+
+    @Test
     void aSerialisedRandomCarriesOnFromTheSamePoint() {
         Random copy = RandomState.restore(RandomState.of(random));
         for (int i = 0; i < 10; i++) assertEquals(random.nextLong(), copy.nextLong());

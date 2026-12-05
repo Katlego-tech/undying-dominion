@@ -3,6 +3,7 @@ package com.undyingdominion.story;
 import com.undyingdominion.game.EngineState;
 import com.undyingdominion.game.GameEngine;
 import com.undyingdominion.game.GameRules;
+import com.undyingdominion.game.Player;
 import com.undyingdominion.net.GameServer;
 import com.undyingdominion.story.Campaign.Chapter;
 import com.undyingdominion.world.Position;
@@ -13,10 +14,14 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.time.Instant;
+import java.util.Comparator;
 import java.util.List;
+import java.util.OptionalLong;
 import java.util.Random;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.IntConsumer;
+import java.util.stream.Collectors;
 
 /**
  * Plays a campaign on a server: one chapter at a time, telling the story as it goes. Briefs players as
@@ -49,6 +54,17 @@ public class StoryDirector {
 
     private final List<IntConsumer> chapterListeners = new CopyOnWriteArrayList<>();
 
+    /** Where best times are kept, or null to keep none. Read and written off the loop. */
+    private volatile BestTimes bestTimes;
+    /** The current chapter's best before this run, in tenths, once read: null when it has none. Loop thread. */
+    private Long bestBefore;
+    /** Whether the read of {@link #bestBefore} has come back. Without it the victory shows no best. Loop thread. */
+    private boolean bestRead;
+    /** Counts the reads begun, so a read that comes back after its chapter has been left is dropped. Loop thread. */
+    private int bestReads;
+    /** The won chapter's time fields, {@code time}, {@code best}, {@code newBest}, for a player who joins the finale late. */
+    private JSONObject clearTime;
+
     public StoryDirector(Campaign campaign, Random random) {
         this.campaign = campaign;
         this.random = random;
@@ -75,6 +91,14 @@ public class StoryDirector {
         return new StoryState(index, moveOnAtTick, moveOnTo, run.capture());
     }
 
+    /**
+     * Keeps each {@code record} chapter's best time here (docs/design/pickups-records-curse.md §3). Null,
+     * the default, keeps none. Call before {@link #attach}.
+     */
+    public void setBestTimes(BestTimes bestTimes) {
+        this.bestTimes = bestTimes;
+    }
+
     /** The engine for the first chapter, before any server exists; or, after {@link #resume}, the rebuilt one. */
     public GameEngine firstEngine() {
         if (resumed != null) return resumed;
@@ -90,9 +114,10 @@ public class StoryDirector {
         server.addJoinListener(playerId -> {
             server.sendTo(playerId, message("briefing", current().briefing()));
             // A won arc, resumed or joined late, still offers its way on.
-            if (arcWon()) server.sendTo(playerId, message("finale", current().victory()));
+            if (arcWon()) server.sendTo(playerId, withClearTime(messageJson("finale", current().victory())).toString());
         });
         server.setNextArcHandler(this::nextArc);
+        readBest();
         publishStatus();
         log.info(openingLine());
     }
@@ -139,7 +164,13 @@ public class StoryDirector {
         if (before == ChapterRun.Outcome.PLAYING && now == ChapterRun.Outcome.WON) {
             boolean last = isLastChapter();
             log.info("Chapter {} won: {}", chapterNumber(), current().title());
-            server.broadcast(message(last ? "finale" : "victory", current().victory()));
+            JSONObject victory = messageJson(last ? "finale" : "victory", current().victory());
+            if (current().record()) {
+                long tenths = run.clearTicks() * 10 / engine.getRules().ticksPerSecond();
+                clearTime = timeFields(tenths);
+                offerBest(engine, tenths);
+            }
+            server.broadcast(withClearTime(victory).toString());
             if (!last) {
                 moveOnTo = index + 1;
                 moveOnAtTick = engine.getTick() + (long) secondsBetweenChapters * engine.getRules().ticksPerSecond();
@@ -182,6 +213,8 @@ public class StoryDirector {
         GameEngine next = engineFor(chapterIndex);
         index = chapterIndex;
         run = new ChapterRun(current(), next, random);
+        clearTime = null;
+        readBest();
         server.replaceEngine(next);
         server.broadcast(message("briefing", current().briefing()));
         publishStatus();
@@ -222,7 +255,20 @@ public class StoryDirector {
                 .put("objective", current().objective().text())
                 .put("progress", run.progress())
                 .put("outcome", run.outcome().name())
-                .put("stragglers", stragglers())));
+                .put("stragglers", stragglers())
+                .put("pickups", pickups())));
+    }
+
+    /**
+     * The untaken pickups, {@code [{id, label, x, y}]}, the same for every player: they are features of the
+     * map, seen through fog as terrain is (docs/design/pickups-records-curse.md §3).
+     */
+    private JSONArray pickups() {
+        JSONArray list = new JSONArray();
+        for (ChapterRun.PickupAt p : run.remainingPickups()) {
+            list.put(new JSONObject().put("id", p.id()).put("label", p.label()).put("x", p.x()).put("y", p.y()));
+        }
+        return list;
     }
 
     /**
@@ -253,7 +299,80 @@ public class StoryDirector {
         return tiles;
     }
 
+    // ------------------------------------------------------------------ best times
+
+    /**
+     * Reads the current chapter's best on a virtual thread, when it keeps one, and hands it back to the
+     * loop. Until it lands, and if it fails, the victory shows no best; a failure is logged and ignored.
+     */
+    private void readBest() {
+        bestBefore = null;
+        bestRead = false;
+        int reading = ++bestReads;
+        BestTimes store = bestTimes;
+        Chapter chapter = current();
+        if (store == null || !chapter.record()) return;
+        String title = campaign.title();
+        GameServer on = server;
+        Thread.ofVirtual().name("best-time-read").start(() -> {
+            OptionalLong best;
+            try {
+                best = store.best(title, chapter.id());
+            } catch (RuntimeException e) {
+                log.warn("Best time not read: {}", e.getMessage());
+                return;
+            }
+            on.runOnLoop(() -> {
+                if (reading != bestReads) return;
+                bestBefore = best.isPresent() ? best.getAsLong() : null;
+                bestRead = true;
+            });
+        });
+    }
+
+    /**
+     * A clear of {@code tenths} as the victory carries it: {@code time} in seconds to one decimal, the
+     * {@code best} before it (null for the first, or when it couldn't be read) and {@code newBest}.
+     */
+    private JSONObject timeFields(long tenths) {
+        boolean newBest = bestRead && (bestBefore == null || tenths < bestBefore);
+        return new JSONObject()
+                .put("time", tenths / 10.0)
+                .put("best", bestRead && bestBefore != null ? (Object) (bestBefore / 10.0) : JSONObject.NULL)
+                .put("newBest", newBest);
+    }
+
+    /** Offers the clear to the table on a virtual thread; it keeps the faster. A failure is logged and ignored. */
+    private void offerBest(GameEngine engine, long tenths) {
+        BestTimes store = bestTimes;
+        if (store == null) return;
+        String players = engine.getPlayers().stream()
+                .sorted(Comparator.comparingInt(Player::getId))
+                .map(Player::getName)
+                .collect(Collectors.joining(", "));
+        BestTime time = new BestTime(campaign.title(), current().id(), tenths, players, Instant.now());
+        Thread.ofVirtual().name("best-time-write").start(() -> {
+            try {
+                store.offer(time);
+            } catch (RuntimeException e) {
+                log.warn("Best time not written: {}", e.getMessage());
+            }
+        });
+    }
+
+    /** The message with the won chapter's time fields, when it keeps a best time and has been won here. */
+    private JSONObject withClearTime(JSONObject message) {
+        if (clearTime != null) {
+            for (String key : clearTime.keySet()) message.put(key, clearTime.get(key));
+        }
+        return message;
+    }
+
     private String message(String kind, List<String> lines) {
+        return messageJson(kind, lines).toString();
+    }
+
+    private JSONObject messageJson(String kind, List<String> lines) {
         Chapter chapter = current();
         JSONObject message = new JSONObject()
                 .put("type", "story")
@@ -267,7 +386,7 @@ public class StoryDirector {
                 .put("lines", new JSONArray(lines));
         JSONObject next = nextArcJson(campaign);
         if (kind.equals("finale") && next != null) message.put("next", next);
-        return message.toString();
+        return message;
     }
 
     /** The arc after {@code arc} as the finale shows it, {@code {title, chapters, startLevel?}}; null when none. */

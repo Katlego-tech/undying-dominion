@@ -2,15 +2,18 @@ package com.undyingdominion.story;
 
 import com.undyingdominion.game.GameEngine;
 import com.undyingdominion.game.GameEvent;
+import com.undyingdominion.game.Player;
 import com.undyingdominion.game.Unit;
 import com.undyingdominion.game.UnitType;
 import com.undyingdominion.story.Campaign.Chapter;
 import com.undyingdominion.story.Campaign.Objective;
+import com.undyingdominion.story.Campaign.Pickup;
 import com.undyingdominion.story.Campaign.Spawn;
 import com.undyingdominion.story.Campaign.Trigger;
 import com.undyingdominion.world.Position;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.OptionalInt;
@@ -28,6 +31,9 @@ public class ChapterRun {
     /** How close the objective is, as numbers for the phone's tracker: {@code done} of {@code of}. */
     public record Goal(Objective.Kind kind, long done, long of) {}
 
+    /** An untaken pickup where it lies, as {@code state.story.pickups} lists it. */
+    public record PickupAt(String id, String label, int x, int y) {}
+
     private static final int START_CLEARANCE = 6;
 
     private final Chapter chapter;
@@ -42,11 +48,17 @@ public class ChapterRun {
     /** Types that have been on the field this chapter, so "all of them are dead" means something. */
     private final Set<String> seenTypes = new HashSet<>();
     private final List<String> pendingLines = new ArrayList<>();
+    /** The pickups taken in this world, as indices into the chapter's pickups, one per tile in file order. */
+    private final Set<Integer> taken = new HashSet<>();
+    /** The kinds of pickup taken at least once, which is what a {@code PICKUP} trigger waits for. */
+    private final Set<String> pickedKinds = new HashSet<>();
     private int kills;
     private boolean bossSeen;
     /** How few creatures must remain before a clearing chapter shows where they are. */
     public static final int STRAGGLERS_SHOWN = 5;
     private Outcome outcome = Outcome.PLAYING;
+    /** The tick the chapter was won on, or -1 while it hasn't been. */
+    private long wonAtTick = -1;
 
     public ChapterRun(Chapter chapter, GameEngine engine, Random random) {
         this.chapter = chapter;
@@ -76,6 +88,13 @@ public class ChapterRun {
         }
         seenTypes.addAll(state.seenTypes());
         pendingLines.addAll(state.pendingLines());
+        taken.addAll(state.takenPickups());
+        int index = 0;
+        for (Pickup pickup : chapter.pickups()) {
+            for (int i = 0; i < pickup.at().size(); i++, index++) {
+                if (taken.contains(index)) pickedKinds.add(pickup.id());
+            }
+        }
         kills = state.kills();
         bossSeen = state.bossSeen();
         outcome = state.outcome();
@@ -93,7 +112,8 @@ public class ChapterRun {
             if (fired.contains(triggers.get(i))) firedTriggers.add(i);
         }
         return new ChapterRunState(startTick, creatures.stream().sorted().toList(), List.copyOf(firedTriggers),
-                seenTypes.stream().sorted().toList(), List.copyOf(pendingLines), kills, bossSeen, outcome);
+                seenTypes.stream().sorted().toList(), List.copyOf(pendingLines), kills, bossSeen, outcome,
+                taken.stream().sorted().toList());
     }
 
     /** Fixed placements go down first, so scattered creatures never take a boss's tile. */
@@ -112,6 +132,7 @@ public class ChapterRun {
         for (Unit unit : engine.getUnits()) {
             if (unit.isAlive()) seenTypes.add(unit.getType().name());
         }
+        takePickups();
         for (Trigger trigger : chapter.triggers()) {
             if (!fired.contains(trigger) && due(trigger)) {
                 fired.add(trigger);
@@ -123,6 +144,7 @@ public class ChapterRun {
 
         if (objectiveMet()) {
             outcome = Outcome.WON;
+            wonAtTick = engine.getTick();
         } else if (chapter.timeLimitSeconds() > 0 && elapsedSeconds() >= chapter.timeLimitSeconds()) {
             outcome = Outcome.LOST;
         }
@@ -136,7 +158,36 @@ public class ChapterRun {
                     .anyMatch(u -> u.getOwnerId() == Unit.NEUTRAL && u.getType().name().equals(trigger.unitType())
                             && u.getHp() * 100 < u.getType().maxHp * trigger.percent());
             case TYPE_CLEARED -> seenTypes.contains(trigger.unitType()) && aliveOfType(trigger.unitType()) == 0;
+            case PICKUP -> pickedKinds.contains(trigger.pickup());
         };
+    }
+
+    /**
+     * Each player's living commander, players in id order, takes an untaken pickup on its tile: the
+     * player gets its soul and the commander its life, each capped, and hears the notice. Skeletons
+     * walk over pickups and leave them.
+     */
+    private void takePickups() {
+        if (chapter.pickups().isEmpty()) return;
+        List<Player> players = engine.getPlayers().stream().sorted(Comparator.comparingInt(Player::getId)).toList();
+        for (Player player : players) {
+            Integer commanderId = player.getNecromancerId();
+            Unit commander = commanderId == null ? null : engine.getUnit(commanderId);
+            if (commander == null || !commander.isAlive()) continue;
+            Position at = commander.getPosition();
+            int index = 0;
+            for (Pickup pickup : chapter.pickups()) {
+                for (int[] tile : pickup.at()) {
+                    if (tile[0] == at.x() && tile[1] == at.y() && taken.add(index)) {
+                        player.addSoul(pickup.soul());
+                        commander.heal(pickup.heal());
+                        player.notice(pickup.notice());
+                        pickedKinds.add(pickup.id());
+                    }
+                    index++;
+                }
+            }
+        }
     }
 
     private boolean objectiveMet() {
@@ -203,11 +254,32 @@ public class ChapterRun {
                 .toList();
     }
 
+    /** The pickups not yet taken in this world, in the chapter's order; [] when none. */
+    public List<PickupAt> remainingPickups() {
+        List<PickupAt> remaining = new ArrayList<>();
+        int index = 0;
+        for (Pickup pickup : chapter.pickups()) {
+            for (int[] tile : pickup.at()) {
+                if (!taken.contains(index)) remaining.add(new PickupAt(pickup.id(), pickup.label(), tile[0], tile[1]));
+                index++;
+            }
+        }
+        return remaining;
+    }
+
     /** Story lines released by triggers since the last call. */
     public List<String> takeLines() {
         List<String> lines = List.copyOf(pendingLines);
         pendingLines.clear();
         return lines;
+    }
+
+    /**
+     * The game ticks from the chapter's start to its win, or -1 while it is being played. A pause doesn't
+     * tick the engine, and a resumed save keeps its start, so neither changes it.
+     */
+    public long clearTicks() {
+        return wonAtTick < 0 ? -1 : wonAtTick - startTick;
     }
 
     public int elapsedSeconds() {

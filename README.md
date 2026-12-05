@@ -567,7 +567,8 @@ The folder holds a `campaign.json` and the map files it names:
                   "say": ["The queen shrieks. The walls start to move."],
                   "spawns": [{"unit": "CAVE_SPIDER", "area": [20, 10, 30, 20], "count": 8}]}],
     "victory": ["The nest is silent."],
-    "timeLimitSeconds": 600
+    "timeLimitSeconds": 600,
+    "record": true
   }]
 }
 ```
@@ -604,9 +605,24 @@ The folder holds a `campaign.json` and the map files it names:
   come, the last few are marked on the minimap, so the end of a clear is about speed, not search),
   `KILL_BOSS` (`unit` may list several types: `"A,B,C"`), `KILL_COUNT`
   (`count`) or `SURVIVE` (`seconds`).
-- **Triggers** fire once: `AT_SECOND` (`seconds`), `BOSS_HP_BELOW` (`unit`, `percent`) or
-  `TYPE_CLEARED` (`unit`, after it has appeared and every one has fallen). Each can `say` lines of
-  story, bring more `spawns`, and `unlock` locked summons and skills (below).
+- **Triggers** fire once: `AT_SECOND` (`seconds`), `BOSS_HP_BELOW` (`unit`, `percent`),
+  `TYPE_CLEARED` (`unit`, after it has appeared and every one has fallen) or `PICKUP` (`pickup`, the
+  first time a pickup of that `id` is taken). Each can `say` lines of story, bring more `spawns`, and
+  `unlock` locked summons and skills (below).
+- **Best times:** a chapter with `"record": true` keeps its fastest clear in the save database
+  (`--db`), per campaign title and chapter id, with the names of whoever played it. Its victory card
+  shows the clear's time in game seconds (a pause doesn't count, and a save resumed is timed from the
+  chapter's start) and the best before it. A database that can't be read or written only leaves the
+  best off the card, with a warning in the log.
+- **Pickups** are map items a chapter places, one on each tile of `at`, e.g.
+  `"pickups": [{"id": "DUSK_BERRY", "label": "Dusk Berry", "soul": 40, "at": [[14, 9], [30, 12]]}]`.
+  A living commander that stands on one takes it: its player gets `soul` and the commander `heal`
+  life, each capped, with `The {label} restores {soul} soul energy.` (or `{heal} life.`, or both).
+  Skeletons walk over them and leave them. Every player sees the untaken ones, through fog. Each is
+  taken once per world, so a chapter lost and started again has them all back; a save keeps which
+  were taken. Loading fails on a pickup without an UPPER_SNAKE `id`, a `label` or a tile, with
+  neither `soul` nor `heal`, on an unwalkable tile or on another pickup's tile, and on a `PICKUP`
+  trigger that names no pickup of its chapter.
 - **The start** names the `area` where the necromancers rise, and optionally their `soul` (80 when
   left out), a `level` and an `unlock` list. `level` (1 to 10) is a floor: a necromancer below it
   is lifted to it as the chapter begins, with the xp that level takes, and one above it keeps their

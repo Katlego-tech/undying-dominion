@@ -1,0 +1,19 @@
+{
+  "title": "A Dunes Campaign",
+  "creatures": {
+    "SAND_MATRIARCH": {"label": "Sand Matriarch", "level": 5, "hp": 200, "damage": 5, "look": "BEAST", "boss": true, "aggro": 0}
+  },
+  "chapters": [
+    {
+      "id": "dunes", "title": "The Dunes", "source": "A test", "map": "maps/dunes.properties", "record": true,
+      "start": {"area": [1, 1, 3, 3], "soul": 20},
+      "briefing": ["Cross the dunes."],
+      "objective": {"kind": "KILL_BOSS", "unit": "SAND_MATRIARCH", "text": "Slay the sand matriarch"},
+      "spawns": [{"unit": "SAND_MATRIARCH", "at": [[21, 11]]}],
+      "pickups": [{"id": "DUSK_BERRY", "label": "Dusk Berry", "soul": 40, "at": [[5, 2], [7, 6], [14, 8]]}],
+      "triggers": [{"when": "PICKUP", "pickup": "DUSK_BERRY", "unlock": ["SKELETON_MAGE"],
+                    "say": ["Something in the fruit wakes a colder art."]}],
+      "victory": ["The dunes are still."]
+    }
+  ]
+}
