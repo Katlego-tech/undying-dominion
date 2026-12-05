@@ -343,11 +343,11 @@ export function createInput(canvas, minimap, renderer) {
     document.body.classList.add('touch');
     canvas.setPointerCapture(e.pointerId);
     const p = at(e);
-    // A press on the left half may become the floating stick (controls.md §9.2), but only while no
-    // stick is walking or waiting. Until it moves it is kept apart from the world's fingers, so it is
-    // never half of a pinch, and a finger on the right half meanwhile pans or taps on its own.
+    // A press on the left third may become the floating stick (controls.md §9.2, §11.1), but only while
+    // no stick is walking or waiting. Until it moves it is kept apart from the world's fingers, so it is
+    // never half of a pinch, and a finger on the right two thirds meanwhile pans or taps on its own.
     if (stickFinger === null && stickPress === null && canWalk()
-        && p.x < renderer.viewport().width / 2 && p.y > WALK_ZONE_TOP) {
+        && p.x < renderer.viewport().width / 3 && p.y > WALK_ZONE_TOP) {
       stickPress = { id: e.pointerId, x: p.x, y: p.y };
       stickPress.timer = setTimeout(holdStickPress, HOLD_MS);
       return;
@@ -543,11 +543,11 @@ export function createInput(canvas, minimap, renderer) {
   }
 
   // The floating stick walks the necromancer the way WASD does (§9.2): it appears under a thumb that
-  // lands on the left half, its knob follows up to 32 px, and it goes on release.
+  // lands on the left third, its knob follows up to 32 px, and it goes on release.
   const stickEl = document.getElementById('stick');
   const knob = document.getElementById('stick-knob');
   let stickFinger = null;  // the finger walking the necromancer
-  let stickPress = null;   // {id, x, y, timer}: a left-half press that walks once it moves past TAP_SLOP
+  let stickPress = null;   // {id, x, y, timer}: a left-third press that walks once it moves past TAP_SLOP
   let stickAt = null;
 
   /** The stick walks only while actually playing: not paused, in a lobby, out, or on the results. */
