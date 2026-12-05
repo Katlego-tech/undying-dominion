@@ -104,6 +104,7 @@ public class GameServer {
 
     private volatile IntFunction<JSONObject> match;
     private volatile BiConsumer<Integer, Boolean> readyHandler;
+    private volatile BiConsumer<Integer, Integer> teamHandler;
     private volatile Supplier<String> joinGate;
     private volatile boolean looping;
     private volatile IntPredicate seesAll;
@@ -280,6 +281,14 @@ public class GameServer {
     /** Who answers {@code ready}, on the loop thread once the player's join has landed. Without one, ready is unsupported. */
     public void setReadyHandler(BiConsumer<Integer, Boolean> handler) {
         this.readyHandler = handler;
+    }
+
+    /**
+     * Who answers {@code team} (docs/design/teams.md §6), on the loop thread once the player's join has landed,
+     * with the team number asked for. Without one, team is unsupported.
+     */
+    public void setTeamHandler(BiConsumer<Integer, Integer> handler) {
+        this.teamHandler = handler;
     }
 
     /** Asked before every new join, on the socket's thread: null lets it in, anything else is the error the player is sent. */
@@ -546,6 +555,10 @@ public class GameServer {
                     Boolean latest = pendingReady.remove(playerId);
                     if (latest != null) handler.accept(playerId, latest);
                 });
+            } else if ("team".equals(command) && teamHandler != null) {
+                if (!(message.opt("team") instanceof Integer team)) throw new ProtocolException(ProtocolParser.BAD_ARGUMENTS);
+                BiConsumer<Integer, Integer> handler = teamHandler;
+                whenAdmitted(playerId, () -> handler.accept(playerId, team));
             } else if ("reading".equals(command)) {
                 boolean open = message.optBoolean("open", false);
                 runOnLoop(() -> {
@@ -808,6 +821,11 @@ public class GameServer {
             return new JSONObject().put("by", JSONObject.NULL).put("reason", "story");
         }
         return null;
+    }
+
+    /** Whether this player still holds a seat, connected or away. Any thread. */
+    public boolean isSeated(int playerId) {
+        return seats.get(playerId) != null;
     }
 
     /** Whether this player's connection has dropped while their place is kept for them. */

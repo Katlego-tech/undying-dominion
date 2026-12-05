@@ -64,7 +64,7 @@ public record Dominion(GameServer server, StoryDirector story, SaveService saves
             story = new StoryDirector(Campaign.load(Path.of(options.campaignFolder())), random);
             engine = story.firstEngine();
         } else if (options.matchMinutes() > 0) {
-            match = new MatchDirector(MapConfig.load(options.mapLocation()), MatchRules.of(options.matchMinutes()),
+            match = new MatchDirector(MapConfig.load(options.mapLocation()), MatchRules.of(options.matchMinutes(), options.teams()),
                     new SqliteMatchDao(Path.of(options.database())), mapName(options.mapLocation()), random);
             engine = match.firstEngine();
         } else {
