@@ -83,6 +83,7 @@ docker run -p 5050:5050 -v dominion-data:/data undying-dominion
 | `F` | Fuse five selected Skeleton Warriors standing together into a Skeleton King |
 | `X` | Corpse Explosion: your weakest stored corpse is in hand at once (the skull or `Esc` opens the picker for any other; with nothing stored, choose one near your necromancer), then choose its target. It grows with your level: up to 5 it bursts, hurting every enemy around it; from 6 you pick the one enemy it strikes; from 9, up to three that share a bigger blast. Stronger corpses hit harder |
 | `V` | Bone Armor, once a campaign teaches it: an 80 shield on your necromancer for 12 s, for 25 soul, then 30 s to cool. Its tile shows the seconds left |
+| `Z` then click | Slow Curse, once a campaign teaches it: every enemy within 3 tiles of the tile you click moves at half speed for 6 s, for 30 soul, then 20 s to cool. Cast within 8 tiles of your necromancer |
 | `B` | Collect the strongest corpse within reach into your ossuary (3 at level 1, up to 7), to detonate later and elsewhere; when it is full, the weakest held is thrown out for a stronger one |
 | `M` | Mend: the selected units stand still until they are whole again |
 | `T` | Grave Wardens lay a hidden bone trap and step forward off it |
@@ -127,6 +128,13 @@ docker run -p 5050:5050 -v dominion-data:/data undying-dominion
   hover it and the tooltip lists both. The first time one of your strikes can't hurt something, a
   notice says so: `Ember Sprite is immune to fire damage.` An **intangible** unit (a hollow ring over
   its health bar) takes nothing from physical strikes while it lasts.
+- **The Slow Curse** (`Z`, once a campaign teaches it) slows every enemy within 3 tiles of the tile
+  you aim at by half for 6 seconds. It slows their walking only, never your own units or allies, and
+  a creature that can't be controlled (an unstoppable boss) shrugs it off. While it is in hand the
+  dashed square is its reach from your necromancer and the violet square is where it lands.
+- **Pickups.** A campaign can lay things on the map to be picked up, such as a berry that restores
+  soul energy. Your necromancer takes one by walking onto it, never your legion. Every player sees
+  them, fog or not; hover one for its name.
 - **The Skeleton Mage** (60 soul, once a campaign teaches it) rises as one of four, picked at
   random: a fire or lightning mage hits one target for 16; an ice or wind mage hits for 11 and
   splashes the tiles around it. Each wears its element's colour, a ring and a badge with its mark,

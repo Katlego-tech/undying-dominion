@@ -684,6 +684,8 @@ export function createInput(canvas, minimap, renderer) {
       case 'b': if (playsNecromancer() && !unlearned('explode')) cmd.beginCollect(); break;
       // Bone Armor (elements.md §6): a shield on the necromancer, no target. Hidden, and silent, until taught.
       case 'v': if (playsNecromancer() && !unlearned('bone-armor')) cmd.useAbilityById('bone-armor'); break;
+      // The Slow Curse (pickups-records-curse.md §6): aimed at a tile, the radius square under the cursor.
+      case 'z': if (playsNecromancer() && !unlearned('slow-curse')) cmd.useAbilityById('slow-curse'); break;
       case 'enter': if (game.mode === 'explode-target') cmd.detonate(); break;
       case 'm': cmd.mend(); break;
       case 't': cmd.layTrap(); break;
