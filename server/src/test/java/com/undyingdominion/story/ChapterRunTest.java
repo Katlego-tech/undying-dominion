@@ -759,6 +759,11 @@ class ChapterRunTest {
                 "campaign.json: creature BAD_MOTE: a structure doesn't strike");
         assertRefusedCreature(dir, "\"damage\": 1, \"structure\": \"BARRIER\"",
                 "campaign.json: creature BAD_MOTE: a structure doesn't strike");
+        assertRefusedCreature(dir, "\"descend\": 8", "campaign.json: creature BAD_MOTE: descend is for climbers");
+        assertRefusedCreature(dir, "\"movement\": \"FLIES\", \"descend\": 0",
+                "campaign.json: creature BAD_MOTE: descend is for climbers");
+        assertRefusedCreature(dir, "\"movement\": \"CLIMBS\", \"descend\": -1",
+                "campaign.json: creature BAD_MOTE: descend must be 0 or more");
         assertRefusedCreature(dir, "\"blocksSight\": false",
                 "campaign.json: creature BAD_MOTE: blocksSight is for structures");
         assertRefusedKeep(dir, "keep: KEEP_GATE placed on an unwalkable tile 8,3",
@@ -767,6 +772,14 @@ class ChapterRunTest {
                 c -> c.getJSONArray("spawns").getJSONObject(1).put("at", new org.json.JSONArray("[[16, 17]]")));
         assertRefusedKeep(dir, "keep: SKY_WATCHER placed on an unwalkable tile 40,3",
                 c -> c.getJSONArray("spawns").getJSONObject(0).put("at", new org.json.JSONArray("[[40, 3]]")));
+    }
+
+    @Test
+    void aClimbersDescendLoads() throws Exception {
+        Campaign.load(keepFolder());
+        assertEquals(8, UnitType.valueOf("KEEP_WALL_ARCHER").descendRange, "descend 8");
+        assertEquals(0, UnitType.valueOf("KEEP_WALL_WARDEN").descendRange, "left out: 0, never comes down");
+        assertEquals(0, UnitType.valueOf("KEEP_HOUND").descendRange);
     }
 
     // #17
