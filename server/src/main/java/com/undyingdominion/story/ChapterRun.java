@@ -93,7 +93,7 @@ public class ChapterRun {
         int[] start = chapter.startArea();
         engine.setStartArea(start[0], start[1], start[2], start[3]);
         placeAll(chapter.spawns());
-        stageTarget = target(current());
+        resolveTarget();
         remember();
     }
 
@@ -185,7 +185,7 @@ public class ChapterRun {
         takePickups();
         fireDueTriggers();
         // Unresolved: a save from before chains, or a RESCUE or DEFEND whose allies haven't come yet.
-        if (stageTarget < 0) stageTarget = target(current);
+        if (stageTarget < 0) resolveTarget();
         if (current.kind() == Objective.Kind.RESCUE) bringToSafety(current);
         // Until one of its allies has stood on the field, a RESCUE or DEFEND is neither met nor lost.
         boolean awaited = guards(current) && stageTarget < 0;
@@ -203,7 +203,7 @@ public class ChapterRun {
             }
             fireDueTriggers();  // OBJECTIVE_DONE for the one just met, in the same update
             // Resolved once the stage's opening triggers have fired, so a RESCUE counts the allies they bring.
-            if (outcome == Outcome.PLAYING) stageTarget = target(current());
+            if (outcome == Outcome.PLAYING) resolveTarget();
         } else if (chapter.timeLimitSeconds() > 0 && elapsedSeconds() >= chapter.timeLimitSeconds()
                 || current.timeLimitSeconds() > 0 && stageSeconds() >= current.timeLimitSeconds()) {
             lose(OUT_OF_TIME);
@@ -267,6 +267,21 @@ public class ChapterRun {
         stageKills = 0;
         bossSeen = false;
         stageTarget = -1;
+    }
+
+    /**
+     * Resolves an unresolved stage's target. A DEFEND's hold counts from the tick its allies first stand, not
+     * from the stage's start, so its clock restarts then: a save taken while waiting keeps the target -1 and
+     * restarts it on arrival, and one taken mid-hold keeps the arrival tick, with no state of its own.
+     */
+    private void resolveTarget() {
+        stageTarget = target(current());
+        if (stageTarget >= 0 && current().kind() == Objective.Kind.DEFEND) stageStartTick = engine.getTick();
+    }
+
+    /** Whole seconds a DEFEND has held: 0 until its allies first stand. */
+    private int heldSeconds() {
+        return stageTarget < 0 ? 0 : stageSeconds();
     }
 
     /**
@@ -379,7 +394,7 @@ public class ChapterRun {
             case KILL_COUNT -> stageKills >= stageTarget;
             case SURVIVE -> stageSeconds() >= objective.seconds();
             case RESCUE -> stageTarget > 0 && safeInArea(objective) >= stageTarget;  // never 0 of 0
-            case DEFEND -> stageSeconds() >= objective.seconds();  // with one alive: a stage with none is lost first
+            case DEFEND -> heldSeconds() >= objective.seconds();  // with one alive: a stage with none is lost first
         };
     }
 
@@ -408,7 +423,7 @@ public class ChapterRun {
                         : living.stream().mapToInt(Unit::getHp).sum();
                 int max = first.isStructure() ? first.maxHp : living.stream().mapToInt(u -> u.getType().maxHp).sum();
                 yield firstLabel(objective.unitType()) + " " + hp + " / " + max + " · "
-                        + Math.max(0, objective.seconds() - stageSeconds()) + "s to hold";
+                        + Math.max(0, objective.seconds() - heldSeconds()) + "s to hold";
             }
         };
         String step = steps() > 1 ? "Step " + step() + " of " + steps() + " · " : "";
@@ -433,7 +448,8 @@ public class ChapterRun {
             case KILL_COUNT -> new Goal(objective.kind(), Math.min(stageKills, objective.count()), objective.count());
             case KILL_BOSS -> new Goal(objective.kind(),
                     bossSeen && aliveOfType(objective.unitType()) == 0 ? 1 : 0, 1);
-            case SURVIVE, DEFEND -> new Goal(objective.kind(), Math.min(stageSeconds(), objective.seconds()), objective.seconds());
+            case SURVIVE -> new Goal(objective.kind(), Math.min(stageSeconds(), objective.seconds()), objective.seconds());
+            case DEFEND -> new Goal(objective.kind(), Math.min(heldSeconds(), objective.seconds()), objective.seconds());
             case RESCUE -> {
                 int of = stageTarget >= 0 ? stageTarget : objective.count();
                 yield new Goal(objective.kind(), Math.min(safeInArea(objective), of), of);

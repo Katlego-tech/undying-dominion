@@ -662,6 +662,98 @@ class ObjectivesTest {
         assertTrue(gate(engine).isEmpty(), "a gate falls whole");
         assertEquals(ChapterRun.Outcome.LOST, run.outcome(), "none of it stands");
         assertEquals("Gatehouse has fallen. The chapter begins again.", run.lossReason());
+
+        // A wild gate of the same type is not the one defended: its hp isn't shown and its standing doesn't hold.
+        Campaign wild = loadChanged(c -> c.put("objective", defend("PARTY_GATE", 5))
+                .put("spawns", new JSONArray().put(gateAt("ALLY", 20, 4, 3)).put(gateAt(null, 10, 14, 1))));
+        Chapter chapter = wild.chapters().get(0);
+        engine = new GameEngine(wild.loadMap(chapter), GameRules.defaults().maxNeutrals(0), new Random(2));
+        run = new ChapterRun(chapter, engine, new Random(2));
+        join(engine);
+        Unit wildTile = engine.getUnits().stream()
+                .filter(u -> u.getOwnerId() == Unit.NEUTRAL && u.getType().name().equals("PARTY_GATE")).findFirst().orElseThrow();
+        wildTile.takeDamage(300, Unit.NEUTRAL);
+        play(engine, run, 1);
+        assertEquals("Gatehouse 400 / 400 · 5s to hold", run.progress(), "the wild gate's tile isn't the weakest");
+        gate(engine).get(0).takeDamage(10_000, Unit.NEUTRAL);
+        play(engine, run, 1);
+        assertTrue(wildTile.isAlive());
+        assertEquals(ChapterRun.Outcome.LOST, run.outcome(), "a wild gate standing holds nothing");
+
+        // Two allied gates of one type: one falls and the other still holds, its weakest tile now shown.
+        Campaign two = loadChanged(c -> c.put("objective", defend("PARTY_GATE", 5))
+                .put("spawns", new JSONArray().put(gateAt("ALLY", 20, 4, 3)).put(gateAt("ALLY", 10, 4, 3))));
+        chapter = two.chapters().get(0);
+        engine = new GameEngine(two.loadMap(chapter), GameRules.defaults().maxNeutrals(0), new Random(2));
+        run = new ChapterRun(chapter, engine, new Random(2));
+        join(engine);
+        List<Unit> east = gate(engine).stream().filter(u -> u.getPosition().x() == 20).toList();
+        List<Unit> west = gate(engine).stream().filter(u -> u.getPosition().x() == 10).toList();
+        east.get(1).takeDamage(300, Unit.NEUTRAL);
+        west.get(2).takeDamage(30, Unit.NEUTRAL);
+        play(engine, run, 1);
+        assertEquals("Gatehouse 100 / 400 · 5s to hold", run.progress());
+        east.get(0).takeDamage(10_000, Unit.NEUTRAL);
+        play(engine, run, 1);
+        assertTrue(east.stream().noneMatch(Unit::isAlive), "the east gate falls whole");
+        assertEquals(ChapterRun.Outcome.PLAYING, run.outcome(), "the west gate still stands");
+        assertEquals("Gatehouse 370 / 400 · 5s to hold", run.progress(), "the standing gate's weakest tile");
+        west.get(0).takeDamage(10_000, Unit.NEUTRAL);
+        play(engine, run, 1);
+        assertEquals(ChapterRun.Outcome.LOST, run.outcome(), "both down");
+        assertEquals("Gatehouse has fallen. The chapter begins again.", run.lossReason());
+    }
+
+    // #18, #13: the hold counts from when what's defended first stands, through a save mid-wait or mid-hold
+    @Test
+    void aLateDefenceIsHeldForItsFullSecondsFromArrival() throws Exception {
+        for (String type : List.of("PARTY_GATE", "PARTY_KNIGHT")) {
+            String waiting = type.equals("PARTY_GATE") ? "Gatehouse 0 / 400 · 5s to hold" : "Kestrel 0 / 0 · 5s to hold";
+            JSONObject arrives = type.equals("PARTY_GATE") ? gateAt("ALLY", 20, 4, 3)
+                    : new JSONObject().put("unit", type).put("side", "ALLY").put("stance", "HOLD")
+                            .put("at", new JSONArray().put(new JSONArray().put(15).put(10)));
+            Campaign late = loadChanged(c -> c.put("objective", defend(type, 5)).put("spawns", new JSONArray())
+                    .put("triggers", new JSONArray().put(new JSONObject().put("when", "AT_SECOND").put("seconds", 8)
+                            .put("spawns", new JSONArray().put(arrives)))));
+            Chapter chapter = late.chapters().get(0);
+            for (String save : List.of("none", "mid-wait", "mid-hold")) {
+                GameEngine engine = new GameEngine(late.loadMap(chapter), GameRules.defaults().maxNeutrals(0), new Random(2));
+                ChapterRun run = new ChapterRun(chapter, engine, new Random(2));
+                join(engine);
+                int tps = engine.getRules().ticksPerSecond();
+                while (run.elapsedSeconds() < 3) play(engine, run, 1);
+                assertEquals(waiting, run.progress(), type + ": the full hold shows while waiting");
+                if (save.equals("mid-wait")) {
+                    engine = GameEngine.rebuild(engine.getMap(), engine.getRules(), new Random(2), engine.capture());
+                    run = ChapterRun.rebuild(chapter, engine, new Random(2), run.capture());
+                }
+                while (engine.getUnits().stream().noneMatch(u -> u.getOwnerId() == Unit.ALLY)) play(engine, run, 1);
+                long arrived = engine.getTick();
+                assertEquals(ChapterRun.Outcome.PLAYING, run.outcome(), type + " " + save + ": not won on arrival");
+                if (save.equals("mid-hold")) {
+                    play(engine, run, 2 * tps);
+                    engine = GameEngine.rebuild(engine.getMap(), engine.getRules(), new Random(2), engine.capture());
+                    run = ChapterRun.rebuild(chapter, engine, new Random(2), run.capture());
+                    assertTrue(run.progress().endsWith(" · 3s to hold"), type + " " + save + ": " + run.progress());
+                }
+                while (run.outcome() == ChapterRun.Outcome.PLAYING) play(engine, run, 1);
+                assertEquals(ChapterRun.Outcome.WON, run.outcome(), type + " " + save);
+                assertEquals(arrived + 5L * tps, engine.getTick(), type + " " + save + ": held five seconds from arrival");
+            }
+        }
+    }
+
+    private static JSONObject defend(String type, int seconds) {
+        return new JSONObject().put("kind", "DEFEND").put("unit", type).put("seconds", seconds).put("text", "Hold it");
+    }
+
+    /** A gate {@code tall} tiles down from x, y; wild when {@code side} is null. */
+    private static JSONObject gateAt(String side, int x, int y, int tall) {
+        JSONArray at = new JSONArray();
+        for (int i = 0; i < tall; i++) at.put(new JSONArray().put(x).put(y + i));
+        JSONObject spawn = new JSONObject().put("unit", "PARTY_GATE").put("at", at);
+        if (side != null) spawn.put("side", side).put("stance", "HOLD");
+        return spawn;
     }
 
     // #14
@@ -839,9 +931,10 @@ class ObjectivesTest {
                 .sorted(java.util.Comparator.comparingInt(Unit::getId)).toList();
     }
 
-    /** The standing tiles of the breach chapter's allied gate, lowest id first. */
+    /** The standing tiles of allied gates, lowest id first. */
     private static List<Unit> gate(GameEngine engine) {
-        return engine.getUnits().stream().filter(u -> u.isAlive() && u.getType().name().equals("PARTY_GATE"))
+        return engine.getUnits().stream()
+                .filter(u -> u.isAlive() && u.getOwnerId() == Unit.ALLY && u.getType().name().equals("PARTY_GATE"))
                 .sorted(java.util.Comparator.comparingInt(Unit::getId)).toList();
     }
 
