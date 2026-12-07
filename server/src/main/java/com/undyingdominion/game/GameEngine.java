@@ -1433,6 +1433,11 @@ public class GameEngine {
     }
 
     private void engage(Unit unit, Unit target, boolean chase) {
+        // A wild, ally or rival climber on the wall comes down only for a hostile within its descend (§3 Wall defenders).
+        if (chase && unit.getOwnerId() <= Unit.NEUTRAL && elevation(unit) == Elevation.WALL
+                && unit.getPosition().distanceTo(target.getPosition()) > unit.getType().descendRange) {
+            chase = false;
+        }
         if (inRange(unit, target)) {
             unit.clearPath();
             if (tick >= unit.getAttackReadyTick()) strike(unit, target);
