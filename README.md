@@ -370,7 +370,8 @@ Started in a terminal, the server takes over the window with a live dashboard:
 | `q` | Close the Dominion (asks to confirm) |
 
 `dump` lists the units by side and type, each side by its name: a player's, `wild`, `ally`, or a
-rival team's label from the chapter's `rivals`.
+rival team's label from the chapter's `rivals` (`rival team {n}` for a team the chapter doesn't
+list), and `?` for a unit whose player has left.
 
 The dashboard needs a terminal of at least 94 x 26, or 94 x 27 on a plain start for the Worlds line. When output isn't an interactive terminal (piped,
 a service, a container without `-t`), or with `--plain`, the server runs a plain line console instead,
@@ -699,8 +700,9 @@ The folder holds a `campaign.json` and the map files it names:
   (`count`), `SURVIVE` (`seconds`), `RESCUE` or `DEFEND` (both under **Allies**, below). Every
   objective also takes, optionally:
   - `timeLimitSeconds` (default 0, none): the objective is lost with
-    `Time has run out. The chapter begins again.` that many seconds after it began. The chapter's own
-    `timeLimitSeconds` still applies, and the progress line counts down to whichever comes sooner.
+    `Time has run out. The chapter begins again.` that many seconds after it began (for a `DEFEND`,
+    after its allies first stand on the field: the stage's clock starts again then). The chapter's
+    own `timeLimitSeconds` still applies, and the progress line counts down to whichever comes sooner.
   - `say` (default `[]`): lines spoken when the objective is met and the chain moves on to the next
     one (below). The last objective's are never spoken: the chapter's `victory` is.
   - `KILL_COUNT` only: `unit` (optional) counts only deaths of that type (or of `"A,B"`), and
@@ -731,7 +733,8 @@ The folder holds a `campaign.json` and the map files it names:
   player hears `{label} has fallen.` An ally's `stance` says what it does:
   - `FOLLOW` (the default): keeps within 4 tiles of the nearest living player commander and fights
     beside them.
-  - `HOLD`: guards where it stands. `ROAM`: hunts across the map.
+  - `HOLD`: guards where it stands. `ROAM`: as a wild creature does: fights what comes within its
+    `aggro`, and otherwise wanders a few tiles at a time.
   - `WAIT`: holds its place until a player commander comes within 3 tiles, then follows, and every
     player hears `{label} joins you.`
 
@@ -748,7 +751,9 @@ The folder holds a `campaign.json` and the map files it names:
     weakest tile's hp of one tile's max, since its tiles fall together.
 
   Until one of its allies has been on the field (a trigger may bring them), a `RESCUE` or `DEFEND`
-  is neither met nor lost.
+  is neither met nor lost by its allies, though the stage's and the chapter's time limits still run
+  and can lose it while it waits. When a `DEFEND`'s allies arrive its stage clock starts again, so a
+  stage `timeLimitSeconds` counts from then and ` · {s}s left` goes back up.
 - **Rival teams** fight everyone: the players, their allies, the wild creatures and each other. A
   chapter lists them in `rivals` (default `[]`), each a `label` and an optional `goal`, a creature
   type, e.g. `"rivals": [{"label": "The Grey Lances", "goal": "BARROW_LORD"}]`. A spawn with
