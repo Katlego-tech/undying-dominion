@@ -130,6 +130,41 @@ class SnapshotWriterTest {
         assertEquals(List.of(), warrior.getJSONArray("resist").toList());
     }
 
+    // #26 (structures-and-flight.md §6 Protocol)
+    @Test
+    void unitTypesDescribeMovementAndStructures() throws Exception {
+        Campaign keep = Campaign.load(Path.of(SnapshotWriterTest.class.getResource("/campaigns/keep/campaign.json").toURI()).getParent());
+        com.undyingdominion.game.Roster.builtIn();
+
+        JSONObject types = SnapshotWriter.unitTypes();
+        assertMoves(types, "SKY_WATCHER", "FLIES", "NONE", false);
+        assertMoves(types, "KEEP_WALL_ARCHER", "CLIMBS", "NONE", false);
+        assertMoves(types, "KEEP_GATE", "GROUND", "GATE", true);
+        assertMoves(types, "KEEP_BRAMBLE", "GROUND", "BARRIER", false);
+        assertMoves(types, "SKELETON_WARRIOR", "GROUND", "NONE", false);
+        assertMoves(types, "DAWN_RIDER", "FLIES", "NONE", false);
+        assertEquals("STRUCTURE", types.getJSONObject("KEEP_GATE").getString("look"), "a structure is drawn as one");
+        assertEquals("DEMON", types.getJSONObject("SKY_WATCHER").getString("look"));
+
+        JSONArray obstacles = SnapshotWriter.mapJson(keep.loadMap(keep.chapters().get(0))).getJSONArray("obstacles");
+        boolean rampart = false;
+        for (int i = 0; i < obstacles.length(); i++) {
+            JSONObject o = obstacles.getJSONObject(i);
+            if (o.getString("terrain").equals("RAMPART")) {
+                rampart = true;
+                assertEquals(List.of(32, 0, 33, 5), List.of(o.getInt("x1"), o.getInt("y1"), o.getInt("x2"), o.getInt("y2")));
+            }
+        }
+        assertTrue(rampart, "the map sends its rampart: " + obstacles);
+    }
+
+    private static void assertMoves(JSONObject types, String name, String movement, String structure, boolean blocksSight) {
+        JSONObject type = types.getJSONObject(name);
+        assertEquals(movement, type.getString("movement"), name);
+        assertEquals(structure, type.getString("structure"), name);
+        assertEquals(blocksSight, type.getBoolean("blocksSight"), name);
+    }
+
     @Test
     void intangibleIsShownToEveryone() {
         GameEngine engine = new GameEngine(MAP, GameRules.defaults().maxNeutrals(0), new Random(3));

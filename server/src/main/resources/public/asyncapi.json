@@ -998,8 +998,10 @@
                           "RUINS",
                           "SWAMP",
                           "ABYSS",
-                          "FOREST"
-                        ]
+                          "FOREST",
+                          "RAMPART"
+                        ],
+                        "description": "RAMPART is a wall top: closed to walkers and blocking their sight like RUINS, but a CLIMBS unit stands on it and a FLIES unit crosses it. A client that doesn't know a terrain can draw it as RUINS."
                       }
                     }
                   }
@@ -1109,7 +1111,7 @@
                   },
                   "look": {
                     "type": "string",
-                    "description": "How the client draws it, e.g. BEAST or UNDEAD."
+                    "description": "How the client draws it, e.g. BEAST or UNDEAD; STRUCTURE for a gate or barrier."
                   },
                   "element": {
                     "$ref": "#/components/schemas/element",
@@ -1139,6 +1141,28 @@
                   "controlImmune": {
                     "type": "boolean",
                     "description": "Stuns and charms never land on it."
+                  },
+                  "movement": {
+                    "type": "string",
+                    "enum": [
+                      "GROUND",
+                      "CLIMBS",
+                      "FLIES"
+                    ],
+                    "description": "Where it may stand and path. GROUND: walkable terrain. CLIMBS: walkable terrain and RAMPART, where it stands on the wall. FLIES: any tile on the map, over terrain and structures; melee from another height can't strike it."
+                  },
+                  "structure": {
+                    "type": "string",
+                    "enum": [
+                      "NONE",
+                      "BARRIER",
+                      "GATE"
+                    ],
+                    "description": "NONE for a unit. BARRIER or GATE: a structure that never moves or acts, blocks its tile, and falls with every joined tile of its type and owner. A GATE lets its own side through; a hostile unit whose way runs through either breaks it."
+                  },
+                  "blocksSight": {
+                    "type": "boolean",
+                    "description": "Whether a standing structure blocks sight along the ground. Always false for a unit that isn't a structure."
                   },
                   "skills": {
                     "type": "array",
@@ -1253,6 +1277,9 @@
                   "resist": [],
                   "variants": [],
                   "controlImmune": false,
+                  "movement": "GROUND",
+                  "structure": "NONE",
+                  "blocksSight": false,
                   "skills": []
                 }
               }

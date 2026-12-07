@@ -185,7 +185,10 @@ necromancer walks only in the campaign.
   unless one of their units stands next to it, a commander who sees through stealth is near, or a
   reveal covers it.
 - **No corpses.** Nobody can raise the dead in a free-for-all, so the dead leave nothing behind.
-- Every kit's numbers are in `server/src/main/resources/commanders/roster.json`.
+- Every kit's numbers are in `server/src/main/resources/commanders/roster.json`. A unit there
+  may carry `"movement"` (`GROUND` by default, or `FLIES`): the Dawn Rider flies, so melee on the
+  ground can't strike her. `structure` and `descend` are for campaign creatures only, and the
+  server won't start with `roster.json: {id}.unit: {field} is for campaign creatures`.
 
 In the browser, the join screen lists the 19 by role with a card for each: stats, retinue,
 abilities and passive, each ability described from its own numbers. Press `R`, `F` or `X` to cast;
@@ -495,7 +498,8 @@ or `A save called "crypt" already exists. Save again with force to replace it`.
 The server sends four kinds of message:
 
 - `welcome`, after a successful `join` or `rejoin`: your `playerId`, `name`, `token`, the map,
-  the rules, the stats of every unit type, your `commander`'s kit and the `roster` of kits you may
+  the rules, the stats of every unit type (with its `movement`, `structure` and `blocksSight`, and
+  `look` `STRUCTURE` for a gate or barrier), your `commander`'s kit and the `roster` of kits you may
   pick (empty in a campaign). The `token` is a 22-character secret for `rejoin`.
   It stays the same for as long as you hold your place, and it is sent only to you, so keep it
   private.
@@ -595,7 +599,13 @@ map.height=32
 obstacle.ruins.01=8,5,14,5
 obstacle.swamp.1=10,22,16,27
 obstacle.abyss.1=23,6,24,13
+obstacle.rampart.1=0,20,53,21
 ```
+
+The terrains are `ruins` (blocks movement and sight), `swamp` (slow going), `abyss` (blocks movement,
+not sight), `forest` (blocks sight, not movement) and `rampart`, a wall top: to a walking unit it is
+exactly ruins, but a climbing creature stands on it and sees and shoots out over the wall, and a
+flying unit crosses it like any tile. A client that doesn't know a terrain draws it as ruins.
 
 ## Campaigns
 
@@ -698,7 +708,40 @@ The folder holds a `campaign.json` and the map files it names:
   taught again from the campaign and the triggers it had fired.
 - **Spawns** are scattered across an `area` (kept clear of the start) or placed `at` exact tiles.
   Loading fails on a creature placed inside a wall, a `level` outside 1 to 10, or an `unlock`
-  that names nothing locked, so mistakes surface before anyone plays.
+  that names nothing locked, so mistakes surface before anyone plays. "Inside a wall" goes by how
+  the creature moves: a flyer may be placed anywhere on the map, a climber on a rampart too.
+- **Flyers and wall defenders.** `movement` is `GROUND` (the default), `CLIMBS` or `FLIES`. A
+  flyer crosses any tile (ruins, abyss, forest, rampart, a structure) at one tile per move, springs
+  no trap, sees over everything and is seen over anything within vision. A climber walks the ground
+  and stands on `rampart` tiles; up there it is on the wall. Melee (`range` 1 or less) only strikes
+  a target at its own height, ground, wall or air, unless the striker flies; ranged units, area
+  abilities and explosions reach every height. Where an attack order includes melee units that
+  can't reach the target, they keep what they were doing and you're told
+  `Your melee units can't reach the {label}.`; a range-1 ability says
+  `{ability label} can't reach the {label}.` and spends nothing. A climber's `descend` (0 or more,
+  default 0, never) is how close a hostile must come before it leaves the wall to chase; further
+  off it holds the wall and shoots. A flyer killed over the abyss or the battlements leaves its
+  corpse on the nearest walkable tile within 2, or none.
+- **Structures.** `"structure": "BARRIER"` or `"GATE"` makes a creature a gate or wall that never
+  moves or acts, blocks its tile, takes no status, heal or shield, and leaves no corpse. Its
+  `damage` defaults to 0, and `soul` and `xp` to 0, `raise` is -1 and `look` defaults to
+  `STRUCTURE`. `blocksSight` (default `true`) says whether it blocks sight along the ground while it
+  stands. Place one creature per tile with `at`; a joined run of the same type and owner falls
+  together when any tile of it reaches 0 hp. A gate lets its own side (`side`, as for allies)
+  through; a hostile unit whose way runs through a structure walks round if that's less than 10
+  tiles longer, and otherwise breaks it down. Nothing strikes a structure by itself: an attack
+  order, a unit whose way it blocks, or an area effect does. Structures don't count as creatures
+  for `CLEAR_ALL` or `KILL_COUNT`; `TYPE_CLEARED` fires when the gate falls. e.g.
+  `"OAK_GATE": {"label": "Oak Gate", "hp": 2400, "structure": "GATE"}`,
+  `"WATCH_ARCHER": {"label": "Watch Archer", "hp": 120, "damage": 12, "range": 7, "movement": "CLIMBS", "descend": 8}`.
+  A mistake stops the campaign loading:
+  `campaign.json: creature {NAME}: a structure doesn't strike` (a non-zero `damage`),
+  `campaign.json: creature {NAME}: descend is for climbers`,
+  `campaign.json: creature {NAME}: descend must be 0 or more`,
+  `campaign.json: creature {NAME}: blocksSight is for structures`,
+  `campaign.json: creature {NAME}: unknown movement {value}` (or `unknown structure {value}`), and
+  `{chapter id}: {TYPE} placed on an unwalkable tile {x},{y}` for a creature placed where it can't
+  stand.
 
 ## Saving
 

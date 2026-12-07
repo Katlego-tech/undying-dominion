@@ -154,6 +154,32 @@ class ProtocolSpecTest {
         assertTrue(undocumented.isEmpty(), "sent by the server but not in asyncapi.json: " + undocumented);
     }
 
+    // #26 (structures-and-flight.md §6 Protocol): a keep's rampart, gates and flyers, as a bot reads them.
+    @Test
+    void aKeepsRampartStructuresAndFlyersAreDocumented() throws Exception {
+        Path keep = Path.of(getClass().getResource("/campaigns/keep/campaign.json").toURI()).getParent();
+        dominion = Dominion.raise(ServerOptions.parse(new String[] {
+                "-p", "0", "--db", db(), "--seed", "4", "--campaign", keep.toString()}));
+        TestSocket player = socket(example("join"));
+        JSONObject welcome = player.awaitType("welcome");
+        assertTrue(welcome.getJSONObject("map").getJSONArray("obstacles").toString().contains("\"RAMPART\""));
+        JSONObject gate = welcome.getJSONObject("unitTypes").getJSONObject("KEEP_GATE");
+        assertEquals("GATE", gate.getString("structure"));
+        assertEquals("STRUCTURE", gate.getString("look"));
+        assertEquals("FLIES", welcome.getJSONObject("unitTypes").getJSONObject("SKY_WATCHER").getString("movement"));
+        player.awaitState(m -> m.has("story"));
+        player.collect(300);
+
+        checkAll(player.history());
+        assertTrue(undocumented.isEmpty(), "sent by the server but not in asyncapi.json: " + undocumented);
+        JSONObject unitType = messages.getJSONObject("welcome").getJSONObject("payload").getJSONObject("properties")
+                .getJSONObject("unitTypes").getJSONObject("additionalProperties").getJSONObject("properties");
+        for (String field : List.of("movement", "structure", "blocksSight")) {
+            assertTrue(unitType.getJSONObject(field).has("description"), "unitTypes." + field + " says what it means");
+        }
+        assertTrue(unitType.getJSONObject("look").getString("description").contains("STRUCTURE"));
+    }
+
     @Test
     void pickupsAreDocumented() throws Exception {
         Path dunes = Path.of(getClass().getResource("/campaigns/dunes/campaign.json").toURI()).getParent();

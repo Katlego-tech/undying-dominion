@@ -6,6 +6,9 @@ import com.undyingdominion.TestSocket;
 import com.undyingdominion.game.Command;
 import com.undyingdominion.game.GameEngine;
 import com.undyingdominion.game.GameRules;
+import com.undyingdominion.game.Unit;
+import com.undyingdominion.game.UnitType;
+import com.undyingdominion.world.Position;
 import com.undyingdominion.story.Campaign;
 import com.undyingdominion.story.ChapterRun;
 import com.undyingdominion.story.KitFixture;
@@ -425,6 +428,105 @@ class SaveGameAcceptanceTest {
         IllegalArgumentException refused = assertThrows(IllegalArgumentException.class,
                 () -> ServerOptions.parse(new String[] {"--resume", "crypt", "--campaign", campaign.toString()}));
         assertEquals("--resume takes its world from the save; drop --campaign and --map", refused.getMessage());
+    }
+
+    // #24 (structures-and-flight.md §10): a keep saved mid-siege resumes with the same layers, cover and routes.
+    @Test
+    void aKeepResumesWithItsGatesAndFlyers() throws Exception {
+        Path source = Path.of(getClass().getResource("/campaigns/keep/campaign.json").toURI()).getParent();
+        Path keep = dir.resolve("keep");
+        Files.createDirectories(keep.resolve("maps"));
+        Files.copy(source.resolve("campaign.json"), keep.resolve("campaign.json"));
+        Files.copy(source.resolve("maps/keep.properties"), keep.resolve("maps/keep.properties"));
+        dominion = raise("-p", "0", "--campaign", keep.toString(), "--db", db, "--seed", "4");
+        TestSocket vesper = join("Vesper");
+        int playerId = vesper.await("the welcome", m -> m.getString("type").equals("welcome")).getInt("playerId");
+        vesper.await("the chapter running", m -> isState(m) && m.has("story"));
+
+        // The siege: a gate tile already struck, Vesper's flyer taking off over the gate, a climber on the rampart,
+        // and a hound whose way east runs through the gate.
+        onLoop(() -> {
+            GameEngine engine = dominion.engine();
+            Unit gate = engine.getUnits().stream().filter(u -> u.getType().name().equals("KEEP_GATE")).findFirst().orElseThrow();
+            gate.takeDamage(150, playerId);
+            engine.spawn(UnitType.valueOf("SKY_WATCHER"), playerId, new Position(30, 9)).orderMove(new Position(16, 2), false);
+            engine.spawn(UnitType.valueOf("KEEP_WALL_WARDEN"), playerId, new Position(33, 0));
+            engine.spawn(UnitType.valueOf("KEEP_HOUND"), playerId, new Position(28, 10)).orderMove(new Position(34, 10), false);
+            // A ground archer and a wild hound either side of the gate: the gate's cover is all that keeps them apart.
+            engine.spawn(UnitType.valueOf("KEEP_WALL_WARDEN"), playerId, new Position(26, 9));
+            engine.spawn(UnitType.valueOf("KEEP_HOUND"), Unit.NEUTRAL, new Position(33, 9));
+        });
+        long from = vesper.await("the siege under way", m -> isState(m) && m.getJSONArray("units").length() > 0).getLong("tick");
+        vesper.await("two seconds of siege", m -> isState(m) && m.getLong("tick") >= from + 20);
+        vesper.send("{\"command\":\"pause\"}");
+        vesper.await("the world paused", m -> isState(m) && m.has("paused"));
+        vesper.send("{\"command\":\"save\",\"name\":\"siege\"}");
+        vesper.awaitNotice("Saved \"siege\": chapter 1, The Keep.");
+
+        List<String> before = new ArrayList<>(), played = new ArrayList<>();
+        onLoop(() -> {
+            before.addAll(layersAndCover(dominion.engine(), playerId));
+            played.addAll(playOn(dominion.engine()));
+        });
+        assertTrue(before.stream().anyMatch(l -> l.contains("KEEP_GATE") && l.contains("hp=250")), "the struck gate tile is in the save");
+
+        vesper.abort();
+        dominion.close();
+        dominion = raise("-p", "0", "--resume", "siege", "--db", db);
+        TestSocket someone = join("Someone");
+        someone.awaitNotice("Resumed \"siege\": chapter 1, The Keep. You are Vesper. Press P to carry on.");
+
+        List<String> after = new ArrayList<>(), replayed = new ArrayList<>();
+        onLoop(() -> {
+            after.addAll(layersAndCover(dominion.engine(), playerId));
+            replayed.addAll(playOn(dominion.engine()));
+        });
+        assertEquals(before, after, "the same units, layers and cover");
+        assertEquals(played, replayed, "and the same routes from there");
+    }
+
+    /** Every unit, then each tile: who may stand there on the ground, on the wall and in the air, and whether Vesper sees it. */
+    private static List<String> layersAndCover(GameEngine engine, int playerId) {
+        List<String> out = new ArrayList<>(units(engine));
+        UnitType flyer = UnitType.valueOf("SKY_WATCHER"), walker = UnitType.valueOf("KEEP_HOUND"),
+                climber = UnitType.valueOf("KEEP_WALL_WARDEN");
+        com.undyingdominion.game.Visibility sight = engine.sightOf(engine.getPlayer(playerId));
+        for (int y = 0; y < engine.getMap().getHeight(); y++) {
+            StringBuilder row = new StringBuilder();
+            for (int x = 0; x < engine.getMap().getWidth(); x++) {
+                Position p = new Position(x, y);
+                row.append(engine.canStand(walker, p) ? 'g' : '.').append(engine.canStand(climber, p) ? 'c' : '.')
+                        .append(engine.canStand(flyer, p) ? 'a' : '.').append(sight.sees(p) ? 's' : '.').append(' ');
+            }
+            out.add(row.toString());
+        }
+        return out;
+    }
+
+    /** Eight seconds more of the world, then where everything is. */
+    private static List<String> playOn(GameEngine engine) {
+        for (int i = 0; i < 80; i++) engine.tick();
+        return units(engine);
+    }
+
+    private static List<String> units(GameEngine engine) {
+        return engine.getUnits().stream().sorted(java.util.Comparator.comparingInt(Unit::getId))
+                .map(u -> u.getId() + " " + u.getType().name() + " owner=" + u.getOwnerId() + " at=" + u.getPosition()
+                        + " hp=" + u.getHp() + " alive=" + u.isAlive() + " order=" + u.getOrder())
+                .toList();
+    }
+
+    private void onLoop(Runnable work) throws Exception {
+        java.util.concurrent.CompletableFuture<Void> done = new java.util.concurrent.CompletableFuture<>();
+        dominion.server().runOnLoop(() -> {
+            try {
+                work.run();
+                done.complete(null);
+            } catch (RuntimeException | AssertionError e) {
+                done.completeExceptionally(e);
+            }
+        });
+        done.get(8, java.util.concurrent.TimeUnit.SECONDS);
     }
 
     // ------------------------------------------------------------------ helpers
