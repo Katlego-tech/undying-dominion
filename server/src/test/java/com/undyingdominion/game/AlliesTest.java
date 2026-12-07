@@ -577,18 +577,66 @@ class AlliesTest {
         aRivalStillFightsWhatIsInItsAggroFirst();
         setUp();
         itAimsOnATwentyTickBeat();
+        engine = new GameEngine(new GameMap(30, 30, List.of(
+                new Obstacle(13, 13, 17, 13, Terrain.ABYSS), new Obstacle(13, 17, 17, 17, Terrain.ABYSS),
+                new Obstacle(13, 14, 13, 16, Terrain.ABYSS), new Obstacle(17, 14, 17, 16, Terrain.ABYSS))),
+                GameRules.defaults().maxNeutrals(0).soulRegenPerSecond(0).corpses(true), new Random(7));
+        aFoeItCannotReachDoesNotStopTheMarch();
     }
 
-    /** An idle rival with its goal in the world waits for the beat, then attack-moves to the goal's tile. */
+    /**
+     * A foe it can see but has no way to (ringed by the rift) is let go, and the march goes on round it.
+     * Only a rival lets go: the wild and the allies keep today's rule.
+     */
+    private void aFoeItCannotReachDoesNotStopTheMarch() {
+        Unit lord = engine.spawn(UnitType.valueOf("PARTY_LORD"), Unit.NEUTRAL, new Position(2, 15));
+        Unit islander = engine.spawn(PREY, Unit.NEUTRAL, new Position(15, 15));
+        Unit beyond = engine.spawn(PREY, Unit.NEUTRAL, new Position(9, 14));  // past the ring, on its way
+        Unit rival = engine.spawn(knight, Unit.rivalOwner(0), new Position(27, 15), Unit.Stance.RIVAL, "PARTY_LORD");
+        boolean struck = false;
+        for (int i = 0; i < 800 && !struck; i++) {
+            engine.tick();
+            struck = engine.getEvents().stream()
+                    .anyMatch(e -> e.kind() == GameEvent.Kind.ATTACK && e.a() == rival.getId() && e.b() == lord.getId());
+        }
+        assertTrue(struck, "past the ringed foe, it reaches the lord: " + rival.getPosition());
+        assertEquals(PREY.maxHp, islander.getHp(), "the foe on the island is out of its reach");
+        assertTrue(beyond.getHp() < PREY.maxHp, "and past it the march fights again on the way");
+    }
+
+    /**
+     * Ticks until the next unit spawned is one tick past its beat: its beat is {@code (tick + id) % 20 == 0}.
+     * A post in the far corner takes an id first, so the next one is known.
+     */
+    private void alignToTheNextUnitsBeat() {
+        Unit marker = engine.spawn(POST, Unit.ALLY, new Position(29, 29));
+        int next = marker.getId() + 1;
+        while ((engine.getTick() + next) % GameEngine.MARCH_TICKS != 1) engine.tick();
+    }
+
+    /**
+     * An idle rival with its goal in the world waits for its beat, then attack-moves to the goal's tile. The
+     * beat is staggered by id, so two rivals don't search on one tick.
+     */
     private void itAimsOnATwentyTickBeat() {
         Unit lord = engine.spawn(UnitType.valueOf("PARTY_LORD"), Unit.NEUTRAL, new Position(25, 15));
-        while (engine.getTick() % GameEngine.MARCH_TICKS != 1) engine.tick();
+        alignToTheNextUnitsBeat();
         Unit rival = engine.spawn(knight, Unit.rivalOwner(0), new Position(5, 15), Unit.Stance.RIVAL, "PARTY_LORD");
-        pass(GameEngine.MARCH_TICKS - 2);
+        Unit next = engine.spawn(knight, Unit.rivalOwner(0), new Position(5, 20), Unit.Stance.RIVAL, "PARTY_LORD");
+        long[] aimed = {-1, -1};
+        for (int i = 0; i < GameEngine.MARCH_TICKS - 2; i++) {
+            engine.tick();
+            if (aimed[1] < 0 && next.getOrder() == Unit.Order.ATTACK_MOVE) aimed[1] = engine.getTick();
+        }
         assertEquals(Unit.Order.IDLE, rival.getOrder(), "between beats it waits");
         assertEquals(new Position(5, 15), rival.getPosition());
-        pass(2);
+        for (int i = 0; i < 2; i++) {
+            engine.tick();
+            if (aimed[0] < 0 && rival.getOrder() == Unit.Order.ATTACK_MOVE) aimed[0] = engine.getTick();
+            if (aimed[1] < 0 && next.getOrder() == Unit.Order.ATTACK_MOVE) aimed[1] = engine.getTick();
+        }
         assertEquals(Unit.Order.ATTACK_MOVE, rival.getOrder(), "on the beat it attack-moves");
+        assertEquals(aimed[0] - 1, aimed[1], "the next id's beat is a tick sooner: the beats are staggered");
         pass(GameEngine.MARCH_TICKS * 2);
         assertTrue(rival.getPosition().x() > 5, "toward the lord: " + rival.getPosition());
         assertTrue(lord.isAlive());
@@ -624,7 +672,7 @@ class AlliesTest {
     private void aRivalStillFightsWhatIsInItsAggroFirst() {
         UnitType lord = UnitType.valueOf("PARTY_LORD");
         engine.spawn(lord, Unit.NEUTRAL, new Position(27, 15));
-        while (engine.getTick() % GameEngine.MARCH_TICKS != 1) engine.tick();
+        alignToTheNextUnitsBeat();
         Unit rival = engine.spawn(knight, Unit.rivalOwner(0), new Position(5, 15), Unit.Stance.RIVAL, "PARTY_LORD");
         Unit straw = engine.spawn(PREY, Unit.NEUTRAL, new Position(5, 17));  // behind it, in its aggro
         pass(GameEngine.MARCH_TICKS - 4);
