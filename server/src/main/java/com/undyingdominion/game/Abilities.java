@@ -1,7 +1,9 @@
 package com.undyingdominion.game;
 
+import com.undyingdominion.world.Elevation;
 import com.undyingdominion.world.Movement;
 import com.undyingdominion.world.Position;
+import com.undyingdominion.world.Terrain;
 
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -341,9 +343,12 @@ final class Abilities {
             int dy = Integer.signum(unit.getPosition().y() - caster.getPosition().y());
             if (dx == 0 && dy == 0) return;
             Position to = unit.getPosition();
+            // A climber on the wall is pushed along it or stops: never off it (structures-and-flight.md §4).
+            boolean onWall = engine.elevation(unit) == Elevation.WALL;
             for (int i = 0; i < tiles; i++) {
                 Position next = to.offset(dx, dy);
                 if (!engine.isFree(next, unit.getType())) break;
+                if (onWall && engine.getMap().terrainAt(next) != Terrain.RAMPART) break;
                 to = next;
             }
             if (to.equals(unit.getPosition())) return;

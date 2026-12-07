@@ -7,6 +7,7 @@ import com.undyingdominion.world.GameMap;
 import com.undyingdominion.world.Movement;
 import com.undyingdominion.world.Pathfinder;
 import com.undyingdominion.world.Position;
+import com.undyingdominion.world.Terrain;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -1221,7 +1222,10 @@ public class GameEngine {
             unit.setPost(post);
         }
         if (defend(unit, target, post)) return;
-        if (unit.getPosition().distanceTo(post) > 1 && !stepToward(unit, post, false)) {
+        // A climber posted on the wall walks back until it's on the rampart again, not on the ground beside it.
+        boolean offItsWall = map.terrainAt(post) == Terrain.RAMPART && unit.getType().movement == Movement.CLIMBS
+                && map.terrainAt(unit.getPosition()) != Terrain.RAMPART;
+        if ((unit.getPosition().distanceTo(post) > 1 || offItsWall) && !stepToward(unit, post, false)) {
             unit.setPost(unit.getPosition());  // the way back is gone: guard here instead
         }
     }
@@ -1423,7 +1427,7 @@ public class GameEngine {
             int distance = unit.getPosition().distanceTo(other.getPosition());
             if (distance > aggro || distance >= bestDistance) continue;
             if (post != null && post.distanceTo(other.getPosition()) > aggro) continue;
-            if (!canReach(unit, other) || !lineOfSight(unit, other)) continue;
+            if (!(canReach(unit, other) || descendsTo(unit, other)) || !lineOfSight(unit, other)) continue;
             if (!senses(unit, other)) continue;
             best = other;
             bestDistance = distance;
@@ -1434,8 +1438,7 @@ public class GameEngine {
 
     private void engage(Unit unit, Unit target, boolean chase) {
         // A wild, ally or rival climber on the wall comes down only for a hostile within its descend (§3 Wall defenders).
-        if (chase && unit.getOwnerId() <= Unit.NEUTRAL && elevation(unit) == Elevation.WALL
-                && unit.getPosition().distanceTo(target.getPosition()) > unit.getType().descendRange) {
+        if (chase && heldOnWall(unit) && unit.getPosition().distanceTo(target.getPosition()) > unit.getType().descendRange) {
             chase = false;
         }
         if (inRange(unit, target)) {
@@ -1506,7 +1509,8 @@ public class GameEngine {
         unit.setNextWanderTick(tick + 50 + random.nextInt(100));
         Position here = unit.getPosition();
         Position spot = here.offset(random.nextInt(9) - 4, random.nextInt(9) - 4);
-        // On walkable ground only, a flyer too, so the wild never drift over the rift.
+        // On walkable ground only, a flyer too, so the wild never drift over the rift. A defender held on the
+        // wall routes along the rampart only (stepToward), so a spot below it gets no nearer than the wall's edge.
         if (map.inBounds(spot) && map.isWalkable(spot) && !taken(unit.getType(), spot)) {
             unit.orderMove(spot, true);
         }
@@ -1531,10 +1535,13 @@ public class GameEngine {
             return trap != null && (trap.ownerId() == unit.getOwnerId() || sides.friendly(trap.ownerId(), unit.allegiance()));
         };
 
+        // A defender held on the wall routes along the rampart only; only a chase (engage, within its descend) takes it down.
+        Predicate<Position> closed = !chasing && heldOnWall(unit)
+                ? closedTo(unit).or(p -> map.terrainAt(p) != Terrain.RAMPART) : closedTo(unit);
         boolean goalMoved = !goal.equals(unit.getPathGoal());
         boolean due = tick - unit.getPathComputedTick() >= 3;
         if (unit.path().isEmpty() ? (goalMoved || due) : (goalMoved && due)) {
-            unit.setPath(pathfinder.findPath(unit.getPosition(), goal, ownTrap, type.movement, breach(unit), closedTo(unit)), goal, tick);
+            unit.setPath(pathfinder.findPath(unit.getPosition(), goal, ownTrap, type.movement, breach(unit), closed), goal, tick);
         }
         Position next = unit.path().peekFirst();
         if (next == null) return false;
@@ -1557,7 +1564,7 @@ public class GameEngine {
             List<Position> detour = pathfinder.findPath(unit.getPosition(), goal, p -> {
                 Unit other = layer.get(p);
                 return (other != null && other != unit) || ownTrap.test(p);
-            }, type.movement, breach(unit), closedTo(unit));
+            }, type.movement, breach(unit), closed);
             unit.setPath(detour, goal, tick);
             return !detour.isEmpty() || chasing;
         }
@@ -1650,6 +1657,23 @@ public class GameEngine {
         if (!attacker.getType().isMelee()) return true;
         Elevation from = elevation(attacker);
         return from == Elevation.AIR || from == elevation(target);
+    }
+
+    /**
+     * Whether a wild, ally or rival unit is held on the wall (structures-and-flight.md §3 "Wall defenders"):
+     * a climber on a rampart leaves it only to chase a hostile within its descend.
+     */
+    private boolean heldOnWall(Unit unit) {
+        return unit.getOwnerId() <= Unit.NEUTRAL && elevation(unit) == Elevation.WALL;
+    }
+
+    /**
+     * Whether a unit on the wall that can't reach a ground target from there would come down to it: it's within
+     * the unit's descend, so it reaches it once down. Only a climber with a descend; never anything in the air.
+     */
+    private boolean descendsTo(Unit unit, Unit target) {
+        return elevation(unit) == Elevation.WALL && elevation(target) == Elevation.GROUND
+                && unit.getPosition().distanceTo(target.getPosition()) <= unit.getType().descendRange;
     }
 
     /** Line of sight between two units, at the higher of their elevations, through the world's cover. */

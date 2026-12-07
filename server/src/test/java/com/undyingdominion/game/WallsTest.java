@@ -27,6 +27,10 @@ class WallsTest {
     private static final UnitType DUMMY = UnitType.register(UnitType.builder("WALLS_TEST_DUMMY", "Straw Dummy")
             .stats(40, 0, 0, 10, 4).senses(0, 4).stationary(true).build());
 
+    /** A melee climber that comes down for a hostile within 8. */
+    private static final UnitType BRAWLER = UnitType.register(UnitType.builder("WALLS_TEST_BRAWLER", "Wall Brawler")
+            .stats(300, 15, 1, 10, 4).senses(9, 9).movement(com.undyingdominion.world.Movement.CLIMBS).descendRange(8).build());
+
     private static GameMap keep;
     private static UnitType archer;
     private static UnitType warden;
@@ -166,8 +170,100 @@ class WallsTest {
         assertTrue(defender.getHp() < warden.maxHp);
     }
 
+    @Test
+    void aWildDefenderNeverWandersOffTheWall() {
+        // No hostile anywhere: nothing lures it, so nothing takes it off the rampart, over several seeds.
+        for (int seed = 1; seed <= 6; seed++) {
+            engine = new GameEngine(keep, GameRules.defaults().maxNeutrals(0).soulRegenPerSecond(0), new Random(seed));
+            Unit idle = engine.spawn(warden, Unit.NEUTRAL, new Position(33, 2));
+            Unit lured = engine.spawn(archer, Unit.NEUTRAL, new Position(32, 4));
+            for (int i = 0; i < 400; i++) {
+                engine.tick();
+                assertTrue(onWall(idle), "seed " + seed + ": descend 0 stays on the wall: " + idle.getPosition());
+                assertTrue(onWall(lured), "seed " + seed + ": with nothing to chase, so does descend 8: " + lured.getPosition());
+            }
+        }
+    }
+
+    @Test
+    void anAllyOnTheWallDoesNotFollowOrRoamOffIt() {
+        joinId();  // a leader far off in the start corner
+        Unit follower = engine.spawn(warden, Unit.ALLY, new Position(33, 2));
+        for (int i = 0; i < 200; i++) {
+            engine.tick();
+            assertTrue(onWall(follower), "FOLLOW keeps to the wall: " + follower.getPosition());
+        }
+        for (int seed = 1; seed <= 4; seed++) {
+            engine = new GameEngine(keep, GameRules.defaults().maxNeutrals(0).soulRegenPerSecond(0), new Random(seed));
+            Unit roamer = engine.spawn(warden, Unit.ALLY, new Position(33, 2));
+            roamer.setStance(Unit.Stance.ROAM);
+            for (int i = 0; i < 400; i++) {
+                engine.tick();
+                assertTrue(onWall(roamer), "seed " + seed + ": ROAM keeps to the wall: " + roamer.getPosition());
+            }
+        }
+    }
+
+    @Test
+    void aMeleeDefenderComesDownForAGroundHostile() {
+        Unit brawler = engine.spawn(BRAWLER, Unit.ALLY, new Position(33, 2));
+        brawler.setStance(Unit.Stance.HOLD);
+        Unit foe = engine.spawn(DUMMY, Unit.NEUTRAL, new Position(33, 7));
+        List<GameEvent> blows = new java.util.ArrayList<>();
+        for (int i = 0; i < 60 && blows.isEmpty(); i++) {
+            engine.tick();
+            engine.getEvents().stream().filter(e -> e.kind() == GameEvent.Kind.ATTACK && e.a() == brawler.getId()).forEach(blows::add);
+        }
+        assertFalse(onWall(brawler), "it came down: " + brawler.getPosition());
+        assertFalse(blows.isEmpty(), "and strikes the hostile it reaches once down");
+        assertTrue(foe.getHp() < DUMMY.maxHp);
+    }
+
+    @Test
+    void anAllyDefenderEndsBackOnTheWall() {
+        Position post = new Position(33, 2);
+        Unit defender = engine.spawn(archer, Unit.ALLY, post);
+        defender.setStance(Unit.Stance.HOLD);
+        engine.tick();
+        Unit lure = engine.spawn(DUMMY, Unit.NEUTRAL, new Position(38, 2));  // from the east, past its range of 3
+        boolean cameDown = false;
+        for (int i = 0; i < 80 && lure.isAlive(); i++) {
+            engine.tick();
+            cameDown |= !onWall(defender);
+        }
+        assertTrue(cameDown);
+        assertFalse(lure.isAlive());
+        for (int i = 0; i < 120; i++) engine.tick();
+        assertTrue(onWall(defender) && defender.getPosition().distanceTo(post) <= 1,
+                "back on the rampart by its post, not on the ground beside it: " + defender.getPosition());
+    }
+
+    @Test
+    void aPushDoesNotThrowADefenderOffTheWall() {
+        Player pyre = join("Pyre", "WARD_MAGE");
+        Unit mage = engine.commanderOf(pyre);
+        engine.place(mage, new Position(31, 2));
+        Unit defender = engine.spawn(warden, Unit.NEUTRAL, new Position(32, 2));
+        pyre.setSoul(100);
+        engine.submit(new Command.Cast(pyre.getId(), "fire-ring", null, null));
+        engine.tick();
+        assertTrue(defender.getHp() < warden.maxHp, "the ring reached it");
+        assertTrue(onWall(defender), "pushed along the wall or stopped, never off it: " + defender.getPosition());
+    }
+
     private boolean onWall(Unit unit) {
         return keep.terrainAt(unit.getPosition()) == Terrain.RAMPART;
+    }
+
+    /** Joins a player as a roster commander in the start corner. */
+    private Player join(String name, String commander) {
+        engine.setStartArea(1, 17, 2, 18);
+        int id = engine.allocatePlayerId();
+        engine.submit(new Command.Join(id, name, Roster.builtIn().get(commander)));
+        engine.tick();
+        Player player = engine.getPlayer(id);
+        player.takeNotices();
+        return player;
     }
 
     /** Joins a player as the shipped necromancer in the start corner, far from the wall, and returns its id. */
