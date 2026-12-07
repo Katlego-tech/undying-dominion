@@ -28,6 +28,14 @@ class StructuresTest {
     private static final UnitType POST = UnitType.register(UnitType.builder("STRUCTURES_TEST_POST", "Training Post")
             .stats(500, 0, 0, 10, 4).senses(0, 4).stationary(true).build());
 
+    /** A ground unit that walks but never strikes. */
+    private static final UnitType QUIET = UnitType.register(UnitType.builder("STRUCTURES_TEST_QUIET", "Quiet Walker")
+            .stats(500, 0, 0, 10, 4).senses(0, 4).build());
+
+    /** A melee unit that climbs ramparts. */
+    private static final UnitType CLIMBER = UnitType.register(UnitType.builder("STRUCTURES_TEST_CLIMBER", "Wall Brawler")
+            .stats(500, 9, 1, 10, 4).senses(0, 4).movement(com.undyingdominion.world.Movement.CLIMBS).build());
+
     private static GameMap keep;
     private static UnitType gate;
     private static UnitType bramble;
@@ -168,6 +176,119 @@ class StructuresTest {
         assertTrue(player.takeNotices().stream().noneMatch(n -> n.contains("can't reach")));
     }
 
+    // #12
+    @Test
+    void theWayThroughAGateIsBrokenOpen() {
+        int id = joinId();
+        Position from = new Position(32, 10), goal = new Position(37, 10);
+
+        // Round through a gap 9 tiles longer (under the breach cost of 10): it walks round and never strikes the gate.
+        List<Unit> gapped = wall(gate, Unit.NEUTRAL, 34, 16);
+        Unit walker = engine.spawn(UnitType.SKELETON_WARRIOR, id, from);
+        engine.submit(new Command.Move(id, List.of(walker.getId()), goal, false));
+        List<GameEvent> blows = marchUntil(walker, goal, 80);
+        assertEquals(goal, walker.getPosition(), "it gets there");
+        assertTrue(blows.isEmpty(), "round, not through: " + blows);
+        assertTrue(gapped.stream().allMatch(t -> t.getHp() == gate.maxHp));
+
+        // Round through a gap 11 tiles longer: it walks to the gate, strikes it and keeps its order.
+        setUp();
+        id = joinId();
+        List<Unit> whole = wall(gate, Unit.NEUTRAL, 34, 17);
+        Unit breaker = engine.spawn(UnitType.SKELETON_WARRIOR, id, from);
+        engine.submit(new Command.Move(id, List.of(breaker.getId()), goal, false));
+        blows = marchUntil(breaker, goal, 40);
+        assertFalse(blows.isEmpty(), "it strikes the gate in its way");
+        assertTrue(blows.stream().allMatch(e -> e.a() == breaker.getId()));
+        assertEquals(33, breaker.getPosition().x(), "from beside it");
+        assertEquals(Unit.Order.MOVE, breaker.getOrder(), "and keeps its order");
+
+        // While it strikes it keeps its route: no new search each tick.
+        long planned = breaker.getPathComputedTick();
+        List<GameEvent> more = marchUntil(breaker, goal, 30);
+        assertTrue(more.size() >= 2, "it goes on striking: " + more);
+        assertEquals(planned, breaker.getPathComputedTick(), "the route isn't searched again while it strikes");
+
+        // Once the gate falls, the gap is plain ground and it walks on to its goal.
+        Unit struck = engine.getUnit(blows.get(0).b());
+        struck.takeDamage(struck.getHp() - 1, Unit.NEUTRAL);
+        marchUntil(breaker, goal, 80);
+        assertTrue(whole.stream().filter(t -> t.getPosition().y() < 17).noneMatch(Unit::isAlive), "the run it struck fell");
+        assertTrue(whole.stream().filter(t -> t.getPosition().y() > 17).allMatch(Unit::isAlive), "the run past the gap stands");
+        assertEquals(goal, breaker.getPosition());
+    }
+
+    @Test
+    void theBreachCostIsTheRules() {
+        // With a breach cost of 2, a way round three tiles longer is dearer than breaking through.
+        engine = new GameEngine(keep, GameRules.defaults().maxNeutrals(0).soulRegenPerSecond(0).breachCost(2),
+                new Random(3));
+        int id = joinId();
+        wall(gate, Unit.NEUTRAL, 34, 14);
+        Unit walker = engine.spawn(UnitType.SKELETON_WARRIOR, id, new Position(32, 10));
+        engine.submit(new Command.Move(id, List.of(walker.getId()), new Position(37, 10), false));
+        assertFalse(marchUntil(walker, new Position(37, 10), 40).isEmpty(), "it breaks through");
+        assertEquals(10, GameRules.defaults().breachCost());
+    }
+
+    @Test
+    void aUnitBreaksOnlyWhatItCanReach() {
+        // A melee climber on the rampart can't reach a gate on the ground, so the gate is closed to its route.
+        int id = joinId();
+        List<Unit> tiles = wall(gate, Unit.NEUTRAL, 34, -1);
+        Unit climber = engine.spawn(CLIMBER, id, new Position(33, 3));
+        engine.submit(new Command.Move(id, List.of(climber.getId()), new Position(37, 3), false));
+        List<GameEvent> blows = marchUntil(climber, new Position(37, 3), 100);
+        assertTrue(blows.isEmpty(), "it never strikes: " + blows);
+        assertEquals(Unit.Order.IDLE, climber.getOrder(), "it gives up, as at a wall, instead of hanging on the order");
+        assertTrue(tiles.stream().allMatch(t -> t.getHp() == gate.maxHp));
+    }
+
+    // #13
+    @Test
+    void aGateLetsItsOwnSideThrough() {
+        int id = joinId();
+        Position goal = new Position(37, 10);
+        List<Unit> own = wall(gate, id, 34, -1);
+        Unit warrior = engine.spawn(UnitType.SKELETON_WARRIOR, id, new Position(32, 10));
+        engine.submit(new Command.Move(id, List.of(warrior.getId()), goal, false));
+        assertTrue(marchUntil(warrior, goal, 40).isEmpty(), "never strikes its own gate");
+        assertEquals(goal, warrior.getPosition(), "it walks straight through");
+        assertTrue(own.stream().allMatch(t -> t.getHp() == gate.maxHp));
+
+        // A hostile gate is closed to the route of a unit that can't strike it: it walks the long way round.
+        setUp();
+        id = joinId();
+        wall(gate, Unit.NEUTRAL, 34, 19);
+        Unit quiet = engine.spawn(QUIET, id, new Position(32, 12));
+        engine.submit(new Command.Move(id, List.of(quiet.getId()), new Position(37, 12), false));
+        for (int i = 0; i < 150 && !quiet.getPosition().equals(new Position(37, 12)); i++) {
+            engine.tick();
+            assertTrue(quiet.getPosition().x() != 34 || quiet.getPosition().y() == 19, "never in the gate: " + quiet.getPosition());
+        }
+        assertEquals(new Position(37, 12), quiet.getPosition(), "round through the gap");
+
+        // The player's own barrier is closed to its own side, which walks round; a flyer passes straight over.
+        setUp();
+        id = joinId();
+        wall(bramble, id, 34, 19);
+        Unit warden = engine.spawn(UnitType.SKELETON_WARRIOR, id, new Position(32, 10));
+        Unit flyer = engine.spawn(UnitType.valueOf("SKY_WATCHER"), id, new Position(32, 12));
+        engine.submit(new Command.Move(id, List.of(warden.getId()), goal, false));
+        engine.submit(new Command.Move(id, List.of(flyer.getId()), new Position(37, 12), false));
+        List<GameEvent> blows = new ArrayList<>();
+        boolean flewOver = false;
+        for (int i = 0; i < 150 && !warden.getPosition().equals(goal); i++) {
+            blows.addAll(marchUntil(warden, goal, 1));
+            assertTrue(warden.getPosition().x() != 34 || warden.getPosition().y() == 19, "never in its barrier: " + warden.getPosition());
+            flewOver |= flyer.getPosition().x() == 34 && flyer.getPosition().y() < 19;
+        }
+        assertEquals(goal, warden.getPosition(), "round through the gap");
+        assertTrue(flewOver, "a flyer passes over the barrier");
+        assertEquals(new Position(37, 12), flyer.getPosition());
+        assertTrue(blows.isEmpty(), "and nobody breaks their own barrier");
+    }
+
     @Test
     void aStructureWithSkillsNeverCasts() {
         int id = joinId();
@@ -277,6 +398,27 @@ class StructuresTest {
         engine.tick();
         assertTrue(wild.getHp() < gate.maxHp, "the ring's blast reaches it");
         assertEquals(new Position(30, 11), wild.getPosition(), "the push doesn't move it");
+    }
+
+    /** A column of structure tiles at {@code x} down the whole map, leaving a gap at {@code gapY} (-1 for none). */
+    private List<Unit> wall(UnitType type, int ownerId, int x, int gapY) {
+        List<Unit> tiles = new ArrayList<>();
+        for (int y = 0; y < keep.getHeight(); y++) {
+            if (y != gapY) tiles.add(engine.spawn(type, ownerId, new Position(x, y)));
+        }
+        return tiles;
+    }
+
+    /** Ticks until the unit stands on the goal, or for at most {@code ticks}; returns every blow struck at a structure. */
+    private List<GameEvent> marchUntil(Unit unit, Position goal, int ticks) {
+        List<GameEvent> blows = new ArrayList<>();
+        for (int i = 0; i < ticks && !unit.getPosition().equals(goal); i++) {
+            engine.tick();
+            engine.getEvents().stream().filter(e -> e.kind() == GameEvent.Kind.ATTACK)
+                    .filter(e -> engine.getUnit(e.b()) == null || engine.getUnit(e.b()).getType().isStructure())
+                    .forEach(blows::add);
+        }
+        return blows;
     }
 
     /** Joins a player as a roster commander in the start corner, far from the structures. */

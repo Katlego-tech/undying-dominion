@@ -126,6 +126,21 @@ class PathfinderTest {
         assertEquals(6, through.size());
     }
 
+    @Test
+    void aDiagonalNeverCutsTheCornerOfACostlyTile() {
+        // Two costly tiles joined at a corner (a structure run a walker breaks): no slipping between them.
+        GameMap open = new GameMap(5, 5, List.of());
+        Position a = new Position(2, 1), b = new Position(1, 2);
+        List<Position> path = new Pathfinder(open).findPath(new Position(1, 1), new Position(2, 2), p -> false,
+                Movement.GROUND, p -> p.equals(a) || p.equals(b) ? 10 : 0);
+        assertTrue(path.size() > 1, "not the one diagonal step: " + path);
+        assertTrue(!path.contains(a) && !path.contains(b), "round, as round is cheaper: " + path);
+        assertEquals(new Position(2, 2), path.get(path.size() - 1));
+        // A flyer has no corner rule.
+        assertEquals(1, new Pathfinder(open).findPath(new Position(1, 1), new Position(2, 2), p -> false,
+                Movement.FLIES, p -> p.equals(a) || p.equals(b) ? 10 : 0).size());
+    }
+
     private static void assertContinuousAndWalkable(GameMap map, Position start, List<Position> path) {
         Position previous = start;
         for (Position step : path) {

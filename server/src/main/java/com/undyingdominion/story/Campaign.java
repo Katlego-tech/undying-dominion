@@ -274,7 +274,7 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
         checkElements(name, c);
         UnitType.Structure structure = structure(name, c.optString("structure", "NONE"));
         boolean built = structure != UnitType.Structure.NONE;
-        int damage = c.optInt("damage", 8);
+        int damage = c.optInt("damage", built ? 0 : 8);  // a structure strikes nothing unless it says otherwise, which is refused
         if (built && damage > 0) {
             throw new IllegalArgumentException("campaign.json: creature " + name + ": a structure doesn't strike");
         }
