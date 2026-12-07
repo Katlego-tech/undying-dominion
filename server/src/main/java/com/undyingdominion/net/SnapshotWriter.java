@@ -241,6 +241,10 @@ public final class SnapshotWriter {
                 default -> sight.sees(e.x(), e.y());
             };
             if (!seen) continue;
+            // A unit coming or going mustn't give away one that stealth hides from this player.
+            boolean aboutTheUnit = e.kind() == GameEvent.Kind.RAISE || e.kind() == GameEvent.Kind.SUMMON
+                    || e.kind() == GameEvent.Kind.DEATH;
+            if (!seesAll && aboutTheUnit && engine.hiddenFrom(player, e.a(), sight)) continue;
             JSONObject event = new JSONObject()
                     .put("kind", e.kind().name())
                     .put("a", e.a()).put("b", e.b())

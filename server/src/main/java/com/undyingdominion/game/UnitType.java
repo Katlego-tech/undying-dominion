@@ -108,6 +108,11 @@ public final class UnitType {
     public final Structure structure;
     /** Whether a standing structure of this type blocks ground sight. Only ever true for a structure. */
     public final boolean blocksSight;
+    /**
+     * Every unit of the type is created STEALTHED, however it comes to stand: placed, brought by a
+     * trigger or raised (docs/design/sight-and-scale.md §3 "Stealthed creatures"). False for every built-in type.
+     */
+    public final boolean startsStealthed;
 
     private UnitType(Builder b) {
         this.name = b.name;
@@ -141,6 +146,7 @@ public final class UnitType {
         this.descendRange = b.descendRange;
         this.structure = b.structure;
         this.blocksSight = b.blocksSight;
+        this.startsStealthed = b.startsStealthed;
     }
 
     private static UnitType builtIn(String name, String label, int maxHp, int damage, int range, int attackCooldown,
@@ -236,6 +242,7 @@ public final class UnitType {
         private int descendRange;
         private Structure structure = Structure.NONE;
         private boolean blocksSight;
+        private boolean startsStealthed;
         private final Set<Element> immune = EnumSet.noneOf(Element.class);
         private final Set<Element> resist = EnumSet.noneOf(Element.class);
         private final List<UnitType> variants = new ArrayList<>();
@@ -294,6 +301,7 @@ public final class UnitType {
         public Builder descendRange(int tiles) { this.descendRange = tiles; return this; }
         public Builder structure(Structure structure) { this.structure = structure; return this; }
         public Builder blocksSight(boolean blocksSight) { this.blocksSight = blocksSight; return this; }
+        public Builder startsStealthed(boolean stealthed) { this.startsStealthed = stealthed; return this; }
 
         /** A structure is forced still, beyond control, and unraisable. */
         public UnitType build() {

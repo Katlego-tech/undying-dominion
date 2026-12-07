@@ -835,6 +835,17 @@ The folder holds a `campaign.json` and the map files it names:
   `campaign.json: creature {NAME}: unknown movement {value}` (or `unknown structure {value}`), and
   `{chapter id}: {TYPE} placed on an unwalkable tile {x},{y}` for a creature placed where it can't
   stand.
+- **Stealthed creatures.** `"stealthed": true` (default `false`) makes every creature of the type
+  start `STEALTHED`, however it comes to stand: placed by the chapter, brought by a trigger, or
+  raised from its corpse by a necromancer. It is the commanders' stealth, unchanged: it's left out of
+  a player's view unless one of their units stands next to it, their commander sees through stealth
+  within its radius, or their reveal covers it, and it ends at the creature's first strike or cast.
+  It doesn't come back by itself; a creature that hides again does so with a skill whose effect is
+  `{"kind": "status", "status": "STEALTHED", "seconds": 8}`. A save keeps each creature's stealth as
+  it was. A player who can't see it isn't told when one is raised, summoned or returns to the dead
+  either. A structure can't be stealthed: the campaign stops loading with
+  `campaign.json: creature {NAME}: a structure can't be stealthed`. e.g.
+  `"VEIL_STALKER": {"label": "Veil Stalker", "hp": 180, "damage": 40, "aggro": 6, "stealthed": true, "look": "HUMANOID"}`.
 
 ## Saving
 
