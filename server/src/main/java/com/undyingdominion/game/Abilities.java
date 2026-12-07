@@ -301,6 +301,10 @@ final class Abilities {
             Position goal = target != null ? target.getPosition() : centre;
             Position landing;
             List<Position> passed = new ArrayList<>();
+            // A defender held on the wall dashes along the rampart only, unless at a hostile within its descend,
+            // which it may dash down to as a chase would come down (structures-and-flight.md §3 "Wall defenders").
+            boolean kept = engine.heldOnWall(caster) && (target == null || !caster.isHostileTo(target, engine.sides())
+                    || from.distanceTo(target.getPosition()) > caster.getType().descendRange);
             if (d.overTerrain() || caster.getType().movement == Movement.FLIES) {
                 Position end = from;
                 for (Position p : line(from, goal)) {
@@ -309,10 +313,12 @@ final class Abilities {
                     end = p;
                 }
                 landing = end.equals(from) ? null : engine.landingNear(end, 2, caster.getType());
+                if (kept && landing != null && engine.getMap().terrainAt(landing) != Terrain.RAMPART) landing = null;
             } else {
                 landing = from;
                 for (Position step : engine.pathFor(caster, goal)) {
                     if (passed.size() >= d.tiles() || !engine.isFree(step, caster.getType())) break;
+                    if (kept && engine.getMap().terrainAt(step) != Terrain.RAMPART) break;
                     passed.add(step);
                     landing = step;
                 }

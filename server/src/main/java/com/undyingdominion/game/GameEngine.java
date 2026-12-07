@@ -1663,7 +1663,7 @@ public class GameEngine {
      * Whether a wild, ally or rival unit is held on the wall (structures-and-flight.md §3 "Wall defenders"):
      * a climber on a rampart leaves it only to chase a hostile within its descend.
      */
-    private boolean heldOnWall(Unit unit) {
+    boolean heldOnWall(Unit unit) {
         return unit.getOwnerId() <= Unit.NEUTRAL && elevation(unit) == Elevation.WALL;
     }
 

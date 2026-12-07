@@ -251,6 +251,41 @@ class WallsTest {
         assertTrue(onWall(defender), "pushed along the wall or stopped, never off it: " + defender.getPosition());
     }
 
+    @Test
+    void aDefenderDashesOffTheWallOnlyWithinItsDescend() {
+        // descend 0: its dash at a ground hostile 5 tiles off never takes it off the wall.
+        int id = joinId();
+        Unit leaper = engine.spawn(UnitType.valueOf("KEEP_WALL_LEAPER"), Unit.NEUTRAL, new Position(33, 2));
+        engine.spawn(DUMMY, id, new Position(38, 2));
+        for (int i = 0; i < 100; i++) {
+            engine.tick();
+            assertTrue(onWall(leaper), "descend 0 never dashes down: " + leaper.getPosition());
+        }
+
+        // Nor does a dash over terrain: it lands on the rampart or not at all.
+        setUp();
+        id = joinId();
+        Unit vaulter = engine.spawn(UnitType.valueOf("KEEP_WALL_VAULTER"), Unit.NEUTRAL, new Position(33, 2));
+        engine.spawn(DUMMY, id, new Position(38, 2));
+        for (int i = 0; i < 100; i++) {
+            engine.tick();
+            assertTrue(onWall(vaulter), "an over-terrain dash lands on the wall or nowhere: " + vaulter.getPosition());
+        }
+
+        // descend 8: it may dash down at a hostile within 8, as a chase would come down.
+        setUp();
+        id = joinId();
+        Unit pouncer = engine.spawn(UnitType.valueOf("KEEP_WALL_POUNCER"), Unit.NEUTRAL, new Position(33, 2));
+        engine.spawn(DUMMY, id, new Position(38, 2));
+        boolean dashedDown = false;
+        for (int i = 0; i < 100 && !dashedDown; i++) {
+            Position before = pouncer.getPosition();
+            engine.tick();
+            dashedDown = before.distanceTo(pouncer.getPosition()) > 1 && !onWall(pouncer);
+        }
+        assertTrue(dashedDown, "it dashed down off the wall: " + pouncer.getPosition());
+    }
+
     private boolean onWall(Unit unit) {
         return keep.terrainAt(unit.getPosition()) == Terrain.RAMPART;
     }
