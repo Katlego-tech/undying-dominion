@@ -6,6 +6,7 @@ import com.undyingdominion.game.Element;
 import com.undyingdominion.game.Player;
 import com.undyingdominion.game.Roster;
 import com.undyingdominion.game.Skill;
+import com.undyingdominion.game.Status;
 import com.undyingdominion.game.Unit;
 import com.undyingdominion.game.UnitType;
 import com.undyingdominion.world.GameMap;
@@ -49,11 +50,26 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
     public record Chapter(String id, String title, String source, String mapFile, int[] startArea,
                           int startingSoul, List<String> briefing, Objective objective, List<Spawn> spawns,
                           List<Trigger> triggers, List<String> victory, int timeLimitSeconds,
-                          int startLevel, List<String> unlocked, boolean record, List<Pickup> pickups) {
+                          int startLevel, List<String> unlocked, boolean record, List<Pickup> pickups,
+                          List<Objective> then, List<Rival> rivals) {
 
         public Chapter {
             unlocked = List.copyOf(unlocked);
             pickups = List.copyOf(pickups);
+            then = List.copyOf(then);
+            rivals = List.copyOf(rivals);
+        }
+
+        /**
+         * A chapter of one objective and no rival teams (docs/design/allies.md §6): every chapter's shape
+         * before chains and rivals.
+         */
+        public Chapter(String id, String title, String source, String mapFile, int[] startArea, int startingSoul,
+                       List<String> briefing, Objective objective, List<Spawn> spawns, List<Trigger> triggers,
+                       List<String> victory, int timeLimitSeconds, int startLevel, List<String> unlocked,
+                       boolean record, List<Pickup> pickups) {
+            this(id, title, source, mapFile, startArea, startingSoul, briefing, objective, spawns, triggers,
+                    victory, timeLimitSeconds, startLevel, unlocked, record, pickups, List.of(), List.of());
         }
 
         /** A chapter that keeps no best time and has no pickups. */
@@ -74,9 +90,16 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
 
         private Chapter resolved(int level, List<String> learned) {
             return new Chapter(id, title, source, mapFile, startArea, startingSoul, briefing, objective, spawns,
-                    triggers, victory, timeLimitSeconds, level, learned, record, pickups);
+                    triggers, victory, timeLimitSeconds, level, learned, record, pickups, then, rivals);
         }
     }
+
+    /**
+     * A rival team (docs/design/allies.md §3): its {@code label}, as the defeat line names it, and the unit
+     * type it marches on, or null for a team that only roams. Its units are owned by {@code Unit.rivalOwner(i)},
+     * {@code i} its index in the chapter's {@code rivals}.
+     */
+    public record Rival(String label, String goal) {}
 
     /**
      * Map items of one kind, one on each tile of {@code at}, taken by a commander that stands on one: the
@@ -96,10 +119,30 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
         }
     }
 
-    /** What has to happen for the chapter to be won. */
-    public record Objective(Kind kind, String text, String unitType, int count, int seconds) {
+    /**
+     * What has to happen for a stage of the chapter to be done: its {@code objective}, then each of its
+     * {@code then} in turn (docs/design/allies.md §3). {@code timeLimitSeconds} (0 for none) and the kind's
+     * seconds and count are the stage's own, from its start; {@code say} is spoken when it is met and the
+     * chain moves on. {@code area} and {@code by} are read and kept here; they take effect in T065g (RESCUE's
+     * area, KILL_COUNT's {@code by PLAYERS}), and until then a kill count counts anyone's kills.
+     */
+    public record Objective(Kind kind, String text, String unitType, int count, int seconds, int[] area,
+                            By by, int timeLimitSeconds, List<String> say) {
         public enum Kind { CLEAR_ALL, KILL_BOSS, KILL_COUNT, SURVIVE }
+        public enum By { ANYONE, PLAYERS }
+
+        public Objective {
+            say = List.copyOf(say);
+        }
+
+        /** An objective as every campaign wrote them before chains: no area, anyone's kills, no limit of its own, nothing said. */
+        public Objective(Kind kind, String text, String unitType, int count, int seconds) {
+            this(kind, text, unitType, count, seconds, null, By.ANYONE, 0, List.of());
+        }
     }
+
+    /** A trigger's buff (docs/design/allies.md §6): a status at a magnitude, for some seconds, on the players' side. */
+    public record StatusBuff(Status status, int magnitude, int seconds) {}
 
     /**
      * Creatures placed at the start, or later by a trigger: at fixed tiles, or scattered across an area.
@@ -119,14 +162,21 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
     /**
      * Something that happens once during a chapter: after some seconds, when a boss is wounded below a
      * share of its life, when every creature of a type has fallen, or when the first pickup of a kind is
-     * taken. It can bring more creatures, teach, and show a line of story.
+     * taken, or when objective {@code objective} (1 for the chapter's first) is done. It can bring more
+     * creatures, teach, show a line of story, and {@code buff} the players' side (null for no buff).
      */
     public record Trigger(When when, int seconds, String unitType, int percent, List<Spawn> spawns, List<String> say,
-                          List<String> unlock, String pickup) {
-        public enum When { AT_SECOND, BOSS_HP_BELOW, TYPE_CLEARED, PICKUP }
+                          List<String> unlock, String pickup, int objective, StatusBuff buff) {
+        public enum When { AT_SECOND, BOSS_HP_BELOW, TYPE_CLEARED, PICKUP, OBJECTIVE_DONE }
 
         public Trigger {
             unlock = List.copyOf(unlock);
+        }
+
+        /** A trigger that waits on no objective and buffs no one. */
+        public Trigger(When when, int seconds, String unitType, int percent, List<Spawn> spawns, List<String> say,
+                       List<String> unlock, String pickup) {
+            this(when, seconds, unitType, percent, spawns, say, unlock, pickup, 0, null);
         }
 
         /** A trigger that names no pickup. */
@@ -219,8 +269,13 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
                     }
                 }
             }
-            if (chapter.objective().unitType() != null) {
-                for (String name : chapter.objective().unitType().split(",")) UnitType.valueOf(name);
+            for (Rival rival : chapter.rivals()) {
+                if (rival.goal() != null) UnitType.valueOf(rival.goal());
+            }
+            for (Objective objective : objectives(chapter)) {
+                if (objective.unitType() != null) {
+                    for (String name : objective.unitType().split(",")) UnitType.valueOf(name);
+                }
             }
             checkPickupTiles(chapter, map);
         }
@@ -273,6 +328,14 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
             if (commander.campaignOnly()) names.addAll(commander.locked());
         }
         return names;
+    }
+
+    /** A chapter's objectives in order: its {@code objective}, then its {@code then}. */
+    static List<Objective> objectives(Chapter chapter) {
+        List<Objective> all = new ArrayList<>();
+        all.add(chapter.objective());
+        all.addAll(chapter.then());
+        return all;
     }
 
     static List<Spawn> allSpawns(Chapter chapter) {
@@ -419,10 +482,11 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
     private static Chapter chapter(JSONObject c) {
         String id = c.getString("id");
         List<Pickup> pickups = pickups(id, c.optJSONArray("pickups", new JSONArray()));
+        List<Rival> rivals = rivals(c.optJSONArray("rivals", new JSONArray()));
         List<Trigger> triggers = new ArrayList<>();
         JSONArray t = c.optJSONArray("triggers", new JSONArray());
         for (int i = 0; i < t.length(); i++) {
-            Trigger trigger = trigger(t.getJSONObject(i), id + ": trigger " + i + ": ");
+            Trigger trigger = trigger(t.getJSONObject(i), id + ": trigger " + i + ": ", rivals.size());
             if (trigger.when() == Trigger.When.PICKUP) checkPickupNamed(id, i, trigger.pickup(), pickups);
             triggers.add(trigger);
         }
@@ -434,9 +498,19 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
         return new Chapter(id, c.getString("title"), c.optString("source", ""),
                 c.getString("map"), ints(start.getJSONArray("area")), start.optInt("soul", 80),
                 strings(c.optJSONArray("briefing")), objective(c.getJSONObject("objective")),
-                spawns(c.optJSONArray("spawns"), id + ": "), List.copyOf(triggers), strings(c.optJSONArray("victory")),
-                c.optInt("timeLimitSeconds", 0), level, strings(start.optJSONArray("unlock")),
-                c.optBoolean("record", false), pickups);
+                spawns(c.optJSONArray("spawns"), id + ": ", rivals.size()), List.copyOf(triggers),
+                strings(c.optJSONArray("victory")), c.optInt("timeLimitSeconds", 0), level,
+                strings(start.optJSONArray("unlock")), c.optBoolean("record", false), pickups, then(c), rivals);
+    }
+
+    /** A chapter's {@code rivals}: each a {@code label} and an optional {@code goal}, a unit type name. */
+    private static List<Rival> rivals(JSONArray list) {
+        List<Rival> rivals = new ArrayList<>();
+        for (int i = 0; i < list.length(); i++) {
+            JSONObject r = list.getJSONObject(i);
+            rivals.add(new Rival(r.getString("label"), r.has("goal") ? r.getString("goal") : null));
+        }
+        return List.copyOf(rivals);
     }
 
     /** A chapter's {@code pickups}; a mistake stops the load as {@code {chapter id}: pickup {i}: {problem}}. */
@@ -480,22 +554,41 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
 
     private static Objective objective(JSONObject o) {
         return new Objective(Objective.Kind.valueOf(o.getString("kind")), o.getString("text"),
-                o.has("unit") ? o.getString("unit") : null, o.optInt("count", 0), o.optInt("seconds", 0));
+                o.has("unit") ? o.getString("unit") : null, o.optInt("count", 0), o.optInt("seconds", 0),
+                o.has("area") ? ints(o.getJSONArray("area")) : null,
+                Objective.By.valueOf(o.optString("by", "ANYONE")), o.optInt("timeLimitSeconds", 0),
+                strings(o.optJSONArray("say")));
+    }
+
+    /** A chapter's {@code then}: the objectives after its first, in order; [] when none. */
+    private static List<Objective> then(JSONObject c) {
+        JSONArray list = c.optJSONArray("then", new JSONArray());
+        List<Objective> then = new ArrayList<>();
+        for (int i = 0; i < list.length(); i++) then.add(objective(list.getJSONObject(i)));
+        return List.copyOf(then);
+    }
+
+    /** A trigger's {@code buff}: {@code {status, magnitude, seconds}}, or null when it has none. */
+    private static StatusBuff buff(JSONObject b) {
+        if (b == null) return null;
+        return new StatusBuff(Status.valueOf(b.getString("status")), b.getInt("magnitude"), b.getInt("seconds"));
     }
 
     /** A trigger; its spawns' mistakes stop the load as {@code {chapter id}: trigger {t}: spawn {i}: {problem}}. */
-    private static Trigger trigger(JSONObject t, String where) {
+    private static Trigger trigger(JSONObject t, String where, int rivals) {
         Trigger.When when = Trigger.When.valueOf(t.getString("when"));
         return new Trigger(when, t.optInt("seconds", 0), t.has("unit") ? t.getString("unit") : null,
-                t.optInt("percent", 0), spawns(t.optJSONArray("spawns"), where), strings(t.optJSONArray("say")),
-                strings(t.optJSONArray("unlock")), t.has("pickup") ? t.getString("pickup") : null);
+                t.optInt("percent", 0), spawns(t.optJSONArray("spawns"), where, rivals), strings(t.optJSONArray("say")),
+                strings(t.optJSONArray("unlock")), t.has("pickup") ? t.getString("pickup") : null,
+                t.optInt("objective", 0), buff(t.optJSONObject("buff")));
     }
 
     /**
      * A list of spawns. {@code where} is {@code "{chapter id}: "}, or the trigger's prefix for a trigger's
-     * own; a wrong side or stance stops the load as {@code {where}spawn {i}: {problem}} (allies.md §6).
+     * own; a wrong side or stance, or a rival {@code team} that isn't one of the chapter's {@code rivals}
+     * (of which there are {@code rivals}), stops the load as {@code {where}spawn {i}: {problem}} (allies.md §6).
      */
-    private static List<Spawn> spawns(JSONArray array, String where) {
+    private static List<Spawn> spawns(JSONArray array, String where, int rivals) {
         List<Spawn> spawns = new ArrayList<>();
         if (array == null) return spawns;
         for (int i = 0; i < array.length(); i++) {
@@ -508,9 +601,13 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
             }
             Spawn.Side side = side(s.optString("side", "WILD"), at);
             Unit.Stance stance = stance(s, side, at);
+            int team = s.optInt("team", 0);
+            // A negative team would land on another side's owner: team -1 on the allies', -2 on the wild's.
+            if (side == Spawn.Side.RIVAL && (team < 0 || team >= rivals)) {
+                throw new IllegalArgumentException(at + "no rival team " + team);
+            }
             spawns.add(new Spawn(s.getString("unit"), s.optInt("count", tiles.size()),
-                    s.has("area") ? ints(s.getJSONArray("area")) : null, List.copyOf(tiles), side, stance,
-                    s.optInt("team", 0)));
+                    s.has("area") ? ints(s.getJSONArray("area")) : null, List.copyOf(tiles), side, stance, team));
         }
         return List.copyOf(spawns);
     }

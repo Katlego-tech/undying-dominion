@@ -9,6 +9,7 @@ import com.undyingdominion.story.Campaign.Chapter;
 import com.undyingdominion.story.Campaign.Objective;
 import com.undyingdominion.story.Campaign.Pickup;
 import com.undyingdominion.story.Campaign.Spawn;
+import com.undyingdominion.story.Campaign.StatusBuff;
 import com.undyingdominion.story.Campaign.Trigger;
 import com.undyingdominion.world.Position;
 
@@ -54,6 +55,14 @@ public class ChapterRun {
     private final Set<String> pickedKinds = new HashSet<>();
     private int kills;
     private boolean bossSeen;
+    /**
+     * The stage of the chain (docs/design/allies.md §3): the current objective (0 the chapter's first, then
+     * {@code then}'s in turn), the tick it began, the kills since, and how many it needs; -1 until resolved.
+     */
+    private int objectiveIndex;
+    private long stageStartTick;
+    private int stageKills;
+    private int stageTarget = -1;
     /** How few creatures must remain before a clearing chapter shows where they are. */
     public static final int STRAGGLERS_SHOWN = 5;
     private Outcome outcome = Outcome.PLAYING;
@@ -66,10 +75,12 @@ public class ChapterRun {
         this.random = random;
         this.ticksPerSecond = engine.getRules().ticksPerSecond();
         this.startTick = engine.getTick();
+        this.stageStartTick = startTick;
         for (String name : chapter.unlocked()) engine.learn(name, false);
         int[] start = chapter.startArea();
         engine.setStartArea(start[0], start[1], start[2], start[3]);
         placeAll(chapter.spawns());
+        stageTarget = target(current());
     }
 
     /** A chapter carrying on from a capture. Its creatures are already on the field, so nothing is placed. */
@@ -98,6 +109,10 @@ public class ChapterRun {
         kills = state.kills();
         bossSeen = state.bossSeen();
         outcome = state.outcome();
+        objectiveIndex = state.objectiveIndex();
+        stageStartTick = state.stageStartTick();
+        stageKills = state.stageKills();
+        stageTarget = state.stageTarget();
     }
 
     public static ChapterRun rebuild(Chapter chapter, GameEngine engine, Random random, ChapterRunState state) {
@@ -113,7 +128,7 @@ public class ChapterRun {
         }
         return new ChapterRunState(startTick, creatures.stream().sorted().toList(), List.copyOf(firedTriggers),
                 seenTypes.stream().sorted().toList(), List.copyOf(pendingLines), kills, bossSeen, outcome,
-                taken.stream().sorted().toList());
+                taken.stream().sorted().toList(), objectiveIndex, stageStartTick, stageKills, stageTarget);
     }
 
     /** Fixed placements go down first, so scattered creatures never take a boss's tile. */
@@ -127,28 +142,85 @@ public class ChapterRun {
         if (outcome != Outcome.PLAYING) return outcome;
 
         for (GameEvent event : engine.getEvents()) {
-            if (event.kind() == GameEvent.Kind.DEATH && creatures.remove(event.a())) kills++;
+            if (event.kind() == GameEvent.Kind.DEATH && creatures.remove(event.a())) {
+                kills++;
+                stageKills++;
+            }
         }
         for (Unit unit : engine.getUnits()) {
             if (unit.isAlive()) seenTypes.add(unit.getType().name());
         }
         takePickups();
+        fireDueTriggers();
+        if (stageTarget < 0) stageTarget = target(current());  // a save from before chains
+
+        Objective current = current();
+        if (objectiveMet()) {
+            if (objectiveIndex == chapter.then().size()) {
+                outcome = Outcome.WON;
+                wonAtTick = engine.getTick();
+            } else {
+                nextStage();
+            }
+            fireDueTriggers();  // OBJECTIVE_DONE for the one just met, in the same update
+        } else if (chapter.timeLimitSeconds() > 0 && elapsedSeconds() >= chapter.timeLimitSeconds()
+                || current.timeLimitSeconds() > 0 && stageSeconds() >= current.timeLimitSeconds()) {
+            outcome = Outcome.LOST;
+        }
+        return outcome;
+    }
+
+    /** The chain moves on (allies.md §4): the next objective, its clock and count from now. */
+    private void nextStage() {
+        objectiveIndex++;
+        stageStartTick = engine.getTick();
+        stageKills = 0;
+        bossSeen = false;
+        stageTarget = target(current());
+    }
+
+    /** How many a stage needs, resolved as it starts: a kill count's count; 0 for a kind that counts nothing. */
+    private static int target(Objective objective) {
+        return objective.kind() == Objective.Kind.KILL_COUNT ? objective.count() : 0;
+    }
+
+    /** Fires every trigger now due that hasn't fired: its spawns, unlocks, lines and buff. */
+    private void fireDueTriggers() {
         for (Trigger trigger : chapter.triggers()) {
             if (!fired.contains(trigger) && due(trigger)) {
                 fired.add(trigger);
                 placeAll(trigger.spawns());
                 for (String name : trigger.unlock()) engine.learn(name, true);
                 pendingLines.addAll(trigger.say());
+                StatusBuff buff = trigger.buff();
+                if (buff != null) engine.buffFriends(buff.status(), buff.magnitude(), buff.seconds() * ticksPerSecond);
             }
         }
+    }
 
-        if (objectiveMet()) {
-            outcome = Outcome.WON;
-            wonAtTick = engine.getTick();
-        } else if (chapter.timeLimitSeconds() > 0 && elapsedSeconds() >= chapter.timeLimitSeconds()) {
-            outcome = Outcome.LOST;
-        }
-        return outcome;
+    /** The objective being played: the chapter's {@code objective} at stage 1, then each of {@code then}. */
+    public Objective current() {
+        return objectiveIndex == 0 ? chapter.objective() : chapter.then().get(objectiveIndex - 1);
+    }
+
+    /** The current stage, from 1; 1 in a chapter of one objective. */
+    public int step() {
+        return objectiveIndex + 1;
+    }
+
+    /** How many stages the chapter has: its objective and its {@code then}. */
+    public int steps() {
+        return 1 + chapter.then().size();
+    }
+
+    /** Whole seconds since the current stage began. */
+    private int stageSeconds() {
+        return (int) ((engine.getTick() - stageStartTick) / ticksPerSecond);
+    }
+
+    /** How many objectives are done: every one before the current, and the last once the chapter is won. */
+    private int objectivesDone() {
+        return objectiveIndex + (outcome == Outcome.WON ? 1 : 0);
     }
 
     private boolean due(Trigger trigger) {
@@ -159,6 +231,7 @@ public class ChapterRun {
                             && u.getHp() * 100 < u.getType().maxHp * trigger.percent());
             case TYPE_CLEARED -> seenTypes.contains(trigger.unitType()) && aliveOfType(trigger.unitType()) == 0;
             case PICKUP -> pickedKinds.contains(trigger.pickup());
+            case OBJECTIVE_DONE -> objectivesDone() >= trigger.objective();
         };
     }
 
@@ -190,29 +263,30 @@ public class ChapterRun {
         }
     }
 
+    /** Whether the current stage is met, its seconds and kills counted from its start. */
     private boolean objectiveMet() {
-        Objective objective = chapter.objective();
+        Objective objective = current();
         return switch (objective.kind()) {
-            case CLEAR_ALL -> elapsedSeconds() >= 1 && pendingTimedTriggers() == 0 && wildAlive() == 0;
+            case CLEAR_ALL -> stageSeconds() >= 1 && pendingTimedTriggers() == 0 && wildAlive() == 0;
             case KILL_BOSS -> {
                 long alive = aliveOfType(objective.unitType());
                 if (alive > 0) bossSeen = true;
                 yield bossSeen && alive == 0;
             }
-            case KILL_COUNT -> kills >= objective.count();
-            case SURVIVE -> elapsedSeconds() >= objective.seconds();
+            case KILL_COUNT -> stageKills >= stageTarget;
+            case SURVIVE -> stageSeconds() >= objective.seconds();
         };
     }
 
     /** A short line for the HUD saying how close the goal is. */
     public String progress() {
-        Objective objective = chapter.objective();
+        Objective objective = current();
         return switch (objective.kind()) {
             case CLEAR_ALL -> wildAlive() + " creatures remain";
             case KILL_BOSS -> aliveOfType(objective.unitType()) > 0 ? "The " + label(objective.unitType()) + " lives"
                     : bossSeen ? "Slain" : "Not yet found";
-            case KILL_COUNT -> Math.min(kills, objective.count()) + " / " + objective.count() + " slain";
-            case SURVIVE -> Math.max(0, objective.seconds() - elapsedSeconds()) + "s to hold out";
+            case KILL_COUNT -> Math.min(stageKills, objective.count()) + " / " + objective.count() + " slain";
+            case SURVIVE -> Math.max(0, objective.seconds() - stageSeconds()) + "s to hold out";
         } + (chapter.timeLimitSeconds() > 0 ? " · " + Math.max(0, chapter.timeLimitSeconds() - elapsedSeconds()) + "s left" : "");
     }
 
@@ -222,13 +296,13 @@ public class ChapterRun {
      * slain. Surviving: the seconds held, of the seconds to hold.
      */
     public Goal goal() {
-        Objective objective = chapter.objective();
+        Objective objective = current();
         return switch (objective.kind()) {
-            case CLEAR_ALL -> new Goal(objective.kind(), kills, kills + wildAlive());
-            case KILL_COUNT -> new Goal(objective.kind(), Math.min(kills, objective.count()), objective.count());
+            case CLEAR_ALL -> new Goal(objective.kind(), stageKills, stageKills + wildAlive());
+            case KILL_COUNT -> new Goal(objective.kind(), Math.min(stageKills, objective.count()), objective.count());
             case KILL_BOSS -> new Goal(objective.kind(),
                     bossSeen && aliveOfType(objective.unitType()) == 0 ? 1 : 0, 1);
-            case SURVIVE -> new Goal(objective.kind(), Math.min(elapsedSeconds(), objective.seconds()), objective.seconds());
+            case SURVIVE -> new Goal(objective.kind(), Math.min(stageSeconds(), objective.seconds()), objective.seconds());
         };
     }
 
@@ -244,7 +318,7 @@ public class ChapterRun {
      * hunt stays a hunt until its last stretch.
      */
     public List<Position> stragglers() {
-        if (chapter.objective().kind() != Objective.Kind.CLEAR_ALL || outcome != Outcome.PLAYING
+        if (current().kind() != Objective.Kind.CLEAR_ALL || outcome != Outcome.PLAYING
                 || pendingTimedTriggers() > 0 || wildAlive() > STRAGGLERS_SHOWN) {
             return List.of();
         }
@@ -320,13 +394,14 @@ public class ChapterRun {
 
     /**
      * Puts one of the spawn's units down on its side (allies.md §6): a wild creature, an ally with its
-     * stance, or a unit of rival team {@code team}.
+     * stance, or a unit of rival team {@code team}, marching on that team's goal.
      */
     private Unit place(Spawn spawn, UnitType type, Position position) {
         return switch (spawn.side()) {
             case WILD -> engine.spawn(type, Unit.NEUTRAL, position);
             case ALLY -> engine.spawn(type, Unit.ALLY, position, spawn.stance(), null);
-            case RIVAL -> engine.spawn(type, Unit.rivalOwner(spawn.team()), position, Unit.Stance.RIVAL, null);
+            case RIVAL -> engine.spawn(type, Unit.rivalOwner(spawn.team()), position, Unit.Stance.RIVAL,
+                    chapter.rivals().get(spawn.team()).goal());
         };
     }
 
