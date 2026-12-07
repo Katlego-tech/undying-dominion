@@ -4,6 +4,10 @@ import com.undyingdominion.game.Ability;
 import com.undyingdominion.game.Commander;
 import com.undyingdominion.game.Duel;
 import com.undyingdominion.game.Effect;
+import com.undyingdominion.game.GameEvent;
+import com.undyingdominion.game.Player;
+import com.undyingdominion.game.Status;
+import com.undyingdominion.game.Unit;
 import com.undyingdominion.game.Roster;
 import com.undyingdominion.game.TeamDuel;
 import org.junit.jupiter.api.Tag;
@@ -17,6 +21,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Random;
+import java.util.function.IntFunction;
 import java.util.stream.IntStream;
 
 /**
@@ -77,12 +82,17 @@ class TeamBalanceReport {
         // The ablation: each healer's duels again, with its heals at 0 on a copy of its kit.
         List<Integer> healers = HEALERS.stream().map(id -> indexOf(roster, id)).toList();
         double[] ablated = new double[n];
+        double[] zeroedCasts = new double[n], zeroedEnergy = new double[n];
         for (int h : healers) {
             List<Commander> copy = new ArrayList<>(roster);
             copy.set(h, withoutHeals(roster.get(h)));
             List<Integer> involved = IntStream.range(0, matches.size())
                     .filter(k -> has(teams.get(matches.get(k).a()), h) || has(teams.get(matches.get(k).b()), h)).boxed().toList();
-            TeamDuel.Result[] again = fightAll(copy, teams, involved.stream().map(matches::get).toList());
+            int[] casts = new int[involved.size()], energy = new int[involved.size()];
+            TeamDuel.Result[] again = fightAll(copy, teams, involved.stream().map(matches::get).toList(),
+                    x -> zeroedHealCounter(roster.get(h).id(), casts, energy, x));
+            zeroedCasts[h] = (double) IntStream.of(casts).sum() / involved.size();
+            zeroedEnergy[h] = (double) IntStream.of(energy).sum() / involved.size();
             double[] wins = new double[t];
             int[] played = new int[t];
             for (int x = 0; x < involved.size(); x++) {
@@ -104,8 +114,10 @@ class TeamBalanceReport {
         }
         double seconds = (System.nanoTime() - started) / 1e9;
 
+        String reading = howToRead(roster, teams, matches, results, teamPlayed, teamHealed, healers, commanderRate,
+                ablated, zeroedCasts, zeroedEnergy);
         String md = write(roster, teams, matches.size(), teamRate, teamPlayed, teamHealed, commanderRate, soloRate,
-                healers, ablated, matrixSeconds, seconds);
+                healers, ablated, matrixSeconds, seconds, reading);
         Path out = Path.of("target", "team-balance.md");
         Files.createDirectories(out.getParent());
         Files.writeString(out, md);
@@ -135,13 +147,116 @@ class TeamBalanceReport {
     }
 
     private static TeamDuel.Result[] fightAll(List<Commander> roster, List<int[]> teams, List<Match> matches) {
+        return fightAll(roster, teams, matches, k -> (engine, units, hp) -> { });
+    }
+
+    /** Every match in parallel; {@code watchers} gives the k-th duel its watcher. */
+    private static TeamDuel.Result[] fightAll(List<Commander> roster, List<int[]> teams, List<Match> matches,
+                                              IntFunction<TeamDuel.Watcher> watchers) {
         TeamDuel.Result[] results = new TeamDuel.Result[matches.size()];
         IntStream.range(0, matches.size()).parallel().forEach(k -> {
             Match m = matches.get(k);
             int[] a = teams.get(m.a()), b = teams.get(m.b());
-            results[k] = TeamDuel.fight(roster.get(a[0]), roster.get(a[1]), roster.get(b[0]), roster.get(b[1]), m.seed());
+            results[k] = TeamDuel.fight(roster.get(a[0]), roster.get(a[1]), roster.get(b[0]), roster.get(b[1]), m.seed(),
+                    watchers.apply(k));
         });
         return results;
+    }
+
+    /**
+     * Counts, into slot {@code k}, the casts of a healing ability by the ablated healer and the energy
+     * they cost: in the ablation the heal does nothing, but the brain still casts it.
+     */
+    private static TeamDuel.Watcher zeroedHealCounter(String healer, int[] casts, int[] energy, int k) {
+        return (engine, units, hp) -> {
+            for (GameEvent event : engine.getEvents()) {
+                if (event.kind() != GameEvent.Kind.CAST) continue;
+                Unit caster = units.get(event.a());
+                Player player = caster == null ? null : engine.getPlayer(caster.getOwnerId());
+                if (player == null || !player.commander().id().equals(healer)) continue;
+                Ability ability = player.commander().ability(event.ability());
+                if (ability == null || ability.effects().stream().noneMatch(e -> e instanceof Effect.Heal)) continue;
+                casts[k]++;
+                energy[k] += ability.cost();
+            }
+        };
+    }
+
+    /**
+     * The "How to read this" section: three limits of the measurement, each with the numbers this run
+     * measured, so a tuning task reads the bands for what they are.
+     */
+    private static String howToRead(List<Commander> roster, List<int[]> teams, List<Match> matches,
+                                     TeamDuel.Result[] results, int[] teamPlayed, long[] teamHealed,
+                                     List<Integer> healers, double[] commanderRate, double[] ablated,
+                                     double[] zeroedCasts, double[] zeroedEnergy) {
+        StringBuilder md = new StringBuilder("## How to read this\n\n");
+
+        // 1. The drawing team is always team A, which joins first.
+        double aWins = 0, aEast = 0, aWest = 0;
+        int east = 0, west = 0;
+        int[] asA = new int[teams.size()];
+        for (int k = 0; k < matches.size(); k++) {
+            Match m = matches.get(k);
+            double a = results[k].winner() == 0 ? 1 : results[k].winner() == -1 ? 0.5 : 0;
+            aWins += a;
+            asA[m.a()]++;
+            if (m.seed() % 2 != 0) {  // TeamDuel swaps the edges on odd seeds: team A starts east
+                aEast += a;
+                east++;
+            } else {
+                aWest += a;
+                west++;
+            }
+        }
+        double edge = aWins / matches.size() - 0.5;
+        double low = Double.MAX_VALUE, high = -Double.MAX_VALUE;
+        for (int k = 0; k < teams.size(); k++) {
+            double bias = pct(edge * (asA[k] - (teamPlayed[k] - asA[k])) / teamPlayed[k]);
+            low = Math.min(low, bias);
+            high = Math.max(high, bias);
+        }
+        md.append(String.format(Locale.ROOT, "1. **Team A joins first, and the drawing team is always team A.** Team A won "
+                        + "%.1f %% of the %d duels: %.1f %% starting on the east edge, %.1f %% on the west. The edge swap "
+                        + "cancels the edge, not the order. Each team is team A in %d duels and team B in %d to %d, so its "
+                        + "win rate carries a bias of %+.1f to %+.1f points from this alone.%n",
+                pct(aWins / matches.size()), matches.size(), pct(aEast / east), pct(aWest / west),
+                OPPONENTS * 2, IntStream.range(0, teams.size()).map(k -> teamPlayed[k] - asA[k]).min().orElse(0),
+                IntStream.range(0, teams.size()).map(k -> teamPlayed[k] - asA[k]).max().orElse(0), low, high));
+
+        // 2. Only heal effects are measured.
+        md.append("2. **`healed` and the heal ablation see only `heal` effects.** Shields and regeneration are not "
+                + "counted in band 5 and are left in place by the ablation (band 4). What each healer's kit has besides heals:\n");
+        for (int h : healers) {
+            Commander kit = roster.get(h);
+            List<String> other = new ArrayList<>();
+            for (Ability ability : kit.abilities()) {
+                for (Effect effect : ability.effects()) {
+                    if (effect instanceof Effect.Shield) other.add(ability.label() + " (shield)");
+                    if (effect instanceof Effect.Apply a && a.status() == Status.REGEN) other.add(ability.label() + " (regen)");
+                }
+            }
+            if (kit.passive() != null && kit.passive().status() == Status.REGEN) other.add(kit.passive().label() + " (regen passive)");
+            long healed = 0, played = 0;
+            for (int k = 0; k < teams.size(); k++) {
+                if (!has(teams.get(k), h)) continue;
+                healed += teamHealed[k];
+                played += teamPlayed[k];
+            }
+            md.append(String.format(Locale.ROOT, "   - %s: %s. Its teams' `healed` is %.0f hp a duel; its ablation drop is %.1f points.%n",
+                    kit.id(), other.isEmpty() ? "nothing" : String.join(", ", other), (double) healed / played,
+                    pct(commanderRate[h]) - pct(ablated[h])));
+        }
+
+        // 3. The ablated brain still casts the zeroed heal.
+        md.append("3. **In the ablation the brain still casts the zeroed heal**, spending energy and the cooldown on "
+                + "nothing, so the drop measures \"a healer whose heals do nothing\" and overstates healing's share of the "
+                + "team rate. Per ablated duel:\n");
+        for (int h : healers) {
+            md.append(String.format(Locale.ROOT, "   - %s: %.1f zeroed heal casts, %.0f energy.%n",
+                    roster.get(h).id(), zeroedCasts[h], zeroedEnergy[h]));
+        }
+        return md.append('\n').toString();
     }
 
     /** Each commander's team rate: the mean of the rates of the 18 teams it's in. */
@@ -194,7 +309,7 @@ class TeamBalanceReport {
 
     private static String write(List<Commander> roster, List<int[]> teams, int duels, double[] teamRate, int[] teamPlayed,
                                 long[] teamHealed, double[] commanderRate, double[] soloRate, List<Integer> healers,
-                                double[] ablated, double matrixSeconds, double seconds) {
+                                double[] ablated, double matrixSeconds, double seconds, String reading) {
         int n = roster.size();
         StringBuilder md = new StringBuilder("# Team balance report\n\n");
         md.append(String.format(Locale.ROOT, "%d teams, each against %d opponent teams (drawn from seed %d, no shared commander), "
@@ -202,6 +317,8 @@ class TeamBalanceReport {
                         + "plus each healer's duels again for the heal ablation. The %d duels took %.1f s; with the 1v1 rates "
                         + "and the ablation, %.1f s in all.%n%n",
                 teams.size(), OPPONENTS, DRAW_SEED, duels, TeamDuel.SIZE, TeamDuel.SIZE, duels, matrixSeconds, seconds));
+
+        md.append(reading);
 
         // The five bands.
         List<String> offCommanders = new ArrayList<>(), offHealers = new ArrayList<>(), offTeams = new ArrayList<>(),
