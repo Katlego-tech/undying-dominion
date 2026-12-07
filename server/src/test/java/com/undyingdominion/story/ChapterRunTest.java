@@ -187,6 +187,27 @@ class ChapterRunTest {
     }
 
     @Test
+    void aHordeChapterPathsUnderTheNodeBudget(@org.junit.jupiter.api.io.TempDir Path dir) throws Exception {
+        Files.createDirectories(dir.resolve("maps"));
+        Files.copy(folder().resolve("maps/yard.properties"), dir.resolve("maps/yard.properties"));
+        Files.writeString(dir.resolve("campaign.json"), """
+                {"title": "Horde", "chapters": [
+                  {"id": "siege", "title": "S", "map": "maps/yard.properties", "horde": true,
+                   "start": {"area": [1, 1, 2, 2]}, "objective": {"kind": "SURVIVE", "seconds": 5, "text": "t"}},
+                  {"id": "after", "title": "A", "map": "maps/yard.properties",
+                   "start": {"area": [1, 1, 2, 2]}, "objective": {"kind": "SURVIVE", "seconds": 5, "text": "t"}}]}
+                """);
+        Campaign horde = Campaign.load(dir);
+
+        GameRules siege = StoryDirector.rulesFor(horde.chapters().get(0));
+        assertEquals(60_000, siege.pathNodesPerTick());
+        assertEquals(300, siege.detourSearchLimit());
+        GameRules after = StoryDirector.rulesFor(horde.chapters().get(1));
+        assertEquals(0, after.pathNodesPerTick(), "a chapter without horde searches as today");
+        assertEquals(4000, after.detourSearchLimit());
+    }
+
+    @Test
     void theLastFewCreaturesOfAClearingChapterAreShownAndNoSooner() throws IOException {
         Chapter clearing = clearing(List.of());
         GameEngine engine = engineFor(clearing);

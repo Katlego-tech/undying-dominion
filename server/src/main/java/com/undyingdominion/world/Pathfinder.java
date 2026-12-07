@@ -24,6 +24,8 @@ public class Pathfinder {
 
     private final GameMap map;
     private final int maxExpanded;
+    /** Nodes expanded by every search since this finder was made (docs/design/sight-and-scale.md §3). */
+    private long expanded;
 
     public Pathfinder(GameMap map) {
         this(map, 4000);
@@ -62,6 +64,12 @@ public class Pathfinder {
      */
     public List<Position> findPath(Position start, Position goal, Predicate<Position> occupied,
                                    Movement movement, ToIntFunction<Position> extraCost, Predicate<Position> walls) {
+        return findPath(start, goal, occupied, movement, extraCost, walls, maxExpanded);
+    }
+
+    /** As above, looking at most {@code limit} nodes for this call instead of the finder's own cap (a horde's short detour). */
+    public List<Position> findPath(Position start, Position goal, Predicate<Position> occupied, Movement movement,
+                                   ToIntFunction<Position> extraCost, Predicate<Position> walls, int limit) {
         if (start.equals(goal)) return List.of();
 
         int w = map.getWidth(), h = map.getHeight();
@@ -78,13 +86,14 @@ public class Pathfinder {
 
         int best = startIdx;
         int bestH = heuristic(start, goal);
-        int expanded = 0;
+        int looked = 0;
 
-        while (!open.isEmpty() && expanded < maxExpanded) {
+        while (!open.isEmpty() && looked < limit) {
             int[] node = open.poll();
             int idx = node[0];
             if (closed[idx]) continue;
             closed[idx] = true;
+            looked++;
             expanded++;
 
             Position here = position(idx);
@@ -129,6 +138,11 @@ public class Pathfinder {
             path.addFirst(position(idx));
         }
         return new ArrayList<>(path);
+    }
+
+    /** Nodes expanded by every search since this finder was made. */
+    public long expanded() {
+        return expanded;
     }
 
     /** A tile a diagonal step may not cut the corner of: one {@code walls} closes, or one that costs extra to go through. */

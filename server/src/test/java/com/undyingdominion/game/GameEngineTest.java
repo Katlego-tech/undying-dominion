@@ -1170,4 +1170,85 @@ class GameEngineTest {
         for (int i = 0; i < limit && !done.getAsBoolean(); i++) engine.tick();
         assertTrue(done.getAsBoolean(), "condition not reached in " + limit + " ticks");
     }
+
+    // ------------------------------------------------------------------ horde pathing (docs/design/sight-and-scale.md §3)
+
+    /** A wild post that never moves: the hounds' own side, so it blocks their way and they never fight it. */
+    private static final UnitType HORDE_POST = UnitType.register(UnitType.builder("ENGINE_TEST_HORDE_POST", "Post")
+            .stats(5000, 0, 0, 10, 4).senses(0, 4).stationary(true).build());
+
+    @Test
+    void hordeRulesSetANodeBudgetAndShortDetours() {
+        assertEquals(0, GameRules.defaults().pathNodesPerTick(), "no limit unless a chapter asks");
+        assertEquals(4000, GameRules.defaults().detourSearchLimit(), "today's search cap");
+        assertEquals(60_000, GameRules.defaults().horde().pathNodesPerTick());
+        assertEquals(300, GameRules.defaults().horde().detourSearchLimit());
+    }
+
+    @Test
+    void aHordeOfHoundsAtAGapNeverSpendsMoreThanTheNodeBudget() {
+        List<Long> nodes = crowdAtAGap(GameRules.defaults().maxNeutrals(0).horde(), 7);
+
+        long most = nodes.stream().mapToLong(Long::longValue).max().orElseThrow();
+        assertTrue(most <= 64_000, "a tick expanded " + most + " nodes");
+        assertTrue(most >= 60_000, "the budget was reached, so some hounds waited: " + most);
+        assertEquals(nodes, crowdAtAGap(GameRules.defaults().maxNeutrals(0).horde(), 7),
+                "who waits is the same from one seed");
+    }
+
+    @Test
+    void withoutHordeTheSameCrowdSearchesAsBefore() {
+        List<Long> nodes = crowdAtAGap(GameRules.defaults().maxNeutrals(0), 7);
+
+        assertEquals(100 * 4000L, nodes.get(0), "every hound searches at once, each to today's cap");
+    }
+
+    @Test
+    void aHordeDetourLooksOnlyAShortWay() {
+        assertEquals(300, mostNodesInATickForABlockedHound(GameRules.defaults().maxNeutrals(0).horde()));
+        assertEquals(4000, mostNodesInATickForABlockedHound(GameRules.defaults().maxNeutrals(0)), "today's detour");
+    }
+
+    /**
+     * 100 hounds attack-moving from the north of a 100 x 60 field on a tile walled in south of a ruins line,
+     * whose 4-tile gap is held by posts: every full route search runs to its cap, and the crowd at the gap
+     * detours round itself. The nodes expanded in each of 60 ticks.
+     */
+    private static List<Long> crowdAtAGap(GameRules rules, long seed) {
+        GameMap map = new GameMap(100, 60, List.of(
+                new com.undyingdominion.world.Obstacle(0, 30, 47, 30, com.undyingdominion.world.Terrain.RUINS),
+                new com.undyingdominion.world.Obstacle(52, 30, 99, 30, com.undyingdominion.world.Terrain.RUINS),
+                new com.undyingdominion.world.Obstacle(48, 48, 52, 48, com.undyingdominion.world.Terrain.RUINS),
+                new com.undyingdominion.world.Obstacle(48, 52, 52, 52, com.undyingdominion.world.Terrain.RUINS),
+                new com.undyingdominion.world.Obstacle(48, 49, 48, 51, com.undyingdominion.world.Terrain.RUINS),
+                new com.undyingdominion.world.Obstacle(52, 49, 52, 51, com.undyingdominion.world.Terrain.RUINS)));
+        GameEngine world = new GameEngine(map, rules, new Random(seed));
+        for (int x = 48; x <= 51; x++) world.spawn(HORDE_POST, Unit.NEUTRAL, new Position(x, 30));
+        Position walledIn = new Position(50, 50);
+        for (int i = 0; i < 100; i++) {
+            world.spawn(UnitType.WOLF, Unit.NEUTRAL, new Position(25 + i % 50, 20 + i / 50 * 2)).orderMove(walledIn, true);
+        }
+        List<Long> nodes = new java.util.ArrayList<>();
+        for (int t = 0; t < 60; t++) {
+            world.tick();
+            nodes.add(world.nodesThisTick());
+        }
+        return nodes;
+    }
+
+    /**
+     * One hound ordered south across a 100 x 60 field through a line of posts that spans it: its route runs
+     * straight at the posts, and once it has waited there its detour finds no way round. The most nodes a tick.
+     */
+    private static long mostNodesInATickForABlockedHound(GameRules rules) {
+        GameEngine world = new GameEngine(new GameMap(100, 60, List.of()), rules, new Random(7));
+        for (int x = 0; x < 100; x++) world.spawn(HORDE_POST, Unit.NEUTRAL, new Position(x, 50));
+        world.spawn(UnitType.WOLF, Unit.NEUTRAL, new Position(50, 46)).orderMove(new Position(50, 55), false);
+        long most = 0;
+        for (int t = 0; t < 30; t++) {
+            world.tick();
+            most = Math.max(most, world.nodesThisTick());
+        }
+        return most;
+    }
 }

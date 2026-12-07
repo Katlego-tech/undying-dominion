@@ -835,6 +835,14 @@ The folder holds a `campaign.json` and the map files it names:
   `campaign.json: creature {NAME}: unknown movement {value}` (or `unknown structure {value}`), and
   `{chapter id}: {TYPE} placed on an unwalkable tile {x},{y}` for a creature placed where it can't
   stand.
+- **A horde.** `"horde": true` on a chapter (default `false`) is for hundreds of creatures on the
+  field at once: route searches share a budget of 60,000 path nodes a tick, and a unit that finds
+  it spent keeps its order and asks again the next tick (units ask in the order they came onto the
+  field, so a replay or a resumed save waits the same ones). A unit blocked by others looks only a
+  short way round (300 nodes, against 4,000 otherwise) and, finding none, heads for the nearest tile
+  it found. A full route still looks as far as it does today. In a crowd a unit may wait or take a
+  short way round rather than a long one, and a big wave starts moving over a few ticks rather than
+  all at once. A chapter without `horde` paths exactly as before.
 
 ## Saving
 

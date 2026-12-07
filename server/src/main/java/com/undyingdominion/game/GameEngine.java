@@ -50,6 +50,11 @@ public class GameEngine {
     private final GameRules rules;
     private final Random random;
     private final Pathfinder pathfinder;
+    /**
+     * Path nodes {@link #stepToward}'s route searches and detours have expanded this tick, reset as each tick
+     * starts (docs/design/sight-and-scale.md §3); with {@code pathNodesPerTick} set, no search starts at or past it.
+     */
+    private long nodesThisTick;
 
     private final Queue<Command> inbox = new ConcurrentLinkedQueue<>();
     private final AtomicInteger nextPlayerId = new AtomicInteger(1);
@@ -155,6 +160,7 @@ public class GameEngine {
     public void tick() {
         events.clear();
         sightThisTick.clear();
+        nodesThisTick = 0;
 
         Command command;
         while ((command = inbox.poll()) != null) {
@@ -1616,7 +1622,11 @@ public class GameEngine {
         boolean goalMoved = !goal.equals(unit.getPathGoal());
         boolean due = tick - unit.getPathComputedTick() >= 3;
         if (unit.path().isEmpty() ? (goalMoved || due) : (goalMoved && due)) {
+            // Over a horde's budget the unit keeps its order and asks again next tick, in insertion order.
+            if (!searchesLeft()) return true;
+            long before = pathfinder.expanded();
             unit.setPath(pathfinder.findPath(unit.getPosition(), goal, ownTrap, type.movement, breach(unit), closed), goal, tick);
+            nodesThisTick += pathfinder.expanded() - before;
         }
         Position next = unit.path().peekFirst();
         if (next == null) return false;
@@ -1635,11 +1645,14 @@ public class GameEngine {
             unit.incrementBlocked();
             if (unit.getBlockedTicks() < 3) return true;
             if (!chasing && next.equals(goal)) return false;
+            if (!searchesLeft()) return true;
 
+            long before = pathfinder.expanded();
             List<Position> detour = pathfinder.findPath(unit.getPosition(), goal, p -> {
                 Unit other = layer.get(p);
                 return (other != null && other != unit) || ownTrap.test(p);
-            }, type.movement, breach(unit), closed);
+            }, type.movement, breach(unit), closed, rules.detourSearchLimit());
+            nodesThisTick += pathfinder.expanded() - before;
             unit.setPath(detour, goal, tick);
             return !detour.isEmpty() || chasing;
         }
@@ -1648,6 +1661,16 @@ public class GameEngine {
         unit.resetBlocked();
         moveUnit(unit, next);
         return true;
+    }
+
+    /** Whether a route search or a detour may start this tick: always, unless a horde's node budget is spent. */
+    private boolean searchesLeft() {
+        return rules.pathNodesPerTick() == 0 || nodesThisTick < rules.pathNodesPerTick();
+    }
+
+    /** Path nodes this tick's route searches and detours have expanded so far (the whole last tick, between ticks). */
+    long nodesThisTick() {
+        return nodesThisTick;
     }
 
     /** Moves a unit one tile, charges its move cooldown, and springs any trap it lands on. */

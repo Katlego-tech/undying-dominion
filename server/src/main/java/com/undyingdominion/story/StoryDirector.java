@@ -249,7 +249,9 @@ public class StoryDirector {
     }
 
     static GameRules rulesFor(Chapter chapter) {
-        return GameRules.defaults().maxNeutrals(0).startingSoul(chapter.startingSoul()).startLevel(chapter.startLevel());
+        GameRules rules = GameRules.defaults().maxNeutrals(0).startingSoul(chapter.startingSoul()).startLevel(chapter.startLevel());
+        // A horde chapter paths under a node budget a tick, with short detours (docs/design/sight-and-scale.md §3).
+        return chapter.horde() ? rules.horde() : rules;
     }
 
     private void publishStatus() {
