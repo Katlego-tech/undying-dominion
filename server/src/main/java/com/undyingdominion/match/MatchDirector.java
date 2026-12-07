@@ -411,10 +411,12 @@ public final class MatchDirector {
         int players = seated();
         GameEngine next = new GameEngine(homeMap, matchWorldRules(), random);
         if (rules.teams()) {
-            // Before the swap: the joins it queues read each player's team for their colour and start.
-            for (Player player : server.engine().getPlayers()) {
-                assign(player.getId());
-                if (teams.containsKey(player.getId())) next.sides().assign(player.getId(), teams.get(player.getId()));
+            // Before the swap: the joins it queues read each player's team for their colour and start. Every
+            // seat it joins, including one whose join hasn't landed here yet: that one is assigned now, by the
+            // join rule (§4), since its own assignment would come once the lobby has closed.
+            for (int id : server.seatedIds()) {
+                assign(id);
+                if (teams.containsKey(id)) next.sides().assign(id, teams.get(id));
             }
         }
         int teamsPlaying = teamSizes().size();
@@ -611,9 +613,9 @@ public final class MatchDirector {
         log.info("Back to the lobby");
     }
 
-    /** A joiner's team, once their seat is taken. Loop thread. */
+    /** A joiner's team, once their seat is taken: in the lobby only, as the match fixes teams (§3). Loop thread. */
     private void assign(int playerId) {
-        if (teams.containsKey(playerId) || !server.isSeated(playerId)) return;
+        if (phase != Phase.LOBBY || teams.containsKey(playerId) || !server.isSeated(playerId)) return;
         int team = smallestTeam(rules, teams);
         teams.put(playerId, team);
         log.info("Player {} is on Team {}", playerId, Team.of(team).name());
@@ -622,9 +624,9 @@ public final class MatchDirector {
     /** The number of players on each team that has any, by team number. */
     private Map<Integer, Integer> teamSizes() {
         Map<Integer, Integer> sizes = new HashMap<>();
-        for (Player player : server.engine().getPlayers()) {
-            int team = teamOf(player.getId());
-            if (team != 0 && !leavers.containsKey(player.getId())) sizes.merge(team, 1, Integer::sum);
+        for (int id : server.seatedIds()) {
+            int team = teamOf(id);
+            if (team != 0 && !leavers.containsKey(id)) sizes.merge(team, 1, Integer::sum);
         }
         return sizes;
     }

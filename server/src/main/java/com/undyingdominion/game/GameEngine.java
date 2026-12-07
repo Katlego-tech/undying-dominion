@@ -703,9 +703,9 @@ public class GameEngine {
         // The commander they rise as: a pick made while down takes over at the rise.
         UnitType type = (player.nextCommander() != null ? player.nextCommander() : player.commander()).unit();
         Unit mate = firstLivingMate(player);
-        Position spot = mate != null ? freeTileNear(mate.getPosition(), 3, type)
-                : startArea == null ? randomFreeTile(6, layerOf(type), player.getId())
-                : randomFreeTileIn(startArea, type);
+        Position spot = mate != null ? freeTileNear(mate.getPosition(), 3, type) : null;
+        // No team-mate standing, or no room beside them: clear of every hostile commander, as without teams.
+        if (spot == null) spot = startArea == null ? randomFreeTile(6, layerOf(type), player.getId()) : randomFreeTileIn(startArea, type);
         if (spot == null) spot = randomFreeTile(0, layerOf(type), player.getId());
         if (spot == null) {
             player.setRespawnAtTick(tick + 1);

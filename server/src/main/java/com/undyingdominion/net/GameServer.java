@@ -823,6 +823,14 @@ public class GameServer {
         return null;
     }
 
+    /**
+     * The player id of every seat, connected or away, lowest first: every player a {@link #replaceEngine}
+     * joins into the new world, including a seat whose join hasn't landed in this one yet. Any thread.
+     */
+    public List<Integer> seatedIds() {
+        return seats.all().stream().map(seat -> seat.playerId).sorted().toList();
+    }
+
     /** Whether this player still holds a seat, connected or away. Any thread. */
     public boolean isSeated(int playerId) {
         return seats.get(playerId) != null;
