@@ -364,6 +364,9 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
         if (!built && c.has("blocksSight")) {
             throw new IllegalArgumentException("campaign.json: creature " + name + ": blocksSight is for structures");
         }
+        if (built && c.optBoolean("stealthed", false)) {
+            throw new IllegalArgumentException("campaign.json: creature " + name + ": a structure can't be stealthed");
+        }
         Movement movement = movement(name, c.optString("movement", "GROUND"));
         if (c.has("descend") && movement != Movement.CLIMBS) {
             throw new IllegalArgumentException("campaign.json: creature " + name + ": descend is for climbers");

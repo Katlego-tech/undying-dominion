@@ -16,6 +16,7 @@ import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class VisibilityTest {
@@ -31,6 +32,17 @@ class VisibilityTest {
     /** A wild creature created stealthed (docs/design/sight-and-scale.md §3), with a light blow so its victim lives. */
     private static final UnitType STALKER = UnitType.register(UnitType.builder("VISIBILITY_TEST_STALKER", "Veil Stalker")
             .stats(180, 5, 1, 10, 4).senses(6, 6).startsStealthed(true).build());
+
+    /** A stealthed creature rooted in place that shoots 4 tiles. */
+    private static final UnitType SNIPER = UnitType.register(UnitType.builder("VISIBILITY_TEST_SNIPER", "Veil Sniper")
+            .stats(180, 5, 4, 10, 4).senses(6, 6).stationary(true).startsStealthed(true).build());
+
+    /** A stealthed creature rooted in place that can't strike, with a 5-tile bolt it casts as a skill. */
+    private static final UnitType HEXER = UnitType.register(UnitType.builder("VISIBILITY_TEST_HEXER", "Veil Hexer")
+            .stats(180, 0, 0, 10, 4).senses(6, 6).stationary(true).startsStealthed(true)
+            .skills(List.of(new Skill(new Ability("visibility-test-bolt", "Bolt", null, Ability.Target.ENEMY, 0, 30, 5, 0,
+                    Ability.Affects.TARGET, List.of(new Effect.Damage(5, 0, Ability.Affects.TARGET, Element.PHYSICAL))),
+                    Skill.When.READY, 0, false, List.of()))).build());
 
     /** A wall of ruins at x = 10 across the whole height. */
     private final GameMap map = new GameMap(20, 10, List.of(new Obstacle(10, 0, 10, 9, Terrain.RUINS)));
@@ -180,6 +192,102 @@ class VisibilityTest {
 
         for (int i = 0; i < 30; i++) engine.tick();
         assertFalse(stalker.has(Status.STEALTHED), "it doesn't come back on its own");
+    }
+
+    /** Review of #85, item 3: a ranged strike ends the stealth too. */
+    @Test
+    void aStealthedCreatureShowsOnceItShoots() {
+        GameEngine engine = new GameEngine(new GameMap(30, 20, List.of()), GameRules.defaults().maxNeutrals(0), new Random(3));
+        Player vesper = joinAt(engine, "Vesper", new Position(2, 2));
+        Unit sniper = engine.spawn(SNIPER, Unit.NEUTRAL, new Position(15, 10));
+        Unit victim = engine.spawn(UnitType.SKELETON_WARRIOR, vesper.getId(), new Position(12, 10));
+
+        for (int i = 0; i < 40 && victim.getHp() == victim.getType().maxHp; i++) engine.tick();
+        assertTrue(victim.getHp() < victim.getType().maxHp, "it shot from 3 tiles");
+        assertEquals(new Position(15, 10), sniper.getPosition(), "without moving");
+        assertFalse(sniper.has(Status.STEALTHED), "and shooting ended its stealth");
+        assertTrue(unitIds(engine, vesper).contains(sniper.getId()));
+    }
+
+    /** Review of #85, item 3: a creature's cast ends the stealth (Abilities.castBy). */
+    @Test
+    void aStealthedCreatureShowsOnceItCasts() {
+        GameEngine engine = new GameEngine(new GameMap(30, 20, List.of()), GameRules.defaults().maxNeutrals(0), new Random(3));
+        Player vesper = joinAt(engine, "Vesper", new Position(2, 2));
+        Unit hexer = engine.spawn(HEXER, Unit.NEUTRAL, new Position(15, 10));
+        Unit victim = engine.spawn(UnitType.SKELETON_WARRIOR, vesper.getId(), new Position(11, 10));
+
+        for (int i = 0; i < 40 && victim.getHp() == victim.getType().maxHp; i++) engine.tick();
+        assertTrue(victim.getHp() < victim.getType().maxHp, "its bolt struck from 4 tiles");
+        assertTrue(engine.getEvents().stream().anyMatch(e -> e.kind() == GameEvent.Kind.CAST && e.a() == hexer.getId()));
+        assertFalse(hexer.has(Status.STEALTHED), "and casting ended its stealth");
+    }
+
+    // ------------------------------------------------------------------ events don't give a hidden creature away (review of #85, item 1)
+
+    @Test
+    void aRaiseIsntSentToAPlayerWhoCantSeeTheRisenStalker() {
+        GameEngine engine = new GameEngine(new GameMap(30, 20, List.of()), GameRules.defaults().maxNeutrals(0), new Random(3));
+        Player vesper = joinAt(engine, "Vesper", new Position(5, 10));
+        Player corvin = joinAt(engine, "Corvin", new Position(27, 17));
+        Unit wild = engine.spawn(STALKER, Unit.NEUTRAL, new Position(7, 10));
+        wild.takeDamage(10_000, vesper.getId());
+        engine.tick();
+        Corpse corpse = engine.getCorpses().iterator().next();
+        engine.spawn(UnitType.SKELETON_WARRIOR, corvin.getId(), new Position(11, 10));
+        vesper.setSoul(100);
+
+        engine.submit(new Command.Raise(vesper.getId(), corpse.id()));
+        engine.tick();
+        Unit risen = engine.getUnits().stream().filter(u -> u.getType() == STALKER).findFirst().orElseThrow();
+        assertTrue(risen.has(Status.STEALTHED));
+        assertTrue(engine.sightOf(corvin).sees(risen.getPosition()), "Corvin sees the tile");
+        assertFalse(unitIds(engine, corvin).contains(risen.getId()), "but not the stalker");
+        assertFalse(eventIds(engine, corvin, "RAISE").contains(risen.getId()), "nor the raise that would give it away");
+        assertTrue(eventIds(engine, vesper, "RAISE").contains(risen.getId()), "which its own player still gets");
+    }
+
+    @Test
+    void aSummonIsntSentToAPlayerWhoCantSeeTheStalker() {
+        GameEngine engine = new GameEngine(new GameMap(30, 20, List.of()), GameRules.defaults().maxNeutrals(0), new Random(3));
+        Player vesper = joinAt(engine, "Vesper", new Position(5, 10));
+        Player corvin = joinAt(engine, "Corvin", new Position(27, 17));
+        engine.spawn(UnitType.SKELETON_WARRIOR, corvin.getId(), new Position(11, 10));
+        engine.tick();
+
+        Unit summoned = engine.summonFree(STALKER, vesper, new Position(7, 10), 0);
+        assertTrue(engine.sightOf(corvin).sees(summoned.getPosition()), "Corvin sees the tile");
+        assertFalse(eventIds(engine, corvin, "SUMMON").contains(summoned.getId()), "but not the summon");
+        assertTrue(eventIds(engine, vesper, "SUMMON").contains(summoned.getId()), "which its own player still gets");
+    }
+
+    @Test
+    void anExpiryIsntSentToAPlayerWhoCouldntSeeTheStalker() {
+        GameEngine engine = new GameEngine(new GameMap(30, 20, List.of()), GameRules.defaults().maxNeutrals(0), new Random(3));
+        Player vesper = joinAt(engine, "Vesper", new Position(5, 10));
+        Player corvin = joinAt(engine, "Corvin", new Position(27, 17));
+        Unit wild = engine.spawn(STALKER, Unit.NEUTRAL, new Position(7, 10));
+        wild.takeDamage(10_000, vesper.getId());
+        engine.tick();
+        vesper.setSoul(100);
+        engine.submit(new Command.Raise(vesper.getId(), engine.getCorpses().iterator().next().id()));
+        engine.tick();
+        Unit risen = engine.getUnits().stream().filter(u -> u.getType() == STALKER).findFirst().orElseThrow();
+        engine.spawn(UnitType.SKELETON_WARRIOR, corvin.getId(), risen.getPosition().offset(4, 0));
+        risen.setExpiresAtTick(engine.getTick() + 1);
+
+        for (int i = 0; i < 3 && engine.getUnit(risen.getId()) != null; i++) engine.tick();
+        assertNull(engine.getUnit(risen.getId()), "it returned to the dead");
+        assertTrue(engine.sightOf(corvin).sees(risen.getPosition()), "on a tile Corvin sees");
+        assertFalse(eventIds(engine, corvin, "DEATH").contains(risen.getId()), "but Corvin isn't told");
+        assertTrue(eventIds(engine, vesper, "DEATH").contains(risen.getId()), "its own player is");
+    }
+
+    /** The {@code a} of every event of this kind in a player's state. */
+    private static List<Integer> eventIds(GameEngine engine, Player player, String kind) {
+        JSONArray events = new JSONObject(SnapshotWriter.state(engine, player, SnapshotWriter.scoreboard(engine))).getJSONArray("events");
+        return IntStream.range(0, events.length()).mapToObj(events::getJSONObject)
+                .filter(e -> e.getString("kind").equals(kind)).map(e -> e.getInt("a")).toList();
     }
 
     private static Player joinAt(GameEngine engine, String name, Position at) {
