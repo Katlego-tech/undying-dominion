@@ -310,6 +310,13 @@ class TeamMatchAcceptanceTest {
         List<String[]> rows = recorded();
         assertEquals(1, rows.size());
         assertEquals("Team Dusk", rows.getFirst()[0]);
+        JSONObject standings = new JSONObject(rows.getFirst()[1]);
+        assertEquals(2, standings.getInt("teamSize"), "a team match's standings are the object");
+        assertEquals(4, standings.getJSONArray("rows").length());
+        for (int i = 0; i < 4; i++) {
+            JSONObject row = standings.getJSONArray("rows").getJSONObject(i);
+            assertEquals(row.getString("name").matches("Vesper|Ilse") ? 1 : 2, row.getInt("team"), row.toString());
+        }
     }
 
     /** #18: a team scores its members' sum; at time the higher team wins on score, with no final blow. */
@@ -331,6 +338,7 @@ class TeamMatchAcceptanceTest {
         assertEquals(8, team(match, 1).getInt("score"), "Dusk: 5 + 3");
         assertEquals(6, team(match, 2).getInt("score"), "Moss: 6 + 0");
         assertEquals(1, match.getJSONArray("teams").getJSONObject(0).getInt("team"), "teams lead with the top score");
+        awaitHeadline("Match · running · \\d:\\d\\d · Team Dusk 8");
 
         runOutTheClock(60);
 
@@ -482,6 +490,16 @@ class TeamMatchAcceptanceTest {
             }
         });
         return risenAt;
+    }
+
+    /** The dashboard's headline, once it matches this pattern. */
+    private void awaitHeadline(String pattern) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
+        while (System.nanoTime() < deadline) {
+            if (dominion.match().headline().matches(pattern)) return;
+            sleep(50);
+        }
+        fail("the headline never read " + pattern + ": " + dominion.match().headline());
     }
 
     private static void awaitRisen(Map<Integer, Position> risenAt, List<Integer> ids) {

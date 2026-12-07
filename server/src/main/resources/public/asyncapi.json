@@ -100,6 +100,9 @@
         },
         "ready": {
           "$ref": "#/components/messages/ready"
+        },
+        "team": {
+          "$ref": "#/components/messages/team"
         }
       }
     }
@@ -388,6 +391,17 @@
       "messages": [
         {
           "$ref": "#/channels/dominion/messages/ready"
+        }
+      ]
+    },
+    "sendTeam": {
+      "action": "send",
+      "channel": {
+        "$ref": "#/channels/dominion"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/dominion/messages/team"
         }
       ]
     }
@@ -1743,7 +1757,7 @@
             },
             "match": {
               "type": "object",
-              "description": "Match servers only (`--match`), in every state. The match's notices arrive in `you.notices`: `The match begins: {minutes}. Each commander rises once.` (`1 minute`, `10 minutes`), `{name} has fallen. One rise left.`, `{name} has fallen and is out.`, `Time. {names} are level on {score}. Sudden death: no rises, last one standing wins.`, `{name} is the last one standing.`, `{name} wins the match with {score}.`, `The match is drawn between {names}.` and `Back to the lobby. Ready up for the next match.` `{names}` reads `A`, `A and B` or `A, B and C`, in standings order. With `--teams`, each joiner is put on the team with the fewest players (ties to the lowest number) and can move in the lobby with `team`; a join is refused with `Every team is full` once every team is.",
+              "description": "Match servers only (`--match`), in every state. The match's notices arrive in `you.notices`: `The match begins: {minutes}. Each commander rises once.` (`1 minute`, `10 minutes`), `{name} has fallen. One rise left.`, `{name} has fallen and is out.`, `Time. {names} are level on {score}. Sudden death: no rises, last one standing wins.`, `{name} is the last one standing.`, `{name} wins the match with {score}.`, `The match is drawn between {names}.` and `Back to the lobby. Ready up for the next match.` `{names}` reads `A`, `A and B` or `A, B and C`, in standings order. With `--teams`, each joiner is put on the team with the fewest players (ties to the lowest number) and can move in the lobby with `team`; a join is refused with `Every team is full` once every team is. A team match reads with teams for players: `The match begins: {minutes}, {n} teams. Each commander rises once.`, `Team {name} is out.` (after the player's `{name} has fallen and is out.`), `Time. {teams} are level on {score}. Sudden death: no rises, last team standing wins.`, `Team {name} is the last team standing.`, `Team {name} wins the match with {score}.` and `The match is drawn between {teams}.`, where `{teams}` joins `Team Dusk` names the same way, in `teams` order.",
               "properties": {
                 "phase": {
                   "type": "string",
@@ -1782,7 +1796,7 @@
                     },
                     "out": {
                       "type": "boolean",
-                      "description": "True once you are out of this match. Your state then has no fog."
+                      "description": "True once you are out of this match. Your state then has no fog; with teams, only once your whole team is out, and until then you see what your team sees."
                     },
                     "ready": {
                       "type": "boolean",
@@ -1913,7 +1927,7 @@
                   "items": {
                     "type": "integer"
                   },
-                  "description": "Player ids still fighting in sudden death; empty otherwise."
+                  "description": "Player ids still fighting in sudden death; empty otherwise. With teams, the members still in of the tied teams."
                 },
                 "winner": {
                   "type": [
@@ -1938,7 +1952,7 @@
                     "object",
                     "null"
                   ],
-                  "description": "In `over`, when a fall put the second-to-last player out and so ended the match; null when it was decided on score, by a draw, or by a player leaving.",
+                  "description": "In `over`, when a fall put the second-to-last player (with teams, the second-to-last team) out and so ended the match; null when it was decided on score, by a draw, or by a player leaving.",
                   "properties": {
                     "victim": {
                       "type": "string"
@@ -2197,6 +2211,9 @@
                 "A match is under way. Join when it ends",
                 "The match has already begun",
                 "Pick a commander first",
+                "That team is full",
+                "Teams are off in this match",
+                "Every team is full",
                 "A match can't be paused",
                 "A match can't be resumed"
               ]
@@ -2395,7 +2412,7 @@
       },
       "ready": {
         "name": "ready",
-        "summary": "Match servers only, in the lobby: ready up, or stand down. The match begins once every connected player is ready and at least 2 are seated, or when the host types `start`. Sent straight after `join`, it is applied once the join has landed, and the latest value sent wins. Answers `Pick a commander first` to `ready: true` from a player who hasn't picked (joined with a `commander` or sent `pick`), `The match has already begun` outside the lobby, and `Could not parse arguments` without a boolean `ready`. Elsewhere it is `Unsupported command`.",
+        "summary": "Match servers only, in the lobby: ready up, or stand down. The match begins once every connected player is ready and at least 2 are seated (with teams: at least 2 teams have players, and team sizes differ by at most 1), or when the host types `start` (with teams, any sizes, but at least 2 teams). Sent straight after `join`, it is applied once the join has landed, and the latest value sent wins. Answers `Pick a commander first` to `ready: true` from a player who hasn't picked (joined with a `commander` or sent `pick`), `The match has already begun` outside the lobby, and `Could not parse arguments` without a boolean `ready`. Elsewhere it is `Unsupported command`.",
         "payload": {
           "type": "object",
           "properties": {
@@ -2416,6 +2433,35 @@
             "payload": {
               "command": "ready",
               "ready": true
+            }
+          }
+        ]
+      },
+      "team": {
+        "name": "team",
+        "summary": "Match servers with `--teams` 2 to 4 only, in the lobby: move to another team, 1 to 4 (Dusk, Moss, Blood, Tide). Moving clears your `ready`; asking for the team you're on does nothing. Answers `That team is full` when it has `teamSize` players already (you stay where you were), `Teams are off in this match` on a match server without teams, `The match has already begun` outside the lobby, and `Could not parse arguments` without an integer `team` from 1 to 4. Elsewhere it is `Unsupported command`.",
+        "payload": {
+          "type": "object",
+          "properties": {
+            "command": {
+              "const": "team"
+            },
+            "team": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4
+            }
+          },
+          "required": [
+            "command",
+            "team"
+          ]
+        },
+        "examples": [
+          {
+            "payload": {
+              "command": "team",
+              "team": 2
             }
           }
         ]

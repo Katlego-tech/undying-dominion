@@ -136,6 +136,24 @@ class MatchConsoleTest {
     }
 
     @Test
+    void aTeamMatchIsListedWithItsTeamsAndEachStandingsTeam() {
+        matchServer(keeping());
+        Instant played = Instant.parse("2026-11-28T18:00:00Z");
+        recorded.add(new MatchResult("arena", "arena", played, 312, "Team Dusk", List.of(
+                new Standing("Vesper", 7, 3, 1, true, 1), new Standing("Brann", 5, 1, 1, false, 1),
+                new Standing("Corvin", 4, 4, 0, false, 2), new Standing("Ilse", 2, 2, 0, false, 2)), 2));
+
+        console.handle("results");
+
+        awaitLine(WHEN.format(played) + " · arena · 5:12 · teams of 2 · Team Dusk won");
+        List<String> lines = printed().lines().toList();
+        assertTrue(lines.contains("    Vesper · Dusk · 7 · 3 kills · 1 commander · in"), printed());
+        assertTrue(lines.contains("    Brann · Dusk · 5 · 1 kill · 1 commander · out"), printed());
+        assertTrue(lines.contains("    Corvin · Moss · 4 · 4 kills · 0 commanders · out"), printed());
+        assertTrue(lines.contains("    Ilse · Moss · 2 · 2 kills · 0 commanders · out"), printed());
+    }
+
+    @Test
     void resultsThatCannotBeReadSaySo() {
         matchServer(new MatchDao() {
             @Override public void record(MatchResult result) { }

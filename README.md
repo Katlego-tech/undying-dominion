@@ -65,6 +65,7 @@ docker run -p 5050:5050 -v dominion-data:/data undying-dominion
 | | `--campaign` | none | Play a story campaign from a folder instead of a free-for-all (see Campaigns) |
 | | `--resume` | none | Carry on from a saved game instead (see Saving). Takes its campaign from the save, so it can't be combined with `--campaign` or `--map` |
 | | `--match` | off | Run timed matches of this many minutes, 1 to 60, on the `--map` (see Matches). Anything else is refused with `--match takes 1 to 60 minutes`, and with `--campaign` or `--resume` it's refused with `--match plays on a map; drop --campaign and --resume` |
+| | `--teams` | `1` | With `--match`, play in teams of this size, 2 to 4, under four banners (see Matches, Teams). `1` is every commander for themselves. Anything else is refused with `--teams takes 1 to 4`, and without `--match` with `--teams needs --match` |
 | | `--match-minutes` | `10` | On a plain start, the length of the match world's matches, 1 to 60; `0` runs no match world (see Matches). Anything else is refused with `--match-minutes takes 0 to 60 minutes`, and with `--match`, `--campaign`, `--resume` or `-m` it's refused with `--match-minutes is for a plain start, which runs every mode` |
 | | `--db` | `undying-dominion.db` | The SQLite file saved games and match results are kept in |
 | | `--grace` | `30` | Seconds a dropped player's place is kept for them to rejoin, 0 to 3600. `0` removes them as soon as their connection drops |
@@ -250,6 +251,42 @@ java -jar target/undying-dominion-0.1.0-SNAPSHOT-jar-with-dependencies.jar --mat
 - **Results** are recorded in the `--db` file, one row per match: when, the map, how long it ran,
   the winner (none for a draw) and every player's standing. The host's `results` lists the last 10.
 
+### Teams
+
+Start a match server with `--teams <size>` (2 to 4) and it plays a **team battle royale**: the same
+lobby, match and results, with players on teams instead of alone. With `--teams 1` (the default)
+everything above holds as written.
+
+```bash
+java -jar target/undying-dominion-0.1.0-SNAPSHOT-jar-with-dependencies.jar --match 10 --teams 2
+```
+
+- **Four banners.** There are always four teams: **Dusk** (violet), **Moss** (green), **Blood** (red)
+  and **Tide** (cyan), each with up to `--teams` players. A joiner goes to the team with the fewest
+  players, ties to the lowest number, so the first four joiners spread over all four banners. In the
+  lobby, `{"command":"team","team":2}` moves you to Moss and clears your `ready`. A full team answers
+  `That team is full`, and a server without teams answers `Teams are off in this match`. Once every
+  team is full, a `join` is refused with `Every team is full`.
+- **Starting.** Readiness starts the match when every connected player is ready, at least 2 teams have
+  players, and team sizes differ by at most one. The host's `start` starts uneven teams too (3 against 1),
+  but never one team alone: it answers `A match needs at least 2 teams`. The match begins with
+  `The match begins: 10 minutes, 2 teams. Each commander rises once.`
+- **Team-mates.** Your units take your team's colour. Team-mates share sight, can't hurt each other, and
+  heal, shield and buff each other. You can't command a team-mate's units. A team starts together:
+  each commander starts, and rises, within 3 tiles of its lowest-id living team-mate's commander,
+  and otherwise 6 tiles clear of every enemy commander.
+- **In and out.** Each commander still rises once. A team is in while any member is. When a team's
+  last member is put out, everyone is told `Team Moss is out.` An out player whose team fights on
+  sees only what the team sees; once the whole team is out, they see the whole map.
+- **Deciding the winner** reads as above with "team" for "player". A team's score is its members' sum,
+  leavers included. Wins read `Team Dusk is the last team standing.` or
+  `Team Dusk wins the match with 12.` A tie at time goes to sudden death between the tied teams
+  (`Time. Team Dusk and Team Moss are level on 12. Sudden death: no rises, last team standing wins.`), and if that runs out,
+  `The match is drawn between Team Dusk and Team Moss.` The final blow is the fall that put the
+  second-to-last team out.
+- **Results** name the team (`match.winner` is `Team Dusk`, and `match.winnerTeam` is its number), and
+  teams are kept when the lobby reopens, so the same sides can rematch.
+
 ### Home and away
 
 A Dominion's home map is its `--map`, and whoever runs the server is its host. Two players can play
@@ -272,7 +309,9 @@ series off both hosts' `results`.
    `match.standings` for everyone else.
 4. If the phase turns `sudden-death`, `match.contenders` lists the player ids still fighting. If
    you're not among them, `match.you.out` is true and you can only watch.
-5. In `over`, read `match.winner` (null for a draw), `match.draw` and `match.finalBlow`.
+5. In `over`, read `match.winner` (null for a draw), `match.draw` and `match.finalBlow`. In a team
+   match, also `match.winnerTeam`; `match.you.team` and each `match.standings[].team` say who your
+   team-mates are, and `match.teams` lists each team with its score. Send `team` in the lobby to move.
    `match.highlightFor` counts the highlight down to 0, and `match.endsIn` counts down to the lobby.
 6. Back in the lobby you get another `welcome`, `match.phase` is `lobby` again and nobody is ready:
    send `ready` for the next match.
@@ -307,7 +346,7 @@ Started in a terminal, the server takes over the window with a live dashboard:
 - **Header:** the port, the tick time, a link other players on your network can open, and who has
   paused the world, when someone has. A campaign shows its chapter there, and a match server (or, on
   a plain start, the match world while it's the one drawn) its headline instead: `Match · {phase} · {m:ss} · {leader} {score}`, for example
-  `Match · running · 4:12 · Vesper 7`, with the match clock (the full length in the lobby, the time
+  `Match · running · 4:12 · Vesper 7` (in a team match, the leading team: `Match · running · 4:12 · Team Dusk 12`), with the match clock (the full length in the lobby, the time
   to the lobby in `over`).
 - **Worlds** (on a plain start): every world running, the free-for-all first, then the match world,
   then each player's campaign, with the one drawn marked: `Worlds  ▸ Free-for-all 2 · Match 3 · Campaign · Lin`. Press `[` or `]`
@@ -329,7 +368,7 @@ reading the same commands plus `quit` from standard input.
 On a match server, `start` starts the match from the lobby, ready or not. On a plain start, `start`
 and `results` work from any world's console and go to the match world; the plain console says so
 as it starts: `* Matches of 10 minutes in the match world: players ready up in its lobby, or type start.` It answers
-`A match needs at least 2 commanders` with fewer seated, and `A match is already under way` outside
+`A match needs at least 2 commanders` with fewer seated (with teams, `A match needs at least 2 teams` with only one), and `A match is already under way` outside
 the lobby. `results` prints the last 10 recorded matches, oldest first, so the newest is the last block
 printed and stays in view at the bottom of the dashboard's log pane:
 
@@ -340,10 +379,15 @@ printed and stays in view at the bottom of the dashboard's log pane:
 2026-11-29 19:30 SAST · default · 13:00 · drawn
     Corvin · 5 · 1 kill · 1 commander · in
     Vesper · 5 · 5 kills · 0 commanders · in
+2026-11-30 20:10 SAST · default · 5:12 · teams of 2 · Team Dusk won
+    Vesper · Dusk · 7 · 3 kills · 1 commander · in
+    Brann · Dusk · 5 · 1 kill · 1 commander · out
+    Corvin · Moss · 4 · 4 kills · 0 commanders · out
+    Ilse · Moss · 2 · 2 kills · 0 commanders · out
 ```
 
-Each match reads when (in the server's time zone), map, length, and the winner or `drawn`, then
-every player's score, kills, commanders destroyed (`commanders`) and whether they were still in. With none it prints
+Each match reads when (in the server's time zone), map, length, `teams of {size}` for a team match,
+and the winner or `drawn`, then every player's name, team (in a team match), score, kills, commanders destroyed (`commanders`) and whether they were still in. With none it prints
 `No matches recorded.` Elsewhere (a campaign server, or a plain start with `--match-minutes 0`) both
 answer `This Dominion is not running matches.`
 

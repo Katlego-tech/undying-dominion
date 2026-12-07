@@ -112,6 +112,35 @@ class BotBrainTest {
     }
 
     @Test
+    void itLeavesATeamMateAloneAndGoesForTheEnemy() {
+        JSONArray units = units(necromancer(20, 15), unit(11, "SKELETON_WARRIOR", ME, 21, 15),
+                unit(30, "NECROMANCER", 4, 22, 15), unit(31, "SKELETON_WARRIOR", 4, 22, 16),
+                unit(40, "NECROMANCER", 5, 30, 15));
+        JSONObject state = state(0, 0, units, corpses()).put("match", new JSONObject().put("standings", new JSONArray()
+                .put(new JSONObject().put("id", ME).put("team", 1))
+                .put(new JSONObject().put("id", 4).put("team", 1))
+                .put(new JSONObject().put("id", 5).put("team", 2))));
+
+        List<JSONObject> commands = brain.decide(state);
+
+        JSONObject charge = command(commands, "move");
+        assertEquals(List.of(11), charge.getJSONArray("units").toList());
+        assertEquals(30, charge.getInt("x"), "past the team-mate at 22, to the enemy commander at 30");
+        assertEquals(1, commands.stream().filter(c -> c.getString("command").equals("move")).count(),
+                "no stepping back from a team-mate standing close");
+    }
+
+    @Test
+    void withoutTeamsEveryOtherPlayerIsAnEnemy() {
+        JSONArray units = units(necromancer(20, 15), unit(11, "SKELETON_WARRIOR", ME, 21, 15),
+                unit(30, "NECROMANCER", 4, 23, 15));
+        JSONObject state = state(0, 0, units, corpses()).put("match", new JSONObject().put("standings", new JSONArray()
+                .put(new JSONObject().put("id", ME).put("team", 0))
+                .put(new JSONObject().put("id", 4).put("team", 0))));
+        assertEquals(23, command(brain.decide(state), "move").getInt("x"), "team 0 is no team");
+    }
+
+    @Test
     void itDoesNothingWhilePausedOrFallen() {
         JSONObject paused = state(100, 0, units(necromancer(20, 15)), corpses()).put("paused", new JSONObject());
         assertTrue(brain.decide(paused).isEmpty());

@@ -30,7 +30,8 @@ public final class SqliteMatchDao implements MatchDao {
               played_at  TEXT    NOT NULL,      -- ISO-8601 UTC
               seconds    INTEGER NOT NULL,
               winner     TEXT,                  -- null for a draw
-              standings  TEXT    NOT NULL       -- JSON array of {name, score, kills, commanderKills, in}
+              standings  TEXT    NOT NULL       -- JSON array of {name, score, kills, commanderKills, in}; with teams,
+                                                -- {"teamSize": n, "rows": [{name, team, score, kills, commanderKills, in}]}
             )""";
 
     private final String url;
@@ -48,7 +49,7 @@ public final class SqliteMatchDao implements MatchDao {
             insert.setString(3, result.playedAt().toString());
             insert.setInt(4, result.seconds());
             insert.setString(5, result.winner());
-            insert.setString(6, standingsJson(result.standings()));
+            insert.setString(6, standingsJson(result));
             insert.executeUpdate();
         } catch (SQLException e) {
             throw new SaveStoreException(e.getMessage(), e);
@@ -66,7 +67,7 @@ public final class SqliteMatchDao implements MatchDao {
                 while (rows.next()) {
                     results.add(new MatchResult(rows.getString("host"), rows.getString("map"),
                             Instant.parse(rows.getString("played_at")), rows.getInt("seconds"), rows.getString("winner"),
-                            standings(rows.getString("standings"))));
+                            standings(rows.getString("standings")), teamSize(rows.getString("standings"))));
                 }
                 return results;
             }
@@ -75,24 +76,41 @@ public final class SqliteMatchDao implements MatchDao {
         }
     }
 
-    private static String standingsJson(List<Standing> standings) {
+    /**
+     * Without teams, the plain array matches.md wrote, so a database stays as it was; with teams
+     * (docs/design/teams.md §6, Persistence), an object holding the team size and rows that carry each team.
+     */
+    private static String standingsJson(MatchResult result) {
+        boolean teams = result.teamSize() >= 2;
         JSONArray rows = new JSONArray();
-        for (Standing s : standings) {
-            rows.put(new JSONObject().put("name", s.name()).put("score", s.score()).put("kills", s.kills())
+        for (Standing s : result.standings()) {
+            JSONObject row = new JSONObject().put("name", s.name());
+            if (teams) row.put("team", s.team());
+            rows.put(row.put("score", s.score()).put("kills", s.kills())
                     .put("commanderKills", s.commanderKills()).put("in", s.in()));
         }
-        return rows.toString();
+        return teams ? new JSONObject().put("teamSize", result.teamSize()).put("rows", rows).toString() : rows.toString();
     }
 
+    /** Reads either shape: the plain array (no teams, and every row written before teams) or the teams object. */
     private static List<Standing> standings(String json) {
-        JSONArray rows = new JSONArray(json);
+        boolean teams = isTeams(json);
+        JSONArray rows = teams ? new JSONObject(json).getJSONArray("rows") : new JSONArray(json);
         List<Standing> standings = new ArrayList<>();
         for (int i = 0; i < rows.length(); i++) {
             JSONObject row = rows.getJSONObject(i);
             standings.add(new Standing(row.getString("name"), row.getInt("score"), row.getInt("kills"),
-                    row.getInt("commanderKills"), row.getBoolean("in")));
+                    row.getInt("commanderKills"), row.getBoolean("in"), teams ? row.getInt("team") : 0));
         }
         return standings;
+    }
+
+    private static int teamSize(String json) {
+        return isTeams(json) ? new JSONObject(json).getInt("teamSize") : 1;
+    }
+
+    private static boolean isTeams(String json) {
+        return json.stripLeading().startsWith("{");
     }
 
     private Connection open() throws SQLException {
