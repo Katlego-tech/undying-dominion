@@ -1684,6 +1684,27 @@
                   "type": "integer",
                   "description": "How many stages the chapter has: its objective and its then; 1 for a chapter of one objective."
                 },
+                "rivals": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "owner": {
+                        "type": "integer",
+                        "description": "The team's owner id, as units[].owner carries it: -2 - team, team its index in the chapter's rivals (-2 the first, -3 the second)."
+                      },
+                      "label": {
+                        "type": "string",
+                        "description": "The team's name, as the chapter's rivals give it."
+                      }
+                    },
+                    "required": [
+                      "owner",
+                      "label"
+                    ]
+                  },
+                  "description": "The chapter's rival teams, in the order its rivals lists them; [] when it has none (docs/design/allies.md §6 Protocol)."
+                },
                 "progress": {
                   "type": "string"
                 },

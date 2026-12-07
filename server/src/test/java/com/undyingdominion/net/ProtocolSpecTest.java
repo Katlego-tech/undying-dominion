@@ -274,7 +274,13 @@ class ProtocolSpecTest {
             engine.spawn(UnitType.valueOf("PARTY_LANCE"), Unit.rivalOwner(0), free.get(0), Unit.Stance.RIVAL, "PARTY_LORD");
             engine.spawn(UnitType.valueOf("PARTY_GNAWER"), Unit.NEUTRAL, free.get(1)).takeDamage(10_000, Unit.rivalOwner(0));
         });
-        player.awaitState(m -> owners(m).contains(Unit.ALLY) && owners(m).contains(Unit.rivalOwner(0)));
+        JSONObject seen = player.awaitState(m -> owners(m).contains(Unit.ALLY) && owners(m).contains(Unit.rivalOwner(0)));
+        assertEquals(0, seen.getJSONObject("story").getJSONArray("rivals").length(), "a chapter with no rivals sends []");
+        runOnLoop(() -> dominion.story().jumpTo(2));
+        JSONObject race = player.awaitState(m -> m.getJSONObject("story").getInt("chapter") == 2).getJSONObject("story");
+        assertEquals(List.of(java.util.Map.of("owner", -2, "label", "The Grey Lances"),
+                java.util.Map.of("owner", -3, "label", "The Red Hounds")), race.getJSONArray("rivals").toList(),
+                "each of the chapter's rivals, in order, by owner and label");
         player.collect(300);
         boolean rivalsBlow = false;
         for (JSONObject m : player.history()) {

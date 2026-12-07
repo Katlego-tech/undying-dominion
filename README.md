@@ -572,8 +572,10 @@ The server sends four kinds of message:
   A `defeat`'s line says why: `Time has run out. The chapter begins again.`,
   `{label} has fallen. The chapter begins again.` or
   `{rival label} took the {boss label}. The chapter begins again.` During a campaign every
-  `state` also carries `story`: chapter, objective (the current stage's), progress, and `step` and
-  `steps` (both 1 for a chapter of one objective). A second `welcome` means the
+  `state` also carries `story`: chapter, objective (the current stage's), progress, `step` and
+  `steps` (both 1 for a chapter of one objective), and `rivals`, the chapter's rival teams in order,
+  each its `owner` (as units carry it) and `label`, e.g.
+  `"rivals": [{"owner": -2, "label": "The Grey Lances"}]` (`[]` when it has none). A second `welcome` means the
   campaign has moved to the next chapter's map.
 - `error`, when a message can't be acted on: `Unsupported command`, `Could not parse arguments`,
   `Join the Dominion first`, `You have already joined`, `No commander called WIZARD`,
