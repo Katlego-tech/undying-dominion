@@ -90,6 +90,7 @@ public class GameEngine {
     private final Sides sides = new Sides();
     /** Chooses and casts the skills of creatures no player commands (docs/design/creature-skills.md §3). */
     private final CreatureMind mind = new CreatureMind(this, abilities);
+    private final AllyMind allies = new AllyMind(this);
     /** Each player's sight, worked out at most once a tick, for units deciding whether they notice a stealthed enemy. */
     private final Map<Integer, Visibility> sightThisTick = new HashMap<>();
     /**
@@ -948,10 +949,13 @@ public class GameEngine {
             for (Unit unit : falling) {
                 removeUnit(unit);
                 Position at = unit.getPosition();
-                events.add(new GameEvent(GameEvent.Kind.DEATH, unit.getId(), creditedOwner(unit), at.x(), at.y(), 0, 0));
+                events.add(new GameEvent(GameEvent.Kind.DEATH, unit.getId(), killingBlowOwner(unit), at.x(), at.y(), 0, 0));
                 creditKill(unit);
 
-                if (unit.getType().isCommander()) {
+                if (unit.getOwnerId() == Unit.ALLY) {
+                    // An ally's death is final, whatever its type: no corpse to raise, and the whole party hears it (allies.md §3).
+                    for (Player player : players.values()) player.notice(unit.getType().label + " has fallen.");
+                } else if (unit.getType().isCommander()) {
                     commanderFell(unit);
                 } else if (unit.getType().isRaisable() && rules.corpses()) {
                     leaveCorpse(unit);
@@ -989,6 +993,16 @@ public class GameEngine {
             }
         }
         return felled;
+    }
+
+    /**
+     * DEATH's {@code b} (allies.md §3): the owner of the killing blow, a player, the allies, a rival team
+     * or the wild, so a chapter can tell a player's kill from a rival's. 0 for no blow, and for a blow
+     * from the victim's own side, which is nobody's kill.
+     */
+    private static int killingBlowOwner(Unit victim) {
+        int killer = victim.getLastHitByOwner();
+        return killer == victim.getOwnerId() ? Unit.NEUTRAL : killer;
     }
 
     /** The player a kill is credited to, by the victim's last hit: 0 for nobody, a wild creature, or the victim's own side. */
@@ -1168,16 +1182,16 @@ public class GameEngine {
         if (duty != null && guardTick(unit, duty)) return;
 
         switch (unit.getOrder()) {
+            // Idle, four ways (allies.md §6): a player's unit guards, an ally follows its stance, and a
+            // rival team's unit and the wild roam. A rival has no march yet, so it roams as one with no goal.
             case IDLE -> {
-                if (unit.getOwnerId() != Unit.NEUTRAL) {
+                int owner = unit.getOwnerId();
+                if (owner > 0) {
                     guard(unit, target);
-                    return;
-                }
-                if (target == null) target = acquire(unit);
-                if (target != null) {
-                    engage(unit, target, unit.getType().chasesWhenIdle);
+                } else if (owner == Unit.ALLY) {
+                    allies.act(unit);
                 } else {
-                    wander(unit);
+                    roam(unit, target);
                 }
             }
             case MOVE -> followOrder(unit);
@@ -1200,23 +1214,41 @@ public class GameEngine {
      * unit with long senses (a raised hunter) can't chain from fight to fight across the map and die
      * alone.
      */
-    private void guard(Unit unit, Unit target) {
+    void guard(Unit unit, Unit target) {
         Position post = unit.getPost();
         if (post == null) {
             post = unit.getPosition();
             unit.setPost(post);
         }
-        int reach = unit.getType().aggroRange;
-        if (target != null && target.getPosition().distanceTo(post) > reach) {
+        if (defend(unit, target, post)) return;
+        if (unit.getPosition().distanceTo(post) > 1 && !stepToward(unit, post, false)) {
+            unit.setPost(unit.getPosition());  // the way back is gone: guard here instead
+        }
+    }
+
+    /**
+     * The fight half of {@link #guard}: an enemy within the unit's aggro range that is also within aggro
+     * range of {@code post}, the one it already has if that still holds. Returns whether it fights.
+     */
+    boolean defend(Unit unit, Unit target, Position post) {
+        if (target != null && target.getPosition().distanceTo(post) > unit.getType().aggroRange) {
             unit.clearTarget();
             unit.clearPath();
             target = null;
         }
         if (target == null) target = acquire(unit, post);
+        if (target == null) return false;
+        engage(unit, target, unit.getType().chasesWhenIdle);
+        return true;
+    }
+
+    /** The wild's idle rules: the nearest enemy in aggro, chased as its type chases, else a wander. */
+    void roam(Unit unit, Unit target) {
+        if (target == null) target = acquire(unit);
         if (target != null) {
             engage(unit, target, unit.getType().chasesWhenIdle);
-        } else if (unit.getPosition().distanceTo(post) > 1 && !stepToward(unit, post, false)) {
-            unit.setPost(unit.getPosition());  // the way back is gone: guard here instead
+        } else {
+            wander(unit);
         }
     }
 
@@ -1482,7 +1514,7 @@ public class GameEngine {
      * @return false when the unit has given up: no route exists, or it is next to a goal tile
      *         that someone else is standing on
      */
-    private boolean stepToward(Unit unit, Position goal, boolean chasing) {
+    boolean stepToward(Unit unit, Position goal, boolean chasing) {
         if (unit.getType().stationary) return false;
         if (tick < unit.getMoveReadyTick() || unit.has(Status.ROOTED)) return true;
 
@@ -2019,9 +2051,32 @@ public class GameEngine {
 
     /** Puts a unit down directly. For tests and scripted scenarios. */
     public Unit spawn(UnitType type, int ownerId, Position position) {
+        return spawn(type, ownerId, position, null, null);
+    }
+
+    /**
+     * Puts a unit down directly with a side's stance and goal (docs/design/allies.md §6): an ally's
+     * stance, or a rival's {@code RIVAL} and the unit type it marches on. Null, null for anyone else.
+     */
+    public Unit spawn(UnitType type, int ownerId, Position position, Unit.Stance stance, String goal) {
         if (!canStand(type, position)) {
             throw new IllegalArgumentException("Cannot place a unit at " + position);
         }
-        return addUnit(type, ownerId, position, false);
+        Unit unit = addUnit(type, ownerId, position, false);
+        unit.setStance(stance);
+        unit.setGoal(goal);
+        return unit;
+    }
+
+    /**
+     * A trigger's buff (allies.md §6): the status on every living unit friendly to a player, so the
+     * players' own units and the allies beside them, for {@code ticks}. Nothing hostile gets it.
+     */
+    public void buffFriends(Status status, int magnitude, int ticks) {
+        for (Unit unit : units.values()) {
+            if (!unit.isAlive()) continue;
+            boolean friend = players.keySet().stream().anyMatch(id -> sides.friendly(id, unit.allegiance()));
+            if (friend) applyStatus(unit, status, magnitude, tick + ticks, null);
+        }
     }
 }

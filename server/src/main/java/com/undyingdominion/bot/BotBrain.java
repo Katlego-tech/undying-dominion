@@ -21,6 +21,8 @@ public final class BotBrain {
     static final int ORDER_EVERY = 10;
     /** How far from the necromancer a wild creature or summon is worth chasing. */
     static final int HUNT_RANGE = 12;
+    /** The owner id of a campaign's allies in {@code state.units[].owner}. */
+    static final int ALLY = -1;
     /** A target this close makes the necromancer step back. */
     static final int TOO_CLOSE = 4;
     private static final int WAYPOINT_INSET = 4;
@@ -207,12 +209,14 @@ public final class BotBrain {
     }
 
     /**
-     * This bot and, in a team match, its team-mates: the players {@code state.match.standings} puts on its
-     * team (docs/design/teams.md §7). Team 0 is no team, so without teams it's the bot alone.
+     * This bot, a campaign's allies (owner {@value #ALLY}, every player's friends, docs/design/allies.md §3)
+     * and, in a team match, its team-mates: the players {@code state.match.standings} puts on its team
+     * (docs/design/teams.md §7). Team 0 is no team, so without teams it's the bot and the allies.
      */
     private Set<Integer> friends(JSONObject state) {
         Set<Integer> friends = new HashSet<>();
         friends.add(playerId);
+        friends.add(ALLY);
         JSONObject match = state.optJSONObject("match");
         JSONArray standings = match == null ? null : match.optJSONArray("standings");
         if (standings == null) return friends;

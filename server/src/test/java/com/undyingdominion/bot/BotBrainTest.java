@@ -154,6 +154,30 @@ class BotBrainTest {
         assertEquals(40, cast.getInt("target"), "the enemy four tiles off, not the team-mate beside it");
     }
 
+    /** A campaign's allies (owner −1) are every player's friends (allies.md §3): never hunted, never cast at. */
+    @Test
+    void itLeavesTheAlliesAloneAndGoesForTheWild() {
+        JSONArray units = units(necromancer(20, 15), unit(11, "SKELETON_WARRIOR", ME, 21, 15),
+                unit(30, "KNIGHT", -1, 22, 15), unit(40, "WOLF", 0, 24, 15));
+        JSONObject charge = command(brain.decide(state(0, 0, units, corpses())), "move");
+        assertEquals(24, charge.getInt("x"), "past the ally at 22, to the wolf at 24");
+
+        JSONObject hexfire = new JSONObject().put("id", "hexfire").put("slot", "BASIC").put("target", "ENEMY")
+                .put("cost", 12).put("range", 5);
+        BotBrain hexer = new BotBrain(new JSONObject()
+                .put("playerId", ME)
+                .put("rules", new JSONObject().put("raiseRange", 6))
+                .put("map", new JSONObject().put("width", 40).put("height", 30))
+                .put("unitTypes", new JSONObject().put("HEXER", type(-1, -1, false)).put("CURSED_ARCHER", type(30, -1, false)))
+                .put("commander", new JSONObject().put("unit", new JSONObject().put("name", "HEXER"))
+                        .put("retinue", new JSONArray().put(new JSONObject().put("name", "CURSED_ARCHER")))
+                        .put("abilities", new JSONArray().put(hexfire)))
+                .put("roster", new JSONArray().put(new JSONObject().put("unit", new JSONObject().put("name", "BULWARK")))));
+        JSONArray near = units(unit(10, "HEXER", ME, 20, 15), unit(30, "KNIGHT", -1, 21, 15), unit(40, "WOLF", 0, 24, 15));
+        JSONObject cast = command(hexer.decide(state(15, 0, near, corpses())), "cast");
+        assertEquals(40, cast.getInt("target"), "the wolf four tiles off, not the ally beside it");
+    }
+
     @Test
     void withoutTeamsEveryOtherPlayerIsAnEnemy() {
         JSONArray units = units(necromancer(20, 15), unit(11, "SKELETON_WARRIOR", ME, 21, 15),

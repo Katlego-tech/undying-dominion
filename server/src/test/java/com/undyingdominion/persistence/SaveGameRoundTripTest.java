@@ -234,6 +234,35 @@ class SaveGameRoundTripTest {
         assertEquals(Map.of(), fresh.skillReadyAt());
     }
 
+    /** allies.md §6 Save format, #20: an ally's stance and a rival's goal come back; a save without them loads with none. */
+    @Test
+    void alliesAndRivalsKeepTheirStanceAndGoal() {
+        Unit ally = engine.spawn(UnitType.KNIGHT, Unit.ALLY, new Position(1, 9), Unit.Stance.WAIT, null);
+        Unit rival = engine.spawn(UnitType.KNIGHT, Unit.rivalOwner(1), new Position(2, 9), Unit.Stance.RIVAL, "TEST_WARDEN");
+
+        String json = SaveGameCodec.toJson(save(engine.capture()));
+        assertTrue(json.contains("\"stance\":\"WAIT\"") && json.contains("\"goal\":\"TEST_WARDEN\""), json);
+        SaveGame loaded = SaveGameCodec.fromJson(json);
+        assertEquals(save(engine.capture()), loaded);
+        GameEngine rebuilt = GameEngine.rebuild(engine.getMap(), engine.getRules(), new Random(), loaded.engine());
+        assertEquals(Unit.ALLY, rebuilt.getUnit(ally.getId()).getOwnerId());
+        assertEquals(Unit.Stance.WAIT, rebuilt.getUnit(ally.getId()).getStance());
+        assertEquals(null, rebuilt.getUnit(ally.getId()).getGoal());
+        assertEquals(Unit.rivalOwner(1), rebuilt.getUnit(rival.getId()).getOwnerId());
+        assertEquals(Unit.Stance.RIVAL, rebuilt.getUnit(rival.getId()).getStance());
+        assertEquals("TEST_WARDEN", rebuilt.getUnit(rival.getId()).getGoal());
+
+        JSONObject old = new JSONObject(json);
+        for (Object u : old.getJSONObject("engine").getJSONArray("units")) {
+            ((JSONObject) u).remove("stance");
+            ((JSONObject) u).remove("goal");
+        }
+        SaveGameCodec.fromJson(old.toString()).engine().units().forEach(u -> {
+            assertEquals(null, u.stance(), "a save from before allies has no stance");
+            assertEquals(null, u.goal());
+        });
+    }
+
     private SaveGame save(EngineState state) {
         return new SaveGame(SaveGame.FORMAT, "crypt", Instant.parse("2026-11-29T09:00:00Z"),
                 "/somewhere/trial", campaign.title(), "9f2c", RandomState.of(random),

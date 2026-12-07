@@ -1,0 +1,29 @@
+{
+  "title": "A Party Campaign",
+  "creatures": {
+    "PARTY_KNIGHT": {"label": "Kestrel", "level": 6, "hp": 300, "damage": 12, "aggro": 5, "vision": 7,
+                     "look": "HUMANOID"},
+    "PARTY_SEER":   {"label": "Wren", "level": 6, "hp": 150, "damage": 4, "aggro": 6, "vision": 8,
+                     "look": "HUMANOID",
+                     "skills": [
+                       {"id": "party-mend", "label": "Mend", "target": "ALLY", "cooldown": 3, "range": 6,
+                        "effects": [{"kind": "heal", "amount": 30}]}
+                     ]},
+    "PARTY_GNAWER": {"label": "Gnawer", "level": 3, "hp": 60, "damage": 6, "aggro": 6, "vision": 7,
+                     "look": "BEAST"}
+  },
+  "chapters": [
+    {
+      "id": "party", "title": "The Party", "source": "A test", "map": "maps/party.properties",
+      "start": {"area": [1, 1, 3, 3], "soul": 40},
+      "briefing": ["Friends wait in the field."],
+      "objective": {"kind": "CLEAR_ALL", "text": "Clear the field"},
+      "spawns": [
+        {"unit": "PARTY_KNIGHT", "side": "ALLY", "at": [[5, 2]]},
+        {"unit": "PARTY_SEER", "side": "ALLY", "stance": "WAIT", "at": [[22, 15]]},
+        {"unit": "PARTY_GNAWER", "at": [[9, 2], [9, 3]]}
+      ],
+      "victory": ["The field is clear."]
+    }
+  ]
+}
