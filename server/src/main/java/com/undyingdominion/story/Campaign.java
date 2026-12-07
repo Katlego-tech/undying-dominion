@@ -272,9 +272,16 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
             for (Rival rival : chapter.rivals()) {
                 if (rival.goal() != null) UnitType.valueOf(rival.goal());
             }
-            for (Objective objective : objectives(chapter)) {
+            List<Objective> objectives = objectives(chapter);
+            for (int i = 0; i < objectives.size(); i++) {
+                Objective objective = objectives.get(i);
                 if (objective.unitType() != null) {
                     for (String name : objective.unitType().split(",")) UnitType.valueOf(name);
+                }
+                // A RESCUE's area lies on the map, or it could never be met (its shape was checked as it loaded).
+                int[] area = objective.area();
+                if (objective.kind() == Objective.Kind.RESCUE && !map.inBounds(area[2], area[3])) {
+                    throw new IllegalArgumentException(chapter.id() + ": objective " + (i + 1) + ": RESCUE needs area");
                 }
             }
             checkPickupTiles(chapter, map);
@@ -571,7 +578,8 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
             default -> List.of();
         };
         for (String field : needs) {
-            if (!o.has(field) || field.equals("seconds") && o.optInt("seconds", 0) <= 0) {
+            if (!o.has(field) || field.equals("seconds") && o.optInt("seconds", 0) <= 0
+                    || field.equals("area") && !isArea(o.get("area"))) {
                 throw new IllegalArgumentException(where + kind + " needs " + field);
             }
         }
@@ -580,6 +588,15 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
                 o.has("area") ? ints(o.getJSONArray("area")) : null,
                 Objective.By.valueOf(o.optString("by", "ANYONE")), o.optInt("timeLimitSeconds", 0),
                 strings(o.optJSONArray("say")));
+    }
+
+    /** An area as an objective names it: four whole numbers {@code [x1, y1, x2, y2]}, 0 ≤ x1 ≤ x2 and 0 ≤ y1 ≤ y2. */
+    private static boolean isArea(Object value) {
+        if (!(value instanceof JSONArray a) || a.length() != 4) return false;
+        for (int i = 0; i < 4; i++) {
+            if (!(a.opt(i) instanceof Integer n) || n < 0) return false;
+        }
+        return a.getInt(0) <= a.getInt(2) && a.getInt(1) <= a.getInt(3);
     }
 
     /** A chapter's {@code then}: the objectives after its first, in order; [] when none. */

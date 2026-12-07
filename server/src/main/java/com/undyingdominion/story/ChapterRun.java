@@ -170,7 +170,9 @@ public class ChapterRun {
             if (fallen == null && guards(current) && dead.getOwnerId() == Unit.ALLY && ofTypes(dead, current.unitType())) {
                 fallen = dead.getType().label;
             }
-            if (takenBy == null && current.kind() == Objective.Kind.KILL_BOSS && ofTypes(dead, current.unitType())) {
+            // Only a wild boss is the boss, as aliveOfType counts it: a raised one is the players' own.
+            if (takenBy == null && current.kind() == Objective.Kind.KILL_BOSS && dead.getOwnerId() == Unit.NEUTRAL
+                    && ofTypes(dead, current.unitType())) {
                 int team = Unit.rivalOwner(0) - event.b();  // b = -2 - team for a rival's blow
                 if (team >= 0 && team < chapter.rivals().size()) {
                     takenBy = chapter.rivals().get(team).label() + " took the " + dead.getType().label;
@@ -182,14 +184,17 @@ public class ChapterRun {
         }
         takePickups();
         fireDueTriggers();
-        if (stageTarget < 0) stageTarget = target(current);  // a save from before chains
+        // Unresolved: a save from before chains, or a RESCUE or DEFEND whose allies haven't come yet.
+        if (stageTarget < 0) stageTarget = target(current);
         if (current.kind() == Objective.Kind.RESCUE) bringToSafety(current);
+        // Until one of its allies has stood on the field, a RESCUE or DEFEND is neither met nor lost.
+        boolean awaited = guards(current) && stageTarget < 0;
 
         if (takenBy != null) {
             lose(takenBy + BEGINS_AGAIN);
-        } else if (stageLost(current)) {
+        } else if (!awaited && stageLost(current)) {
             lose((fallen != null ? fallen : firstLabel(current.unitType())) + " has fallen" + BEGINS_AGAIN);
-        } else if (objectiveMet()) {
+        } else if (!awaited && objectiveMet()) {
             if (objectiveIndex == chapter.then().size()) {
                 outcome = Outcome.WON;
                 wonAtTick = engine.getTick();
@@ -266,12 +271,18 @@ public class ChapterRun {
 
     /**
      * How many a stage needs, resolved as it starts: a kill count's count; a RESCUE's {@code count}, or when it
-     * gives none, how many of its allies live; 0 for a kind that counts nothing.
+     * gives none, how many of its allies live; a DEFEND's living allies; 0 for a kind that counts nothing. A
+     * RESCUE or DEFEND with none of its allies on the field yet stays unresolved (-1), and is resolved again at
+     * each update until they come, so the saved {@code stageTarget} carries the wait.
      */
     private int target(Objective objective) {
         return switch (objective.kind()) {
             case KILL_COUNT -> objective.count();
-            case RESCUE -> objective.count() > 0 ? objective.count() : alliesOf(objective.unitType()).size();
+            case RESCUE -> {
+                int living = alliesOf(objective.unitType()).size();
+                yield living == 0 ? -1 : objective.count() > 0 ? objective.count() : living;
+            }
+            case DEFEND -> alliesOf(objective.unitType()).isEmpty() ? -1 : alliesOf(objective.unitType()).size();
             default -> 0;
         };
     }
@@ -367,7 +378,7 @@ public class ChapterRun {
             }
             case KILL_COUNT -> stageKills >= stageTarget;
             case SURVIVE -> stageSeconds() >= objective.seconds();
-            case RESCUE -> safeInArea(objective) >= stageTarget;
+            case RESCUE -> stageTarget > 0 && safeInArea(objective) >= stageTarget;  // never 0 of 0
             case DEFEND -> stageSeconds() >= objective.seconds();  // with one alive: a stage with none is lost first
         };
     }
@@ -385,7 +396,7 @@ public class ChapterRun {
             case KILL_COUNT -> Math.min(stageKills, objective.count()) + " / " + objective.count() + " slain";
             case SURVIVE -> Math.max(0, objective.seconds() - stageSeconds()) + "s to hold out";
             case RESCUE -> {
-                int of = Math.max(0, stageTarget);
+                int of = stageTarget >= 0 ? stageTarget : objective.count();
                 yield Math.min(safeInArea(objective), of) + " / " + of + " brought to safety";
             }
             case DEFEND -> {
@@ -420,7 +431,7 @@ public class ChapterRun {
                     bossSeen && aliveOfType(objective.unitType()) == 0 ? 1 : 0, 1);
             case SURVIVE, DEFEND -> new Goal(objective.kind(), Math.min(stageSeconds(), objective.seconds()), objective.seconds());
             case RESCUE -> {
-                int of = Math.max(0, stageTarget);
+                int of = stageTarget >= 0 ? stageTarget : objective.count();
                 yield new Goal(objective.kind(), Math.min(safeInArea(objective), of), of);
             }
         };

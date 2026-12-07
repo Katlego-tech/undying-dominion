@@ -1007,13 +1007,15 @@ function updatePausedGoals(story) {
   $('paused-why').textContent = story.outcome === 'WON' ? 'Chapter complete' : story.objective;
   const BLOOD = '#f87171';
   const SOUL = '#5eead4';
-  const rows = [{
+  const own = {
     CLEAR_ALL: { icon: 'ph-skull', color: BLOOD, what: 'Monsters cleared', done: goal.done, of: goal.of },
     KILL_COUNT: { icon: 'ph-skull', color: BLOOD, what: 'Slain', done: goal.done, of: goal.of },
     KILL_BOSS: { icon: 'ph-crown-simple', color: BLOOD, what: 'Boss slain', done: goal.done, of: goal.of },
     SURVIVE: { icon: 'ph-hourglass', color: SOUL, what: 'Held', done: clock(goal.done), of: clock(goal.of) },
-  }[goal.kind]];
-  rows[0].part = goal.of ? goal.done / goal.of : 0;
+  }[goal.kind];
+  // A kind with no row of its own yet (RESCUE, DEFEND: their rows are T065i's) shows none: the objective's
+  // text above still says what to do, and the clock's row stays.
+  const rows = own ? [{ ...own, part: goal.of ? goal.done / goal.of : 0 }] : [];
   if (story.timeLimit) {
     rows.push({ icon: 'ph-timer', color: SOUL, what: 'Time left', done: clock(story.timeLeft ?? 0),
       of: clock(story.timeLimit), part: (story.timeLeft ?? 0) / story.timeLimit });

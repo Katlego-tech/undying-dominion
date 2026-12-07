@@ -111,6 +111,18 @@ class ObjectivesTest {
                 .chapters().get(0).objective().kind(), "a whole DEFEND loads");
         assertRefused("party: objective 1: RESCUE needs area", c -> c.put("objective", without(rescue, "area")));
         assertRefused("party: objective 1: RESCUE needs unit", c -> c.put("objective", without(rescue, "unit")));
+        // An area is four whole numbers, x1 ≤ x2 and y1 ≤ y2, on the map (30 × 20): else it could never be met.
+        for (Object area : List.of(new JSONArray().put(1).put(1), new JSONArray().put(1).put(1).put(8).put(8).put(9),
+                new JSONArray().put(1).put("a").put(8).put(8), "here",
+                new JSONArray().put(8).put(1).put(1).put(8), new JSONArray().put(1).put(8).put(8).put(1),
+                new JSONArray().put(-1).put(1).put(8).put(8), new JSONArray().put(1).put(1).put(30).put(8),
+                new JSONArray().put(1).put(1).put(8).put(20))) {
+            assertRefused("party: objective 2: RESCUE needs area", c -> c.put("then", new JSONArray()
+                    .put(new JSONObject(rescue.toString()).put("area", area))));
+        }
+        assertEquals(List.of(0, 0, 29, 19), java.util.Arrays.stream(loadChanged(c -> c.put("objective",
+                new JSONObject(rescue.toString()).put("area", new JSONArray().put(0).put(0).put(29).put(19))))
+                .chapters().get(0).objective().area()).boxed().toList(), "the whole map is an area");
         assertRefused("party: objective 2: DEFEND needs unit",
                 c -> c.put("then", new JSONArray().put(without(defend, "unit"))));
         assertRefused("party: objective 3: DEFEND needs seconds",
@@ -309,6 +321,18 @@ class ObjectivesTest {
         assertEquals(ChapterRun.Outcome.PLAYING, run.outcome());
         play(engine, run, 1);
         assertEquals(ChapterRun.Outcome.LOST, run.outcome(), "20 seconds of the stage: time has run out");
+        assertEquals("Time has run out. The chapter begins again.", run.lossReason());
+
+        // An ordinary chapter of one objective that runs out of time says the same, as it always has.
+        Campaign timed = loadChanged(c -> c.put("timeLimitSeconds", 2));
+        Chapter party = timed.chapters().get(0);
+        engine = new GameEngine(timed.loadMap(party), GameRules.defaults().maxNeutrals(0), new Random(2));
+        run = new ChapterRun(party, engine, new Random(2));
+        join(engine);
+        assertEquals(null, run.lossReason(), "nothing lost yet");
+        while (run.outcome() == ChapterRun.Outcome.PLAYING && run.elapsedSeconds() < 3) play(engine, run, 1);
+        assertEquals(ChapterRun.Outcome.LOST, run.outcome());
+        assertEquals("Time has run out. The chapter begins again.", run.lossReason());
     }
 
     // #18
@@ -490,6 +514,45 @@ class ObjectivesTest {
         for (int i = 0; i < 600 && run.outcome() == ChapterRun.Outcome.PLAYING; i++) play(engine, run, 1);
         assertEquals(ChapterRun.Outcome.WON, run.outcome(), "it follows the necromancer home");
 
+        // Before its allies come, a rescue is neither met nor lost: none yet is not 0 of 0. Here they come at second 3.
+        Campaign later = loadChanged(c -> c.put("objective", new JSONObject().put("kind", "RESCUE").put("unit", "PARTY_KNIGHT")
+                        .put("area", new JSONArray().put(1).put(1).put(8).put(8)).put("text", "Bring them home"))
+                .put("spawns", new JSONArray())
+                .put("triggers", new JSONArray().put(new JSONObject().put("when", "AT_SECOND").put("seconds", 3)
+                        .put("spawns", new JSONArray().put(new JSONObject().put("unit", "PARTY_KNIGHT").put("side", "ALLY")
+                                .put("stance", "WAIT").put("at", new JSONArray().put(new JSONArray().put(20).put(12))
+                                        .put(new JSONArray().put(22).put(12))))))));
+        chapter = later.chapters().get(0);
+        engine = new GameEngine(later.loadMap(chapter), GameRules.defaults().maxNeutrals(0), new Random(2));
+        run = new ChapterRun(chapter, engine, new Random(2));
+        join(engine);
+        play(engine, run, 20);
+        assertEquals(ChapterRun.Outcome.PLAYING, run.outcome(), "no one to rescue yet is no rescue");
+        while (knights(engine).isEmpty()) play(engine, run, 1);
+        play(engine, run, 1);
+        assertEquals(ChapterRun.Outcome.PLAYING, run.outcome());
+        assertEquals("0 / 2 brought to safety", run.progress(), "it counts the two that came");
+        knights(engine).get(0).takeDamage(10_000, Unit.NEUTRAL);
+        play(engine, run, 1);
+        assertEquals(ChapterRun.Outcome.LOST, run.outcome(), "and once they have come, a death loses");
+
+        // A chain's RESCUE counts the allies its stage's OBJECTIVE_DONE trigger brings, beside those already there.
+        Campaign chained = loadChanged(c -> c
+                .put("objective", new JSONObject().put("kind", "SURVIVE").put("seconds", 1).put("text", "Wait"))
+                .put("then", new JSONArray().put(new JSONObject().put("kind", "RESCUE").put("unit", "PARTY_KNIGHT")
+                        .put("area", new JSONArray().put(1).put(1).put(8).put(8)).put("text", "Bring them home")))
+                .put("spawns", new JSONArray().put(new JSONObject().put("unit", "PARTY_KNIGHT").put("side", "ALLY")
+                        .put("stance", "WAIT").put("at", new JSONArray().put(new JSONArray().put(20).put(12)))))
+                .put("triggers", new JSONArray().put(new JSONObject().put("when", "OBJECTIVE_DONE").put("objective", 1)
+                        .put("spawns", new JSONArray().put(new JSONObject().put("unit", "PARTY_KNIGHT").put("side", "ALLY")
+                                .put("stance", "WAIT").put("at", new JSONArray().put(new JSONArray().put(22).put(12))))))));
+        chapter = chained.chapters().get(0);
+        engine = new GameEngine(chained.loadMap(chapter), GameRules.defaults().maxNeutrals(0), new Random(2));
+        run = new ChapterRun(chapter, engine, new Random(2));
+        join(engine);
+        while (run.step() == 1) play(engine, run, 1);
+        assertEquals("Step 2 of 2 · 0 / 2 brought to safety", run.progress(), "the one there and the one its trigger brought");
+
         // Over the wire: the defeat names the fallen.
         assertDefeat(4, engine2 -> knights(engine2).get(1).takeDamage(10_000, Unit.NEUTRAL),
                 "Kestrel has fallen. The chapter begins again.");
@@ -543,6 +606,27 @@ class ObjectivesTest {
         assertEquals("Kestrel 300 / 300 · 3s to hold", run.progress());
         while (run.elapsedSeconds() < 3) play(engine, run, 1);
         assertEquals(ChapterRun.Outcome.WON, run.outcome());
+
+        // Before the one to defend arrives (at second 2), the stage is neither lost nor held; then it is judged.
+        Campaign later = loadChanged(c -> c.put("objective", new JSONObject().put("kind", "DEFEND").put("unit", "PARTY_KNIGHT")
+                        .put("seconds", 5).put("text", "Keep Kestrel standing"))
+                .put("spawns", new JSONArray())
+                .put("triggers", new JSONArray().put(new JSONObject().put("when", "AT_SECOND").put("seconds", 2)
+                        .put("spawns", new JSONArray().put(new JSONObject().put("unit", "PARTY_KNIGHT").put("side", "ALLY")
+                                .put("stance", "HOLD").put("at", new JSONArray().put(new JSONArray().put(15).put(10))))))));
+        chapter = later.chapters().get(0);
+        engine = new GameEngine(later.loadMap(chapter), GameRules.defaults().maxNeutrals(0), new Random(2));
+        run = new ChapterRun(chapter, engine, new Random(2));
+        join(engine);
+        play(engine, run, 1);
+        assertEquals(ChapterRun.Outcome.PLAYING, run.outcome(), "no one to defend yet is no loss");
+        while (knights(engine).isEmpty()) play(engine, run, 1);
+        while (run.elapsedSeconds() < 4) play(engine, run, 1);
+        assertEquals(ChapterRun.Outcome.PLAYING, run.outcome());
+        knights(engine).get(0).takeDamage(10_000, Unit.NEUTRAL);
+        play(engine, run, 1);
+        assertEquals(ChapterRun.Outcome.LOST, run.outcome(), "once it has stood, its fall loses");
+        assertEquals("Kestrel has fallen. The chapter begins again.", run.lossReason());
     }
 
     // #14
@@ -584,6 +668,29 @@ class ObjectivesTest {
         fellAll(engine, "PARTY_GNAWER", Unit.rivalOwner(0));
         play(engine, run, 1);
         assertEquals(ChapterRun.Outcome.PLAYING, run.outcome(), "the gnawers aren't the boss");
+
+        // A lord of the players' own (a raised one) that a rival fells is no boss taken: only a wild one is.
+        engine = new GameEngine(campaign.loadMap(race), GameRules.defaults().maxNeutrals(0), new Random(2));
+        run = new ChapterRun(race, engine, new Random(2));
+        int vesper = join(engine);
+        Unit raised = engine.spawn(UnitType.valueOf("PARTY_LORD"), vesper, new Position(25, 3));
+        play(engine, run, 1);
+        raised.takeDamage(10_000, Unit.rivalOwner(0));
+        play(engine, run, 1);
+        assertFalse(raised.isAlive());
+        assertEquals(ChapterRun.Outcome.PLAYING, run.outcome(), "the players' own lord isn't the boss");
+
+        // Resumed from a save, the first update after it still knows the boss a rival fells.
+        engine = new GameEngine(campaign.loadMap(race), GameRules.defaults().maxNeutrals(0), new Random(2));
+        run = new ChapterRun(race, engine, new Random(2));
+        join(engine);
+        while (engine.getUnits().stream().noneMatch(u -> u.getType().name().equals("PARTY_LORD"))) play(engine, run, 1);
+        play(engine, run, 1);
+        ChapterRun resumed = ChapterRun.rebuild(race, engine, new Random(2), run.capture());
+        fellAll(engine, "PARTY_LORD", Unit.rivalOwner(0));
+        play(engine, resumed, 1);
+        assertEquals(ChapterRun.Outcome.LOST, resumed.outcome());
+        assertEquals("The Grey Lances took the Barrow Lord. The chapter begins again.", resumed.lossReason());
 
         // Over the wire: the defeat names the team and the boss.
         assertDefeat(2, engine2 -> engine2.getUnits().stream().filter(u -> u.getType().name().equals("PARTY_LORD"))
