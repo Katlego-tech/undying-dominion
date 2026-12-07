@@ -123,7 +123,8 @@
     </build>
 
     <profiles>
-        <!-- mvn test -Pbalance: every commander against every other, written to target/balance.md -->
+        <!-- mvn test -Pbalance: every commander against every other, written to target/balance.md,
+             and every team of two against 40 others, written to target/team-balance.md -->
         <profile>
             <id>balance</id>
             <properties>
@@ -138,6 +139,7 @@
                         <configuration>
                             <includes>
                                 <include>**/BalanceReport.java</include>
+                                <include>**/TeamBalanceReport.java</include>
                             </includes>
                         </configuration>
                     </plugin>
