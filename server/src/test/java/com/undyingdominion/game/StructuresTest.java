@@ -256,6 +256,12 @@ class StructuresTest {
         assertEquals(goal, warrior.getPosition(), "it walks straight through");
         assertTrue(own.stream().allMatch(t -> t.getHp() == gate.maxHp));
 
+        // An ally is friendly to the player, so the player's gate lets it through too (allies.md §3).
+        Unit ally = engine.spawn(UnitType.SKELETON_WARRIOR, Unit.ALLY, new Position(32, 12));
+        ally.orderMove(new Position(37, 12), false);
+        assertTrue(marchUntil(ally, new Position(37, 12), 40).isEmpty(), "an ally never strikes an allied gate");
+        assertEquals(new Position(37, 12), ally.getPosition(), "it walks straight through");
+
         // A hostile gate is closed to the route of a unit that can't strike it: it walks the long way round.
         setUp();
         id = joinId();

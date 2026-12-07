@@ -16,7 +16,10 @@ public record GameEvent(Kind kind, int a, int b, int x, int y, int x2, int y2, S
     public enum Kind {
         /** a = attacker id, b = target id, from x,y to x2,y2 */
         ATTACK,
-        /** a = dead unit id, b = the player credited with the kill (0 for nobody), at x,y */
+        /**
+         * a = dead unit id, b = the owner of the killing blow (docs/design/allies.md §3): a player, −1 an
+         * ally, −2 − team a rival; 0 for nobody, the wild, or the victim's own side. At x,y.
+         */
         DEATH,
         /** a = new unit id, at x,y */
         SUMMON,

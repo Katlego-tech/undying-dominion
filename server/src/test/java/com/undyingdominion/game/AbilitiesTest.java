@@ -646,6 +646,7 @@ class AbilitiesTest {
         Unit warded = engine.spawn(CURSE_WARDED_POST, Unit.NEUTRAL, new Position(9, 4));
         Unit plain = engine.spawn(CURSE_POST, Unit.NEUTRAL, new Position(10, 6));
         Unit own = engine.spawn(UnitType.SKELETON_WARRIOR, vel.getId(), new Position(10, 4));
+        Unit ally = engine.spawn(CURSE_POST, Unit.ALLY, new Position(11, 5));
 
         cast(vel, "slow-curse", null, new Position(10, 5));
 
@@ -653,6 +654,7 @@ class AbilitiesTest {
         assertFalse(unit(lucan).has(Status.SLOW), "UNSTOPPABLE shrugs it off");
         assertFalse(warded.has(Status.SLOW), "so does a controlImmune creature");
         assertFalse(own.has(Status.SLOW), "and the caster's own legion");
+        assertFalse(ally.has(Status.SLOW), "and the allies (allies.md §3)");
     }
 
     // ------------------------------------------------------------------ helpers
