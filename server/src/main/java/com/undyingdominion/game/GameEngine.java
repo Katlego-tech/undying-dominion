@@ -37,6 +37,12 @@ public class GameEngine {
     private static final String[] COLORS = {
             "#a78bfa", "#4ade80", "#f87171", "#fbbf24", "#22d3ee", "#f472b6", "#a3e635", "#fb923c"
     };
+    /**
+     * The team colours, Dusk, Moss, Blood and Tide, indexed {@code team - 1} (docs/design/teams.md §6): the
+     * player colours with gold skipped. match.Team holds the same four; a test keeps the two together, since
+     * the engine can't depend on the match package.
+     */
+    public static final List<String> TEAM_COLORS = List.of("#a78bfa", "#4ade80", "#f87171", "#22d3ee");
     private static final UnitType[] NEUTRAL_TYPES = { UnitType.WOLF, UnitType.WOLF, UnitType.KNIGHT };
 
     private final GameMap map;
@@ -201,7 +207,8 @@ public class GameEngine {
 
     private void join(Command.Join join) {
         if (players.containsKey(join.playerId())) return;
-        String color = COLORS[(join.playerId() - 1) % COLORS.length];
+        int team = sides.teamOf(join.playerId());
+        String color = team != 0 ? TEAM_COLORS.get(team - 1) : COLORS[(join.playerId() - 1) % COLORS.length];
         Commander commander = join.commander() != null ? join.commander() : Roster.builtIn().necromancer();
         Player player = new Player(join.playerId(), join.name(), color, rules.startingSoul(), commander);
         player.setPicked(join.picked());
@@ -687,12 +694,19 @@ public class GameEngine {
 
     // ------------------------------------------------------------------ world upkeep
 
-    /** Puts the player's commander on the field: the one they picked while down, if any, every ability ready. */
+    /**
+     * Puts the player's commander on the field: the one they picked while down, if any, every ability ready.
+     * Beside the lowest-id living team-mate's commander when there is one (docs/design/teams.md §5), else
+     * clear of every hostile commander.
+     */
     private void spawnCommander(Player player) {
         // The commander they rise as: a pick made while down takes over at the rise.
         UnitType type = (player.nextCommander() != null ? player.nextCommander() : player.commander()).unit();
-        Position spot = startArea == null ? randomFreeTile(6, layerOf(type)) : randomFreeTileIn(startArea, type);
-        if (spot == null) spot = randomFreeTile(0, layerOf(type));
+        Unit mate = firstLivingMate(player);
+        Position spot = mate != null ? freeTileNear(mate.getPosition(), 3, type) : null;
+        // No team-mate standing, or no room beside them: clear of every hostile commander, as without teams.
+        if (spot == null) spot = startArea == null ? randomFreeTile(6, layerOf(type), player.getId()) : randomFreeTileIn(startArea, type);
+        if (spot == null) spot = randomFreeTile(0, layerOf(type), player.getId());
         if (spot == null) {
             player.setRespawnAtTick(tick + 1);
             return;
@@ -709,6 +723,16 @@ public class GameEngine {
         passive(player);
     }
 
+    /** The commander of the player's lowest-id team-mate still on the field, or null. */
+    private Unit firstLivingMate(Player player) {
+        for (int mateId : sides.mates(player.getId())) {
+            Player mate = players.get(mateId);
+            Unit commander = mate == null ? null : commanderOf(mate);
+            if (commander != null && commander.isAlive()) return commander;
+        }
+        return null;
+    }
+
     private void respawnCommanders() {
         for (Player player : players.values()) {
             if (player.getNecromancerId() == null && player.getRespawnAtTick() >= 0
@@ -723,7 +747,7 @@ public class GameEngine {
         long wild = units.values().stream().filter(u -> u.getOwnerId() == Unit.NEUTRAL).count();
         if (wild >= rules.maxNeutrals()) return;
 
-        Position spot = randomFreeTile(rules.neutralSpawnClearance(), occupancy);  // every wild type here walks
+        Position spot = randomFreeTile(rules.neutralSpawnClearance(), occupancy, Unit.NEUTRAL);  // every wild type here walks
         if (spot == null) return;
         UnitType type = NEUTRAL_TYPES[random.nextInt(NEUTRAL_TYPES.length)];
         Unit unit = addUnit(type, Unit.NEUTRAL, spot, false);
@@ -1802,13 +1826,13 @@ public class GameEngine {
         return out;
     }
 
-    /** A random walkable tile, empty in {@code layer} and not trapped. */
-    private Position randomFreeTile(int clearanceFromNecromancers, Map<Position, Unit> layer) {
+    /** A random walkable tile, empty in {@code layer}, not trapped, and that far from every commander hostile to {@code ownerId}. */
+    private Position randomFreeTile(int clearanceFromNecromancers, Map<Position, Unit> layer, int ownerId) {
         for (int attempt = 0; attempt < 500; attempt++) {
             Position p = new Position(random.nextInt(map.getWidth()), random.nextInt(map.getHeight()));
             if (!map.isWalkable(p) || layer.containsKey(p) || traps.containsKey(p)) continue;
             if (layer == occupancy && structures.containsKey(p)) continue;
-            if (clearanceFromNecromancers > 0 && nearACommander(p, clearanceFromNecromancers)) continue;
+            if (clearanceFromNecromancers > 0 && nearAHostileCommander(p, clearanceFromNecromancers, ownerId)) continue;
             return p;
         }
         return null;
@@ -1824,8 +1848,9 @@ public class GameEngine {
         return null;
     }
 
-    private boolean nearACommander(Position p, int distance) {
+    private boolean nearAHostileCommander(Position p, int distance, int ownerId) {
         for (Player player : players.values()) {
+            if (sides.friendly(ownerId, player.getId())) continue;
             Unit commander = commanderOf(player);
             if (commander != null && commander.getPosition().distanceTo(p) < distance) return true;
         }

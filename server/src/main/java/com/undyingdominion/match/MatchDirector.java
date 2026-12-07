@@ -57,10 +57,16 @@ public final class MatchDirector {
             .thenComparing(standing -> !standing.in())
             .thenComparing(Standing::name, String.CASE_INSENSITIVE_ORDER);
 
+    /** Teams, each judged as one standing: by score, then those still in, then by number (teams.md §6, {@code teams}). */
+    static final Comparator<Standing> TEAMS_ORDER = Comparator.comparingInt(Standing::score).reversed()
+            .thenComparing(standing -> !standing.in())
+            .thenComparingInt(Standing::team);
+
     static final String JOINS_CLOSED = "A match is under way. Join when it ends";
     static final String ALREADY_BEGUN = "The match has already begun";
     static final String PICK_FIRST = "Pick a commander first";
     static final String TOO_FEW = "A match needs at least 2 commanders";
+    static final String TOO_FEW_TEAMS = "A match needs at least 2 teams";
     static final String UNDER_WAY = "A match is already under way";
     static final int RESULTS_LISTED = 10;
     static final String BACK_TO_LOBBY = "Back to the lobby. Ready up for the next match.";
@@ -101,6 +107,8 @@ public final class MatchDirector {
     private final Set<Integer> out = new HashSet<>();
     private final Set<Integer> contenders = new LinkedHashSet<>();
     private String winner;
+    /** The winning team's number, with teams; null without, or on a draw. */
+    private Integer winnerTeam;
     private boolean draw;
     private FinalBlow finalBlow;
     /** The win, told once the highlight has played. */
@@ -113,6 +121,8 @@ public final class MatchDirector {
     private final Map<Integer, Line> starting = new HashMap<>();
     /** Each seated player's team, 1 to {@code teamCount}, with teams on (docs/design/teams.md §4); empty without. */
     private final Map<Integer, Integer> teams = new HashMap<>();
+    /** The teams told out this match, so each is told once. */
+    private final Set<Integer> teamsOut = new HashSet<>();
 
     /** {@code host} names this Dominion in the results: its {@code --map} file's name. */
     public MatchDirector(GameMap homeMap, MatchRules rules, MatchDao results, String host, Random random) {
@@ -144,7 +154,8 @@ public final class MatchDirector {
         server.setJoinGate(this::joinRefusal);
         // On the loop, in join order, so each joiner finds the teams as the joins before them left them.
         if (rules.teams()) server.addJoinListener(playerId -> server.runOnLoop(() -> assign(playerId)));
-        server.setSeesAll(this::isOut);
+        // Out, and no team-mate still fighting: with teams of one, every player out (teams.md §5).
+        server.setSeesAll(id -> isOut(id) && !teamIn(teamOf(id)));
         server.setMatchPause(() -> switch (phase) {
             case LOBBY -> "lobby";
             case OVER -> "over";
@@ -210,6 +221,8 @@ public final class MatchDirector {
     public String start() {
         if (phase != Phase.LOBBY) return UNDER_WAY;
         if (seated() < rules.minPlayers()) return TOO_FEW;
+        // The host may start uneven teams (teams.md §4), never one team alone.
+        if (rules.teams() && teamSizes().size() < 2) return TOO_FEW_TEAMS;
         return begin();
     }
 
@@ -327,7 +340,13 @@ public final class MatchDirector {
 
     /** What the standings decide in this phase, in the order of §5. */
     static Verdict judge(Phase phase, List<Standing> standings, Set<String> contenders, boolean timeUp) {
-        List<Standing> order = standings.stream().sorted(STANDINGS_ORDER).toList();
+        return judge(phase, standings, contenders, timeUp, STANDINGS_ORDER);
+    }
+
+    /** As above, over standings in this order: players', or teams' each judged as one (teams.md §5, "read as team"). */
+    static Verdict judge(Phase phase, List<Standing> standings, Set<String> contenders, boolean timeUp,
+                         Comparator<Standing> ordering) {
+        List<Standing> order = standings.stream().sorted(ordering).toList();
         List<Standing> in = order.stream().filter(Standing::in).toList();
         if (phase == Phase.SUDDEN_DEATH) {
             List<Standing> fighting = in.stream().filter(s -> contenders.contains(s.name())).toList();
@@ -391,6 +410,16 @@ public final class MatchDirector {
     private String begin() {
         int players = seated();
         GameEngine next = new GameEngine(homeMap, matchWorldRules(), random);
+        if (rules.teams()) {
+            // Before the swap: the joins it queues read each player's team for their colour and start. Every
+            // seat it joins, including one whose join hasn't landed here yet: that one is assigned now, by the
+            // join rule (§4), since its own assignment would come once the lobby has closed.
+            for (int id : server.seatedIds()) {
+                assign(id);
+                if (teams.containsKey(id)) next.sides().assign(id, teams.get(id));
+            }
+        }
+        int teamsPlaying = teamSizes().size();
         phase = Phase.RUNNING;
         ready.clear();
         clearMatch();
@@ -404,7 +433,8 @@ public final class MatchDirector {
         startedAtTick = next.getTick();
         phaseEndsAtTick = startedAtTick + (long) rules.minutes() * 60 * next.getRules().ticksPerSecond();
         server.replaceEngine(next, false);
-        String begins = "The match begins: " + minutes(rules.minutes()) + ". Each commander rises once.";
+        String begins = "The match begins: " + minutes(rules.minutes())
+                + (rules.teams() ? ", " + teamsPlaying + " teams" : "") + ". Each commander rises once.";
         // The players' joins into the match world land with the next tick; tell them once they have.
         server.runAfterStep(() -> announce(begins));
         log.info("The match begins: {} players, {}", players, minutes(rules.minutes()));
@@ -436,40 +466,99 @@ public final class MatchDirector {
         announce(name + " has fallen and is out.");
         Player by = byPlayerId == 0 ? null : engine.getPlayer(byPlayerId);
         log.info("{} is out of the match{}", name, by == null ? "" : ", felled by " + by.getName());
+        // With teams, only the fall that puts a whole team out can be the final blow.
+        if (rules.teams()) {
+            String teamLine = teamOut(playerId);
+            if (teamLine == null) return null;
+            announce(teamLine);
+        }
         return new FinalBlow(name, by == null ? null : by.getName(), x, y, engine.getTick());
+    }
+
+    /**
+     * With teams, the line telling that the player's going out just put their team out: {@code Team Moss is out.},
+     * once per team per match; null when the team is still in, was already told out, or there are no teams.
+     */
+    private String teamOut(int playerId) {
+        int team = teamOf(playerId);
+        if (team == 0 || teamIn(team) || !teamsOut.add(team)) return null;
+        log.info("Team {} is out of the match", Team.of(team).name());
+        return "Team " + Team.of(team).name() + " is out.";
+    }
+
+    /** Whether any member of the team is still in this match. False for team 0 (no teams). Loop thread. */
+    private boolean teamIn(int team) {
+        if (team == 0) return false;
+        // Every member the match began with, by the director's own record, so a join into the match world
+        // that hasn't landed yet still counts; a leaver stays in it, out.
+        for (Map.Entry<Integer, Integer> member : teams.entrySet()) {
+            if (member.getValue() == team && !out.contains(member.getKey())) return true;
+        }
+        return false;
     }
 
     /** Whether the match goes on, goes to sudden death or is over. {@code lastOut} is this tick's final fall, if any. */
     private void decide(GameEngine engine, FinalBlow lastOut) {
         boolean timeUp = phaseEndsAtTick >= 0 && engine.getTick() >= phaseEndsAtTick;
         List<Line> lines = lines();
+        // With teams, each team is judged as one standing, "player" read as "team" (teams.md §5).
+        List<Standing> sides = rules.teams() ? teamStandings(lines) : lines.stream().map(Line::standing).toList();
         Set<String> contenderNames = new HashSet<>();
-        for (Line line : lines) if (contenders.contains(line.id())) contenderNames.add(line.standing().name());
-        Verdict verdict = judge(phase, lines.stream().map(Line::standing).toList(), contenderNames, timeUp);
+        for (Line line : lines) if (contenders.contains(line.id())) contenderNames.add(sideName(line.standing()));
+        Verdict verdict = judge(phase, sides, contenderNames, timeUp, rules.teams() ? TEAMS_ORDER : STANDINGS_ORDER);
+        String standing = rules.teams() ? "last team standing" : "last one standing";
         switch (verdict.ending()) {
             case PLAYING -> { }
-            case SUDDEN_DEATH -> suddenDeath(idsOf(lines, verdict.players()));
-            case LAST_STANDING -> finish(verdict.winner(), lastOut, verdict.winner() + " is the last one standing.");
+            case SUDDEN_DEATH -> suddenDeath(stillIn(lines, verdict.players()), verdict.players(),
+                    scoreOf(sides, verdict.players().getFirst()), standing);
+            case LAST_STANDING -> finish(verdict.winner(), lastOut, verdict.winner() + " is the " + standing + ".");
             case ON_SCORE -> finish(verdict.winner(), null,
-                    verdict.winner() + " wins the match with " + scoreOf(lines, verdict.winner()) + ".");
+                    verdict.winner() + " wins the match with " + scoreOf(sides, verdict.winner()) + ".");
             case DRAW -> finish(null, null, "The match is drawn between " + names(verdict.players()) + ".");
         }
     }
 
-    /** Time is up with the top score shared: only these play on, with no rises; everyone else is out. */
-    private void suddenDeath(List<Integer> tied) {
+    /** Each team that began with members as one standing: {@code Team Dusk}, the members' sum, in while any member is. */
+    private static List<Standing> teamStandings(List<Line> lines) {
+        Map<Integer, Standing> byTeam = new LinkedHashMap<>();
+        for (Line line : lines) {
+            Standing member = line.standing();
+            Standing was = byTeam.get(member.team());
+            byTeam.put(member.team(), was == null
+                    ? new Standing("Team " + Team.of(member.team()).name(), member.score(), member.kills(),
+                            member.commanderKills(), member.in(), member.team())
+                    : new Standing(was.name(), was.score() + member.score(), was.kills() + member.kills(),
+                            was.commanderKills() + member.commanderKills(), was.in() || member.in(), was.team()));
+        }
+        return new ArrayList<>(byTeam.values());
+    }
+
+    /** The name a standing is judged under: its team's with teams, else the player's own. */
+    private String sideName(Standing standing) {
+        return rules.teams() ? "Team " + Team.of(standing.team()).name() : standing.name();
+    }
+
+    /** The players still in on the named sides: the tied players, or the tied teams' members still in. */
+    private List<Integer> stillIn(List<Line> lines, List<String> sides) {
+        List<Integer> ids = new ArrayList<>();
+        for (String side : sides) {
+            for (Line line : lines) {
+                if (line.standing().in() && sideName(line.standing()).equals(side)) ids.add(line.id());
+            }
+        }
+        return ids;
+    }
+
+    /**
+     * Time is up with the top score shared: only these play on, with no rises; everyone else is out.
+     * {@code sides} are the tied players, or teams, level on {@code level}.
+     */
+    private void suddenDeath(List<Integer> tied, List<String> sides, int level, String standing) {
         GameEngine engine = server.engine();
         phase = Phase.SUDDEN_DEATH;
         contenders.clear();
         contenders.addAll(tied);
         phaseEndsAtTick = engine.getTick() + (long) rules.suddenDeathMinutes() * 60 * engine.getRules().ticksPerSecond();
-        List<String> names = new ArrayList<>();
-        int level = 0;
-        for (Line line : lines()) {
-            if (!contenders.contains(line.id())) continue;
-            names.add(line.standing().name());
-            level = line.standing().score();
-        }
         for (Player player : engine.getPlayers()) {
             player.useUpRises(rules.rises());
             if (contenders.contains(player.getId()) || out.contains(player.getId())) continue;
@@ -479,8 +568,8 @@ public final class MatchDirector {
                 if (unit.getOwnerId() == player.getId()) unit.collapse();
             }
         }
-        announce("Time. " + names(names) + " are level on " + level + ". Sudden death: no rises, last one standing wins.");
-        log.info("Sudden death between {}", names(names));
+        announce("Time. " + names(sides) + " are level on " + level + ". Sudden death: no rises, " + standing + " wins.");
+        log.info("Sudden death between {}", names(sides));
     }
 
     /** The match is over: recorded at once, the win told now or, after a final blow, once the highlight has played. */
@@ -490,6 +579,8 @@ public final class MatchDirector {
         List<Line> lines = lines();
         phase = Phase.OVER;
         this.winner = winner;
+        this.winnerTeam = null;
+        if (rules.teams()) for (Team team : Team.ALL) if (("Team " + team.name()).equals(winner)) winnerTeam = team.number();
         this.draw = winner == null;
         this.finalBlow = blow;
         highlightSteps = blow == null ? 0 : rules.highlightSeconds() * perSecond;
@@ -500,7 +591,7 @@ public final class MatchDirector {
 
         MatchResult result = new MatchResult(host, host, Instant.now(),
                 (int) ((engine.getTick() - startedAtTick) / perSecond), winner,
-                lines.stream().map(Line::standing).toList());
+                lines.stream().map(Line::standing).toList(), rules.teamSize());
         try {
             results.record(result);
         } catch (RuntimeException e) {
@@ -522,12 +613,30 @@ public final class MatchDirector {
         log.info("Back to the lobby");
     }
 
-    /** A joiner's team, once their seat is taken. Loop thread. */
+    /** A joiner's team, once their seat is taken: in the lobby only, as the match fixes teams (§3). Loop thread. */
     private void assign(int playerId) {
-        if (teams.containsKey(playerId) || !server.isSeated(playerId)) return;
+        if (phase != Phase.LOBBY || teams.containsKey(playerId) || !server.isSeated(playerId)) return;
         int team = smallestTeam(rules, teams);
         teams.put(playerId, team);
         log.info("Player {} is on Team {}", playerId, Team.of(team).name());
+    }
+
+    /** The number of players on each team that has any, by team number. */
+    private Map<Integer, Integer> teamSizes() {
+        Map<Integer, Integer> sizes = new HashMap<>();
+        for (int id : server.seatedIds()) {
+            int team = teamOf(id);
+            if (team != 0 && !leavers.containsKey(id)) sizes.merge(team, 1, Integer::sum);
+        }
+        return sizes;
+    }
+
+    /** Whether readiness alone may start these teams (§4): at least two with players, sizes within one. */
+    static boolean fairTeams(Map<Integer, Integer> sizes) {
+        if (sizes.size() < 2) return false;
+        int least = sizes.values().stream().mapToInt(Integer::intValue).min().orElse(0);
+        int most = sizes.values().stream().mapToInt(Integer::intValue).max().orElse(0);
+        return most - least <= 1;
     }
 
     private int membersOf(int team) {
@@ -550,27 +659,36 @@ public final class MatchDirector {
             // so they're kept as they started and this step's tick decides what their going means.
             Line started = starting.get(playerId);
             if (started == null || phase == Phase.OVER) return;
-            out.add(playerId);
+            boolean newlyOut = out.add(playerId);
             leavers.put(playerId, started);
+            String teamLine = newlyOut ? teamOut(playerId) : null;
+            // Told once the joins have landed, so the players are there to hear it, ahead of this tick's verdict.
+            if (teamLine != null) server.runAfterStep(() -> announce(teamLine));
             return;
         }
         if (phase == Phase.OVER) {
             leavers.put(playerId, lineOf(player));
             return;
         }
-        out.add(playerId);
+        // Only a player still in can put their team out by going: one already out, or swept out by sudden
+        // death (which tells no team line, teams.md §5), leaves without a word.
+        boolean newlyOut = out.add(playerId);
         leavers.put(playerId, lineOf(player));
+        String teamLine = newlyOut ? teamOut(playerId) : null;
+        if (teamLine != null) announce(teamLine);
         decide(server.engine(), null);
     }
 
     private void clearMatch() {
         out.clear();
+        teamsOut.clear();
         contenders.clear();
         leavers.clear();
         starting.clear();
         fallsSeen.clear();
         fielded.clear();
         winner = null;
+        winnerTeam = null;
         draw = false;
         finalBlow = null;
         announcement = null;
@@ -590,6 +708,7 @@ public final class MatchDirector {
 
     private boolean everyoneReady() {
         if (ready.isEmpty() || seated() < rules.minPlayers()) return false;
+        if (rules.teams() && !fairTeams(teamSizes())) return false;
         for (Player player : server.engine().getPlayers()) {
             if (!server.isAway(player.getId()) && !ready.contains(player.getId())) return false;
         }
@@ -668,6 +787,7 @@ public final class MatchDirector {
                 .put("standings", standings)
                 .put("contenders", fighting)
                 .put("winner", over && winner != null ? winner : JSONObject.NULL)
+                .put("winnerTeam", over && winnerTeam != null ? winnerTeam : JSONObject.NULL)
                 .put("draw", over && draw)
                 .put("finalBlow", over && finalBlow != null ? blowJson(finalBlow) : JSONObject.NULL)
                 .put("highlightFor", over ? seconds(highlightSteps, engine.getRules().ticksPerSecond()) : 0);
@@ -772,16 +892,8 @@ public final class MatchDirector {
                 .put("tick", blow.tick());
     }
 
-    private static List<Integer> idsOf(List<Line> lines, List<String> names) {
-        List<Integer> ids = new ArrayList<>();
-        for (String name : names) {
-            for (Line line : lines) if (line.standing().name().equals(name)) ids.add(line.id());
-        }
-        return ids;
-    }
-
-    private static int scoreOf(List<Line> lines, String name) {
-        for (Line line : lines) if (line.standing().name().equals(name)) return line.standing().score();
+    private static int scoreOf(List<Standing> standings, String name) {
+        for (Standing standing : standings) if (standing.name().equals(name)) return standing.score();
         return 0;
     }
 

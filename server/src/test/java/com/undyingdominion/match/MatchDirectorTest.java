@@ -51,6 +51,23 @@ class MatchDirectorTest {
     }
 
     @Test
+    void theEnginesTeamColoursAreTheTeams() {
+        assertEquals(Team.ALL.stream().map(Team::color).toList(), GameEngine.TEAM_COLORS,
+                "GameEngine colours players by team without depending on the match package");
+    }
+
+    @Test
+    void readinessStartsTwoOrMoreTeamsWithinOneOfEachOther() {
+        assertFalse(MatchDirector.fairTeams(Map.of()), "nobody");
+        assertFalse(MatchDirector.fairTeams(Map.of(1, 2)), "one team alone");
+        assertTrue(MatchDirector.fairTeams(Map.of(1, 2, 2, 2)), "two against two");
+        assertTrue(MatchDirector.fairTeams(Map.of(1, 2, 2, 1)), "two against one");
+        assertTrue(MatchDirector.fairTeams(Map.of(1, 1, 2, 1, 3, 1)), "three teams of one");
+        assertFalse(MatchDirector.fairTeams(Map.of(1, 3, 4, 1)), "three against one waits for the host");
+        assertFalse(MatchDirector.fairTeams(Map.of(1, 2, 2, 2, 3, 4)), "uneven by two anywhere");
+    }
+
+    @Test
     void aJoinerGoesToTheSmallestTeamTiesToTheLowest() {
         MatchRules rules = MatchRules.of(10, 2);
         Map<Integer, Integer> teams = new HashMap<>();
@@ -157,6 +174,20 @@ class MatchDirectorTest {
 
     private static Standing out(String name, int score) {
         return new Standing(name, score, score, 0, false);
+    }
+
+    @Test
+    void teamsAreJudgedAsOneInTheirOwnOrder() {
+        List<Standing> teams = List.of(new Standing("Team Blood", 6, 0, 0, true, 3),
+                new Standing("Team Dusk", 6, 0, 0, true, 1), new Standing("Team Moss", 2, 0, 0, true, 2));
+        Verdict tied = MatchDirector.judge(Phase.RUNNING, teams, Set.of(), true, MatchDirector.TEAMS_ORDER);
+        assertEquals(Ending.SUDDEN_DEATH, tied.ending());
+        assertEquals(List.of("Team Dusk", "Team Blood"), tied.players(), "level teams by number, not by name");
+
+        Verdict standing = MatchDirector.judge(Phase.SUDDEN_DEATH,
+                List.of(new Standing("Team Dusk", 6, 0, 0, false, 1), new Standing("Team Blood", 6, 0, 0, true, 3)),
+                Set.of("Team Dusk", "Team Blood"), false, MatchDirector.TEAMS_ORDER);
+        assertEquals(new Verdict(Ending.LAST_STANDING, "Team Blood", List.of()), standing);
     }
 
     @Test
