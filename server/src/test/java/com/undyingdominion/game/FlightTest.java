@@ -19,6 +19,7 @@ import java.util.stream.Collectors;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -35,6 +36,15 @@ class FlightTest {
     /** The same on the ground. */
     private static final UnitType POST = UnitType.register(UnitType.builder("FLIGHT_TEST_POST", "Training Post")
             .stats(500, 0, 0, 10, 4).senses(0, 4).stationary(true).build());
+
+    /** A climber that never moves or strikes, to stand on the rampart (x 32, 33, y 0 to 5). */
+    private static final UnitType SENTRY = UnitType.register(UnitType.builder("FLIGHT_TEST_SENTRY", "Wall Sentry")
+            .stats(500, 0, 0, 10, 4).senses(0, 4).stationary(true).movement(Movement.CLIMBS).build());
+    /** A melee climber, and a melee flyer, for the melee rule's table. */
+    private static final UnitType CLIMBER = UnitType.register(UnitType.builder("FLIGHT_TEST_CLIMBER", "Wall Climber")
+            .stats(100, 8, 1, 10, 4).senses(4, 6).movement(Movement.CLIMBS).build());
+    private static final UnitType HAWK = UnitType.register(UnitType.builder("FLIGHT_TEST_HAWK", "Hawk")
+            .stats(100, 8, 1, 10, 4).senses(4, 6).movement(Movement.FLIES).build());
 
     private static GameMap keep;
     private static UnitType watcher;
@@ -327,6 +337,108 @@ class FlightTest {
         assertTrue(attacks.stream().anyMatch(e -> e.a() == archer.getId() && e.b() == flyer.getId()), "the archer shoots up");
         assertTrue(attacks.stream().anyMatch(e -> e.a() == flyer.getId() && e.b() == archer.getId()), "the flyer shoots back");
         assertTrue(attacks.stream().noneMatch(e -> e.b() == low.getId()), "nobody shoots through the ruins");
+    }
+
+    // #3, the melee rule's table (structures-and-flight.md §3)
+    @Test
+    void theMeleeRuleCoversWallsAndTheAir() {
+        Unit groundMelee = engine.spawn(hound, Unit.NEUTRAL, new Position(34, 7));
+        Unit groundRanged = engine.spawn(UnitType.SKELETON_ARCHER, Unit.NEUTRAL, new Position(35, 7));
+        Unit wallMelee = engine.spawn(CLIMBER, Unit.NEUTRAL, new Position(33, 4));
+        Unit wallTarget = engine.spawn(SENTRY, Unit.NEUTRAL, new Position(33, 3));
+        Unit belowMelee = engine.spawn(CLIMBER, Unit.NEUTRAL, new Position(34, 4));
+        Unit airMelee = engine.spawn(HAWK, Unit.NEUTRAL, new Position(34, 5));
+        Unit airTarget = engine.spawn(KITE, Unit.NEUTRAL, new Position(35, 5));
+
+        assertEquals(com.undyingdominion.world.Elevation.WALL, engine.elevation(wallMelee));
+        assertEquals(com.undyingdominion.world.Elevation.GROUND, engine.elevation(belowMelee), "a climber off the wall");
+        assertFalse(engine.canReach(groundMelee, wallTarget), "melee on the ground: not the wall");
+        assertFalse(engine.canReach(belowMelee, wallTarget), "a climber below: not the wall");
+        assertTrue(engine.canReach(wallMelee, wallTarget), "melee on the wall: the wall");
+        assertFalse(engine.canReach(wallMelee, groundMelee), "melee on the wall: not the ground");
+        assertFalse(engine.canReach(wallMelee, airTarget), "melee on the wall: not the air");
+        assertTrue(engine.canReach(airMelee, groundMelee), "melee in the air: the ground");
+        assertTrue(engine.canReach(airMelee, wallTarget), "melee in the air: the wall");
+        assertTrue(engine.canReach(airMelee, airTarget), "melee in the air: the air");
+        assertTrue(engine.canReach(groundRanged, wallTarget), "ranged: the wall");
+        assertTrue(engine.canReach(groundRanged, airTarget), "ranged: the air");
+    }
+
+    // #3, a cleaving blow
+    @Test
+    void aCleavingBlowSparesTheNeighboursItCannotReach() {
+        Player vesper = join("Vesper", null);
+        Unit warrior = engine.spawn(UnitType.SKELETON_WARRIOR, vesper.getId(), new Position(5, 5));
+        Unit target = engine.spawn(POST, Unit.NEUTRAL, new Position(6, 5));
+        Unit beside = engine.spawn(POST, Unit.NEUTRAL, new Position(7, 5));
+        Unit above = engine.spawn(KITE, Unit.NEUTRAL, new Position(7, 6));
+        engine.applyStatus(warrior, Status.CLEAVING, 0, engine.getTick() + 600, warrior);
+        engine.submit(new Command.Attack(vesper.getId(), List.of(warrior.getId()), target.getId()));
+        for (int i = 0; i < 5 && target.getHp() == POST.maxHp; i++) engine.tick();
+
+        assertTrue(target.getHp() < POST.maxHp);
+        assertTrue(beside.getHp() < POST.maxHp, "the cleave reaches the ground beside it");
+        assertEquals(KITE.maxHp, above.getHp(), "and not the flyer beside it");
+    }
+
+    // #3, bodyguards
+    @Test
+    void onlyUnitsThatReachAFlyerGuardAgainstIt() {
+        Player vesper = join("Vesper", null);
+        Unit necromancer = engine.commanderOf(vesper);
+        engine.place(necromancer, new Position(5, 10));
+        necromancer.orderIdle();
+        Unit flyer = engine.spawn(KITE, Unit.NEUTRAL, new Position(5, 6));
+        Unit warrior = engine.spawn(UnitType.SKELETON_WARRIOR, vesper.getId(), new Position(6, 11));
+        Unit archer = engine.spawn(UnitType.SKELETON_ARCHER, vesper.getId(), new Position(4, 11));
+        Unit wolf = engine.spawn(POST, Unit.NEUTRAL, new Position(7, 12));
+
+        engine.abilityDamage(flyer, necromancer, 1, Element.PHYSICAL);
+        engine.tick();
+
+        assertNotNull(engine.guardOf(archer.getId()), "the archer answers the flyer");
+        assertEquals(flyer.getId(), engine.guardOf(archer.getId()).attackerId());
+        assertEquals(null, engine.guardOf(warrior.getId()), "the warrior can't reach it, so isn't called");
+        List<GameEvent> attacks = new ArrayList<>();
+        for (int i = 0; i < 20; i++) {
+            engine.tick();
+            engine.getEvents().stream().filter(e -> e.kind() == GameEvent.Kind.ATTACK && e.a() == warrior.getId()).forEach(attacks::add);
+        }
+        assertTrue(attacks.stream().anyMatch(e -> e.b() == wolf.getId()), "it keeps fighting on the ground");
+
+        // A guard whose attacker climbs out of its reach goes off duty.
+        engine.place(necromancer, new Position(35, 8));
+        Unit guard = engine.spawn(UnitType.SKELETON_WARRIOR, vesper.getId(), new Position(36, 8));
+        Unit raider = engine.spawn(SENTRY, Unit.NEUTRAL, new Position(35, 6));
+        engine.abilityDamage(raider, necromancer, 1, Element.PHYSICAL);
+        engine.tick();
+        assertNotNull(engine.guardOf(guard.getId()), "called against a climber on the ground");
+        engine.place(raider, new Position(33, 5));
+        engine.tick();
+        assertEquals(null, engine.guardOf(guard.getId()), "off duty once it's on the wall");
+    }
+
+    // #3, a held target and a taunt
+    @Test
+    void aMeleeUnitLetsGoOfWhatItCannotReach() {
+        Player vesper = join("Vesper", null);
+        Unit warrior = engine.spawn(UnitType.SKELETON_WARRIOR, vesper.getId(), new Position(34, 7));
+        Unit sentry = engine.spawn(SENTRY, Unit.NEUTRAL, new Position(34, 6));
+        for (int i = 0; i < 3; i++) engine.tick();
+        assertEquals(sentry.getId(), warrior.getTargetId(), "a climber on the ground is fair game");
+
+        engine.place(sentry, new Position(33, 5));
+        engine.tick();
+        assertEquals(null, warrior.getTargetId(), "once it's on the wall, the warrior lets it go");
+        int hp = sentry.getHp();
+        for (int i = 0; i < 20; i++) engine.tick();
+        assertEquals(hp, sentry.getHp());
+
+        Unit flyer = engine.spawn(KITE, Unit.NEUTRAL, new Position(37, 10));
+        Position post = warrior.getPosition();
+        engine.applyStatus(warrior, Status.TAUNTED, 0, engine.getTick() + 100, flyer);
+        for (int i = 0; i < 30; i++) engine.tick();
+        assertEquals(post, warrior.getPosition(), "a taunt from the air can't draw it under the flyer");
     }
 
     /** Joins a player (as the shipped necromancer, or the roster's commander given) in the start corner. */
