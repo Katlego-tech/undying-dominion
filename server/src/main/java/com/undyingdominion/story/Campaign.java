@@ -272,24 +272,45 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
 
     private static UnitType creature(String name, JSONObject c, List<Skill> skills) {
         checkElements(name, c);
+        UnitType.Structure structure = structure(name, c.optString("structure", "NONE"));
+        boolean built = structure != UnitType.Structure.NONE;
+        int damage = c.optInt("damage", 8);
+        if (built && damage > 0) {
+            throw new IllegalArgumentException("campaign.json: creature " + name + ": a structure doesn't strike");
+        }
+        if (!built && c.has("blocksSight")) {
+            throw new IllegalArgumentException("campaign.json: creature " + name + ": blocksSight is for structures");
+        }
+        // A structure: unraisable, worth nothing unless it says so, still, beyond control, drawn as a block.
         return UnitType.builder(name, c.getString("label"))
-                .stats(c.getInt("hp"), c.optInt("damage", 8), c.optInt("range", 1),
+                .stats(c.getInt("hp"), damage, c.optInt("range", 1),
                         c.optInt("attackCooldown", 10), c.optInt("moveCooldown", 4))
                 .senses(c.optInt("aggro", 5), c.optInt("vision", 6))
-                .costs(-1, c.optInt("raise", 15))
-                .rewards(c.optInt("soul", 8), c.optInt("xp", 10))
+                .costs(-1, built ? -1 : c.optInt("raise", 15))
+                .rewards(c.optInt("soul", built ? 0 : 8), c.optInt("xp", built ? 0 : 10))
                 .splash(c.optInt("splash", 0))
-                .look(UnitType.Look.valueOf(c.optString("look", "BEAST")))
+                .look(UnitType.Look.valueOf(c.optString("look", built ? "STRUCTURE" : "BEAST")))
                 .level(c.optInt("level", 0))
                 .boss(c.optBoolean("boss", false))
-                .stationary(c.optBoolean("stationary", false))
-                .controlImmune(c.optBoolean("controlImmune", false))
+                .stationary(built || c.optBoolean("stationary", false))
+                .controlImmune(built || c.optBoolean("controlImmune", false))
+                .structure(structure)
+                .blocksSight(built && c.optBoolean("blocksSight", true))
                 .element(element(name, c.optString("element", "PHYSICAL")))
                 .immune(elements(name, c.optJSONArray("immune")))
                 .resist(elements(name, c.optJSONArray("resist")))
                 .skills(skills)
                 .movement(movement(name, c.optString("movement", "GROUND")))
                 .build();
+    }
+
+    /** Whether a creature is a structure, or the load stops: {@code campaign.json: creature {NAME}: unknown structure {value}}. */
+    private static UnitType.Structure structure(String creature, String value) {
+        try {
+            return UnitType.Structure.valueOf(value);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("campaign.json: creature " + creature + ": unknown structure " + value);
+        }
     }
 
     /** How a creature moves, or the load stops: {@code campaign.json: creature {NAME}: unknown movement {value}}. */
