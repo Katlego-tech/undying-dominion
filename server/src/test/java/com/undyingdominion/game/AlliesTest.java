@@ -247,7 +247,7 @@ class AlliesTest {
 
     // #6
     @Test
-    void anAllysDeathIsFinal() {
+    void anAllysDeathIsFinal() throws Exception {
         Player vesper = join("Vesper", "NECROMANCER", 2, 2);
         Player maren = join("Maren", "ELEMENTALIST", 2, 27);
         Unit ally = engine.spawn(knight, Unit.ALLY, new Position(20, 20));
@@ -265,6 +265,31 @@ class AlliesTest {
         for (int i = 0; i < 100; i++) engine.tick();
         assertTrue(engine.getUnits().stream().noneMatch(u -> u.getOwnerId() == Unit.ALLY), "an ally doesn't come back");
         assertTrue(wolf.isAlive());
+
+        // An ally of a commander's type is an ally all the same: final, and heard.
+        Unit captain = engine.spawn(UnitType.NECROMANCER, Unit.ALLY, new Position(25, 25));
+        captain.takeDamage(10_000, Unit.NEUTRAL);
+        engine.tick();
+        assertTrue(vesper.takeNotices().contains(UnitType.NECROMANCER.label + " has fallen."), "a commander-type ally is heard");
+        assertTrue(engine.getCorpses().isEmpty());
+
+        // In a chapter, an ally's death is no kill, and the chapter is won with allies standing.
+        Chapter chapter = party.chapters().get(0);
+        engine = new GameEngine(party.loadMap(chapter), GameRules.defaults().maxNeutrals(0), new Random(2));
+        ChapterRun run = new ChapterRun(chapter, engine, new Random(2));
+        engine.submit(new Command.Join(engine.allocatePlayerId(), "Vesper"));
+        engine.tick();
+        only(seer).takeDamage(10_000, Unit.NEUTRAL);
+        engine.tick();
+        run.update();
+        assertEquals(0, run.kills(), "an ally's death is not a kill");
+        for (Unit unit : engine.getUnits()) {
+            if (unit.getType() == gnawer) unit.takeDamage(10_000, Unit.ALLY);
+        }
+        for (int i = 0; i < 20 && run.update() == ChapterRun.Outcome.PLAYING; i++) engine.tick();
+        assertEquals(2, run.kills(), "the gnawers count, whoever slew them");
+        assertEquals(ChapterRun.Outcome.WON, run.outcome(), "the field is clear with the knight still standing");
+        assertTrue(only(knight).isAlive());
     }
 
     // #7

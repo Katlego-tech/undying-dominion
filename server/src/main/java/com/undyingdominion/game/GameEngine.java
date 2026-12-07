@@ -952,11 +952,11 @@ public class GameEngine {
                 events.add(new GameEvent(GameEvent.Kind.DEATH, unit.getId(), killingBlowOwner(unit), at.x(), at.y(), 0, 0));
                 creditKill(unit);
 
-                if (unit.getType().isCommander()) {
-                    commanderFell(unit);
-                } else if (unit.getOwnerId() == Unit.ALLY) {
-                    // An ally's death is final: no corpse to raise, and the whole party hears it (allies.md §3).
+                if (unit.getOwnerId() == Unit.ALLY) {
+                    // An ally's death is final, whatever its type: no corpse to raise, and the whole party hears it (allies.md §3).
                     for (Player player : players.values()) player.notice(unit.getType().label + " has fallen.");
+                } else if (unit.getType().isCommander()) {
+                    commanderFell(unit);
                 } else if (unit.getType().isRaisable() && rules.corpses()) {
                     leaveCorpse(unit);
                 }
