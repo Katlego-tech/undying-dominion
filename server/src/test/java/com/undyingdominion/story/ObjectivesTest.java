@@ -100,6 +100,53 @@ class ObjectivesTest {
                 .put(new JSONObject().put("when", "AT_SECOND").put("seconds", 5).put("spawns", new JSONArray()
                         .put(new JSONObject().put("unit", "PARTY_GNAWER").put("stance", "HOLD")
                                 .put("at", new JSONArray().put(new JSONArray().put(9).put(9))))))));
+
+        // RESCUE and DEFEND name what they need; objectives count from 1, the chapter's first, as triggers name them.
+        JSONObject rescue = new JSONObject().put("kind", "RESCUE").put("unit", "PARTY_KNIGHT")
+                .put("area", new JSONArray().put(1).put(1).put(8).put(8)).put("text", "Bring them home");
+        JSONObject defend = new JSONObject().put("kind", "DEFEND").put("unit", "PARTY_KNIGHT").put("seconds", 10).put("text", "Hold");
+        assertEquals(Objective.Kind.RESCUE, loadChanged(c -> c.put("objective", new JSONObject(rescue.toString())))
+                .chapters().get(0).objective().kind(), "a whole RESCUE loads");
+        assertEquals(Objective.Kind.DEFEND, loadChanged(c -> c.put("objective", new JSONObject(defend.toString())))
+                .chapters().get(0).objective().kind(), "a whole DEFEND loads");
+        assertRefused("party: objective 1: RESCUE needs area", c -> c.put("objective", without(rescue, "area")));
+        assertRefused("party: objective 1: RESCUE needs unit", c -> c.put("objective", without(rescue, "unit")));
+        // An area is four whole numbers, x1 ≤ x2 and y1 ≤ y2, on the map (30 × 20): else it could never be met.
+        for (Object area : List.of(new JSONArray().put(1).put(1), new JSONArray().put(1).put(1).put(8).put(8).put(9),
+                new JSONArray().put(1).put("a").put(8).put(8), "here",
+                new JSONArray().put(8).put(1).put(1).put(8), new JSONArray().put(1).put(8).put(8).put(1),
+                new JSONArray().put(-1).put(1).put(8).put(8), new JSONArray().put(1).put(1).put(30).put(8),
+                new JSONArray().put(1).put(1).put(8).put(20))) {
+            assertRefused("party: objective 2: RESCUE needs area", c -> c.put("then", new JSONArray()
+                    .put(new JSONObject(rescue.toString()).put("area", area))));
+        }
+        assertEquals(List.of(0, 0, 29, 19), java.util.Arrays.stream(loadChanged(c -> c.put("objective",
+                new JSONObject(rescue.toString()).put("area", new JSONArray().put(0).put(0).put(29).put(19))))
+                .chapters().get(0).objective().area()).boxed().toList(), "the whole map is an area");
+        assertRefused("party: objective 2: DEFEND needs unit",
+                c -> c.put("then", new JSONArray().put(without(defend, "unit"))));
+        assertRefused("party: objective 3: DEFEND needs seconds",
+                c -> c.put("then", new JSONArray().put(new JSONObject(rescue.toString())).put(without(defend, "seconds"))));
+
+        // An OBJECTIVE_DONE trigger names one of the chapter's objectives.
+        JSONObject done = new JSONObject().put("when", "OBJECTIVE_DONE").put("say", new JSONArray().put("Done."));
+        assertRefused("party: trigger 0: no objective 0", c -> c.put("triggers", new JSONArray().put(new JSONObject(done.toString()))));
+        assertRefused("party: trigger 1: no objective 2", c -> c.put("triggers", new JSONArray()
+                .put(new JSONObject(done.toString()).put("objective", 1)).put(new JSONObject(done.toString()).put("objective", 2))));
+        assertRefused("party: trigger 0: no objective 3", c -> c.put("then", new JSONArray().put(new JSONObject(defend.toString())))
+                .put("triggers", new JSONArray().put(new JSONObject(done.toString()).put("objective", 3))));
+        assertRefused("party: trigger 0: no objective -1", c -> c.put("triggers", new JSONArray()
+                .put(new JSONObject(done.toString()).put("objective", -1))));
+        assertEquals(2, loadChanged(c -> c.put("then", new JSONArray().put(new JSONObject(defend.toString())))
+                .put("triggers", new JSONArray().put(new JSONObject(done.toString()).put("objective", 2))))
+                .chapters().get(0).triggers().get(0).objective(), "the last objective is one to name");
+    }
+
+    /** A copy of {@code o} without {@code field}. */
+    private static JSONObject without(JSONObject o, String field) {
+        JSONObject copy = new JSONObject(o.toString());
+        copy.remove(field);
+        return copy;
     }
 
     // #15
@@ -134,7 +181,7 @@ class ObjectivesTest {
         fell(engine, 1, vesper);
         play(engine, run, 1);
         assertEquals(1, run.step());
-        assertEquals("1 / 2 slain", run.progress());
+        assertEquals("Step 1 of 3 · 1 / 2 slain", run.progress());
         fell(engine, 1, vesper);
         play(engine, run, 1);
 
@@ -143,7 +190,7 @@ class ObjectivesTest {
         assertEquals("Hold the field", run.current().text());
         assertEquals(List.of("More stumps rise."), run.takeLines(), "the OBJECTIVE_DONE trigger speaks");
         assertTrue(engine.getUnits().stream().anyMatch(u -> u.getPosition().equals(new Position(26, 10))), "and brings its stump");
-        assertEquals("5s to hold out", run.progress(), "the stage's clock starts at its start");
+        assertEquals("Step 2 of 3 · 5s to hold out", run.progress(), "the stage's clock starts at its start");
         play(engine, run, 49);
         assertEquals(2, run.step(), "not yet five seconds of this stage");
         play(engine, run, 1);
@@ -151,7 +198,7 @@ class ObjectivesTest {
         // Stage 3: its count restarted.
         assertEquals(3, run.step());
         assertEquals(List.of("The last of them."), run.takeLines(), "objective 2's trigger fires as it is done");
-        assertEquals("0 / 1 slain", run.progress(), "the stage's count starts at its start");
+        assertEquals("Step 3 of 3 · 0 / 1 slain · 20s left", run.progress(), "the stage's count starts at its start");
         play(engine, run, 1);
         assertEquals(ChapterRun.Outcome.PLAYING, run.outcome(), "the two kills before don't count for it");
         fell(engine, 1, vesper);
@@ -230,7 +277,7 @@ class ObjectivesTest {
         assertEquals(2, run.step());
         play(engine, run, 50);
         assertEquals(ChapterRun.Outcome.PLAYING, run.outcome(), "the first boss's sighting doesn't meet the second stage");
-        assertTrue(run.progress().startsWith("Not yet found"), run.progress());
+        assertTrue(run.progress().startsWith("Step 2 of 2 · Not yet found"), run.progress());
         while (engine.getUnits().stream().noneMatch(u -> u.getType().name().equals("PARTY_HOUND"))) play(engine, run, 1);
         run.takeLines();
         play(engine, run, 5);
@@ -274,6 +321,18 @@ class ObjectivesTest {
         assertEquals(ChapterRun.Outcome.PLAYING, run.outcome());
         play(engine, run, 1);
         assertEquals(ChapterRun.Outcome.LOST, run.outcome(), "20 seconds of the stage: time has run out");
+        assertEquals("Time has run out. The chapter begins again.", run.lossReason());
+
+        // An ordinary chapter of one objective that runs out of time says the same, as it always has.
+        Campaign timed = loadChanged(c -> c.put("timeLimitSeconds", 2));
+        Chapter party = timed.chapters().get(0);
+        engine = new GameEngine(timed.loadMap(party), GameRules.defaults().maxNeutrals(0), new Random(2));
+        run = new ChapterRun(party, engine, new Random(2));
+        join(engine);
+        assertEquals(null, run.lossReason(), "nothing lost yet");
+        while (run.outcome() == ChapterRun.Outcome.PLAYING && run.elapsedSeconds() < 3) play(engine, run, 1);
+        assertEquals(ChapterRun.Outcome.LOST, run.outcome());
+        assertEquals("Time has run out. The chapter begins again.", run.lossReason());
     }
 
     // #18
@@ -309,7 +368,446 @@ class ObjectivesTest {
         assertFalse(risen.has(Status.MIGHT), "nor what the trigger itself brings");
     }
 
+    // #5
+    @Test
+    void killCountByPlayersCountsOnlyPlayers() throws Exception {
+        // Four stumps and a gnawer, far from everyone; a kill count of two, by the players only.
+        Consumer<JSONObject> field = c -> c.put("spawns", new JSONArray()
+                .put(new JSONObject().put("unit", "PARTY_STUMP").put("at", new JSONArray()
+                        .put(new JSONArray().put(20).put(10)).put(new JSONArray().put(22).put(10))
+                        .put(new JSONArray().put(24).put(10)).put(new JSONArray().put(26).put(10))))
+                .put(new JSONObject().put("unit", "PARTY_GNAWER").put("at", new JSONArray().put(new JSONArray().put(26).put(17)))));
+        Campaign byPlayers = loadChanged(field.andThen(c -> c.put("objective", new JSONObject()
+                .put("kind", "KILL_COUNT").put("count", 2).put("by", "PLAYERS").put("text", "Fell two yourselves"))));
+        Chapter chapter = byPlayers.chapters().get(0);
+        GameEngine engine = new GameEngine(byPlayers.loadMap(chapter), GameRules.defaults().maxNeutrals(0), new Random(2));
+        ChapterRun run = new ChapterRun(chapter, engine, new Random(2));
+        int vesper = join(engine);
+        play(engine, run, 1);
+        assertEquals("0 / 2 slain", run.progress(), "one objective: no step prefix");
+
+        fell(engine, 1, Unit.ALLY);
+        play(engine, run, 1);
+        fell(engine, 1, Unit.rivalOwner(0));
+        play(engine, run, 1);
+        assertEquals("0 / 2 slain", run.progress(), "an ally's kill and a rival's don't count for the players");
+        assertEquals(2, run.kills(), "they are still the chapter's deaths");
+        fell(engine, 1, vesper);
+        play(engine, run, 1);
+        assertEquals("1 / 2 slain", run.progress());
+        fellAll(engine, "PARTY_GNAWER", vesper);
+        play(engine, run, 1);
+        assertEquals(ChapterRun.Outcome.WON, run.outcome(), "two by a player's hand");
+
+        // Anyone's, when unsaid: an ally's kill counts.
+        Campaign byAnyone = loadChanged(field.andThen(c -> c.put("objective", new JSONObject()
+                .put("kind", "KILL_COUNT").put("count", 2).put("text", "Fell two"))));
+        chapter = byAnyone.chapters().get(0);
+        engine = new GameEngine(byAnyone.loadMap(chapter), GameRules.defaults().maxNeutrals(0), new Random(2));
+        run = new ChapterRun(chapter, engine, new Random(2));
+        join(engine);
+        fell(engine, 1, Unit.ALLY);
+        play(engine, run, 1);
+        assertEquals("1 / 2 slain", run.progress(), "anyone's kills count when unsaid");
+        fell(engine, 1, Unit.rivalOwner(0));
+        play(engine, run, 1);
+        assertEquals(ChapterRun.Outcome.WON, run.outcome());
+
+        // Of a type, when it names one: a stump is no gnawer.
+        Campaign ofGnawers = loadChanged(field.andThen(c -> c.put("objective", new JSONObject()
+                .put("kind", "KILL_COUNT").put("unit", "PARTY_GNAWER").put("count", 1).put("text", "Fell the gnawer"))));
+        chapter = ofGnawers.chapters().get(0);
+        engine = new GameEngine(ofGnawers.loadMap(chapter), GameRules.defaults().maxNeutrals(0), new Random(2));
+        run = new ChapterRun(chapter, engine, new Random(2));
+        vesper = join(engine);
+        fell(engine, 2, vesper);
+        play(engine, run, 1);
+        assertEquals("0 / 1 slain", run.progress(), "stumps aren't gnawers");
+        assertEquals(ChapterRun.Outcome.PLAYING, run.outcome());
+        fellAll(engine, "PARTY_GNAWER", Unit.ALLY);
+        play(engine, run, 1);
+        assertEquals(ChapterRun.Outcome.WON, run.outcome(), "the gnawer, by anyone");
+    }
+
+    // #12
+    @Test
+    void aRescueIsWonInTheAreaAndLostOnADeath() throws Exception {
+        Campaign campaign = Campaign.load(folder());
+        Chapter rescue = campaign.chapters().get(3);
+        assertEquals(Objective.Kind.RESCUE, rescue.objective().kind());
+
+        // Won: both knights join, follow the necromancer home, and are safe in the area.
+        GameEngine engine = new GameEngine(campaign.loadMap(rescue), GameRules.defaults().maxNeutrals(0), new Random(2));
+        ChapterRun run = new ChapterRun(rescue, engine, new Random(2));
+        int vesper = join(engine);
+        List<Unit> knights = knights(engine);
+        play(engine, run, 1);
+        assertEquals("0 / 2 brought to safety", run.progress());
+        walk(engine, run, vesper, new Position(21, 10));
+        for (int i = 0; i < 300 && knights.stream().anyMatch(k -> k.getStance() == Unit.Stance.WAIT); i++) play(engine, run, 1);
+        for (Unit knight : knights) assertEquals(Unit.Stance.FOLLOW, knight.getStance(), "both join");
+        walk(engine, run, vesper, new Position(2, 2));
+        for (int i = 0; i < 600 && run.outcome() == ChapterRun.Outcome.PLAYING; i++) {
+            play(engine, run, 1);
+            long safe = knights.stream().filter(k -> k.getStance() == Unit.Stance.SAFE).count();
+            if (safe == 1 && run.outcome() == ChapterRun.Outcome.PLAYING) assertEquals("1 / 2 brought to safety", run.progress());
+        }
+        assertEquals(ChapterRun.Outcome.WON, run.outcome(), "both stand in the area");
+        for (Unit knight : knights) {
+            assertEquals(Unit.Stance.SAFE, knight.getStance());
+            assertTrue(inside(knight, 1, 1, 8, 8), "in the area: " + knight.getPosition());
+        }
+        assertEquals("2 / 2 brought to safety", run.progress());
+        assertEquals(null, run.lossReason(), "a won chapter has no loss reason");
+
+        // Lost: one is safe in the area, but it dies there before the other comes: safe is in place, not untouchable.
+        Campaign apart = loadChanged(c -> c.put("objective", new JSONObject()
+                .put("kind", "RESCUE").put("unit", "PARTY_KNIGHT").put("area", new JSONArray().put(1).put(1).put(8).put(8))
+                .put("text", "Bring the knights home"))
+                .put("spawns", new JSONArray()
+                        .put(new JSONObject().put("unit", "PARTY_KNIGHT").put("side", "ALLY").put("at", new JSONArray().put(new JSONArray().put(6).put(6))))
+                        .put(new JSONObject().put("unit", "PARTY_KNIGHT").put("side", "ALLY").put("stance", "WAIT")
+                                .put("at", new JSONArray().put(new JSONArray().put(22).put(12))))));
+        Chapter chapter = apart.chapters().get(0);
+        engine = new GameEngine(apart.loadMap(chapter), GameRules.defaults().maxNeutrals(0), new Random(2));
+        run = new ChapterRun(chapter, engine, new Random(2));
+        join(engine);
+        knights = knights(engine);
+        play(engine, run, 1);
+        assertEquals(Unit.Stance.SAFE, knights.get(0).getStance(), "a follower in the area is safe");
+        assertEquals(Unit.Stance.WAIT, knights.get(1).getStance());
+        assertEquals("1 / 2 brought to safety", run.progress());
+        assertEquals(ChapterRun.Outcome.PLAYING, run.outcome(), "one of two");
+        knights.get(0).takeDamage(10_000, Unit.NEUTRAL);
+        play(engine, run, 1);
+        assertEquals(ChapterRun.Outcome.LOST, run.outcome(), "fewer than two live");
+        assertEquals("Kestrel has fallen. The chapter begins again.", run.lossReason());
+
+        // A WAIT ally in the area isn't brought to safety: it has to join first.
+        Campaign waiting = loadChanged(c -> c.put("objective", new JSONObject().put("kind", "RESCUE")
+                .put("unit", "PARTY_KNIGHT").put("area", new JSONArray().put(18).put(10).put(24).put(14)).put("text", "Fetch them"))
+                .put("spawns", new JSONArray().put(new JSONObject().put("unit", "PARTY_KNIGHT").put("side", "ALLY")
+                        .put("stance", "WAIT").put("at", new JSONArray().put(new JSONArray().put(20).put(12))))));
+        chapter = waiting.chapters().get(0);
+        engine = new GameEngine(waiting.loadMap(chapter), GameRules.defaults().maxNeutrals(0), new Random(2));
+        run = new ChapterRun(chapter, engine, new Random(2));
+        join(engine);
+        play(engine, run, 20);
+        assertEquals(ChapterRun.Outcome.PLAYING, run.outcome(), "it waits; it isn't rescued yet");
+        assertEquals(Unit.Stance.WAIT, knights(engine).get(0).getStance());
+
+        // With a count: one of the two is enough, so one may fall.
+        Campaign one = loadChanged(c -> c.put("objective", new JSONObject().put("kind", "RESCUE").put("unit", "PARTY_KNIGHT")
+                .put("count", 1).put("area", new JSONArray().put(1).put(1).put(8).put(8)).put("text", "Bring one home"))
+                .put("spawns", new JSONArray().put(new JSONObject().put("unit", "PARTY_KNIGHT").put("side", "ALLY")
+                        .put("at", new JSONArray().put(new JSONArray().put(20).put(12)).put(new JSONArray().put(22).put(12))))));
+        chapter = one.chapters().get(0);
+        engine = new GameEngine(one.loadMap(chapter), GameRules.defaults().maxNeutrals(0), new Random(2));
+        run = new ChapterRun(chapter, engine, new Random(2));
+        join(engine);
+        knights = knights(engine);
+        play(engine, run, 1);
+        assertEquals("0 / 1 brought to safety", run.progress());
+        knights.get(1).takeDamage(10_000, Unit.NEUTRAL);
+        play(engine, run, 1);
+        assertEquals(ChapterRun.Outcome.PLAYING, run.outcome(), "one still lives, and one is all it needs");
+        for (int i = 0; i < 600 && run.outcome() == ChapterRun.Outcome.PLAYING; i++) play(engine, run, 1);
+        assertEquals(ChapterRun.Outcome.WON, run.outcome(), "it follows the necromancer home");
+
+        // Before its allies come, a rescue is neither met nor lost: none yet is not 0 of 0. Here they come at second 3.
+        Campaign later = loadChanged(c -> c.put("objective", new JSONObject().put("kind", "RESCUE").put("unit", "PARTY_KNIGHT")
+                        .put("area", new JSONArray().put(1).put(1).put(8).put(8)).put("text", "Bring them home"))
+                .put("spawns", new JSONArray())
+                .put("triggers", new JSONArray().put(new JSONObject().put("when", "AT_SECOND").put("seconds", 3)
+                        .put("spawns", new JSONArray().put(new JSONObject().put("unit", "PARTY_KNIGHT").put("side", "ALLY")
+                                .put("stance", "WAIT").put("at", new JSONArray().put(new JSONArray().put(20).put(12))
+                                        .put(new JSONArray().put(22).put(12))))))));
+        chapter = later.chapters().get(0);
+        engine = new GameEngine(later.loadMap(chapter), GameRules.defaults().maxNeutrals(0), new Random(2));
+        run = new ChapterRun(chapter, engine, new Random(2));
+        join(engine);
+        play(engine, run, 20);
+        assertEquals(ChapterRun.Outcome.PLAYING, run.outcome(), "no one to rescue yet is no rescue");
+        while (knights(engine).isEmpty()) play(engine, run, 1);
+        play(engine, run, 1);
+        assertEquals(ChapterRun.Outcome.PLAYING, run.outcome());
+        assertEquals("0 / 2 brought to safety", run.progress(), "it counts the two that came");
+        knights(engine).get(0).takeDamage(10_000, Unit.NEUTRAL);
+        play(engine, run, 1);
+        assertEquals(ChapterRun.Outcome.LOST, run.outcome(), "and once they have come, a death loses");
+
+        // A chain's RESCUE counts the allies its stage's OBJECTIVE_DONE trigger brings, beside those already there.
+        Campaign chained = loadChanged(c -> c
+                .put("objective", new JSONObject().put("kind", "SURVIVE").put("seconds", 1).put("text", "Wait"))
+                .put("then", new JSONArray().put(new JSONObject().put("kind", "RESCUE").put("unit", "PARTY_KNIGHT")
+                        .put("area", new JSONArray().put(1).put(1).put(8).put(8)).put("text", "Bring them home")))
+                .put("spawns", new JSONArray().put(new JSONObject().put("unit", "PARTY_KNIGHT").put("side", "ALLY")
+                        .put("stance", "WAIT").put("at", new JSONArray().put(new JSONArray().put(20).put(12)))))
+                .put("triggers", new JSONArray().put(new JSONObject().put("when", "OBJECTIVE_DONE").put("objective", 1)
+                        .put("spawns", new JSONArray().put(new JSONObject().put("unit", "PARTY_KNIGHT").put("side", "ALLY")
+                                .put("stance", "WAIT").put("at", new JSONArray().put(new JSONArray().put(22).put(12))))))));
+        chapter = chained.chapters().get(0);
+        engine = new GameEngine(chained.loadMap(chapter), GameRules.defaults().maxNeutrals(0), new Random(2));
+        run = new ChapterRun(chapter, engine, new Random(2));
+        join(engine);
+        while (run.step() == 1) play(engine, run, 1);
+        assertEquals("Step 2 of 2 · 0 / 2 brought to safety", run.progress(), "the one there and the one its trigger brought");
+
+        // Over the wire: the defeat names the fallen.
+        assertDefeat(4, engine2 -> knights(engine2).get(1).takeDamage(10_000, Unit.NEUTRAL),
+                "Kestrel has fallen. The chapter begins again.");
+    }
+
+    // #13
+    @Test
+    void aDefenceHoldsOrFalls() throws Exception {
+        Campaign campaign = Campaign.load(folder());
+        Chapter gate = campaign.chapters().get(4);
+
+        // Held: ten seconds pass with Kestrel standing.
+        GameEngine engine = new GameEngine(campaign.loadMap(gate), GameRules.defaults().maxNeutrals(0), new Random(2));
+        ChapterRun run = new ChapterRun(gate, engine, new Random(2));
+        join(engine);
+        Unit kestrel = knights(engine).get(0);
+        play(engine, run, 1);
+        assertEquals("Kestrel 300 / 300 · 10s to hold", run.progress());
+        kestrel.takeDamage(120, Unit.NEUTRAL);
+        play(engine, run, 10);
+        assertEquals("Kestrel 180 / 300 · 9s to hold", run.progress());
+        while (run.elapsedSeconds() < 9) play(engine, run, 1);
+        assertEquals(ChapterRun.Outcome.PLAYING, run.outcome());
+        while (run.elapsedSeconds() < 10) play(engine, run, 1);
+        assertEquals(ChapterRun.Outcome.WON, run.outcome(), "ten seconds with one alive");
+
+        // Fallen: the last of them dies, and the chapter is lost at once.
+        engine = new GameEngine(campaign.loadMap(gate), GameRules.defaults().maxNeutrals(0), new Random(2));
+        run = new ChapterRun(gate, engine, new Random(2));
+        join(engine);
+        play(engine, run, 30);
+        knights(engine).get(0).takeDamage(10_000, Unit.NEUTRAL);
+        play(engine, run, 1);
+        assertEquals(ChapterRun.Outcome.LOST, run.outcome(), "none alive");
+        assertEquals("Kestrel has fallen. The chapter begins again.", run.lossReason());
+
+        // Two to defend: one may fall and the stage still holds.
+        Campaign two = loadChanged(c -> c.put("objective", new JSONObject().put("kind", "DEFEND").put("unit", "PARTY_KNIGHT")
+                .put("seconds", 3).put("text", "Keep one standing"))
+                .put("spawns", new JSONArray().put(new JSONObject().put("unit", "PARTY_KNIGHT").put("side", "ALLY").put("stance", "HOLD")
+                        .put("at", new JSONArray().put(new JSONArray().put(15).put(10)).put(new JSONArray().put(17).put(10))))));
+        Chapter chapter = two.chapters().get(0);
+        engine = new GameEngine(two.loadMap(chapter), GameRules.defaults().maxNeutrals(0), new Random(2));
+        run = new ChapterRun(chapter, engine, new Random(2));
+        join(engine);
+        play(engine, run, 1);
+        assertEquals("Kestrel 600 / 600 · 3s to hold", run.progress(), "hp summed over the living");
+        knights(engine).get(0).takeDamage(10_000, Unit.NEUTRAL);
+        play(engine, run, 1);
+        assertEquals(ChapterRun.Outcome.PLAYING, run.outcome());
+        assertEquals("Kestrel 300 / 300 · 3s to hold", run.progress());
+        while (run.elapsedSeconds() < 3) play(engine, run, 1);
+        assertEquals(ChapterRun.Outcome.WON, run.outcome());
+
+        // Before the one to defend arrives (at second 2), the stage is neither lost nor held; then it is judged.
+        Campaign later = loadChanged(c -> c.put("objective", new JSONObject().put("kind", "DEFEND").put("unit", "PARTY_KNIGHT")
+                        .put("seconds", 5).put("text", "Keep Kestrel standing"))
+                .put("spawns", new JSONArray())
+                .put("triggers", new JSONArray().put(new JSONObject().put("when", "AT_SECOND").put("seconds", 2)
+                        .put("spawns", new JSONArray().put(new JSONObject().put("unit", "PARTY_KNIGHT").put("side", "ALLY")
+                                .put("stance", "HOLD").put("at", new JSONArray().put(new JSONArray().put(15).put(10))))))));
+        chapter = later.chapters().get(0);
+        engine = new GameEngine(later.loadMap(chapter), GameRules.defaults().maxNeutrals(0), new Random(2));
+        run = new ChapterRun(chapter, engine, new Random(2));
+        join(engine);
+        play(engine, run, 1);
+        assertEquals(ChapterRun.Outcome.PLAYING, run.outcome(), "no one to defend yet is no loss");
+        while (knights(engine).isEmpty()) play(engine, run, 1);
+        while (run.elapsedSeconds() < 4) play(engine, run, 1);
+        assertEquals(ChapterRun.Outcome.PLAYING, run.outcome());
+        knights(engine).get(0).takeDamage(10_000, Unit.NEUTRAL);
+        play(engine, run, 1);
+        assertEquals(ChapterRun.Outcome.LOST, run.outcome(), "once it has stood, its fall loses");
+        assertEquals("Kestrel has fallen. The chapter begins again.", run.lossReason());
+    }
+
+    // #14
+    @Test
+    void aRivalThatTakesTheBossLosesTheChapter() throws Exception {
+        Campaign campaign = Campaign.load(folder());
+        Chapter race = campaign.chapters().get(1);
+        for (int team = 0; team < 2; team++) {
+            GameEngine engine = new GameEngine(campaign.loadMap(race), GameRules.defaults().maxNeutrals(0), new Random(2));
+            ChapterRun run = new ChapterRun(race, engine, new Random(2));
+            join(engine);
+            while (engine.getUnits().stream().noneMatch(u -> u.getType().name().equals("PARTY_LORD"))) play(engine, run, 1);
+            play(engine, run, 1);
+            fellAll(engine, "PARTY_LORD", Unit.rivalOwner(team));
+            play(engine, run, 1);
+            assertEquals(ChapterRun.Outcome.LOST, run.outcome(), "team " + team + " took the boss");
+            assertEquals((team == 0 ? "The Grey Lances" : "The Red Hounds") + " took the Barrow Lord. The chapter begins again.",
+                    run.lossReason());
+        }
+
+        // A player's blow, or an ally's, takes it for the party.
+        for (int owner : new int[] {0, Unit.ALLY}) {
+            GameEngine engine = new GameEngine(campaign.loadMap(race), GameRules.defaults().maxNeutrals(0), new Random(2));
+            ChapterRun run = new ChapterRun(race, engine, new Random(2));
+            int vesper = join(engine);
+            while (engine.getUnits().stream().noneMatch(u -> u.getType().name().equals("PARTY_LORD"))) play(engine, run, 1);
+            play(engine, run, 1);
+            fellAll(engine, "PARTY_LORD", owner == 0 ? vesper : owner);
+            play(engine, run, 1);
+            assertEquals(ChapterRun.Outcome.WON, run.outcome(), "felled by " + (owner == 0 ? "a player" : "an ally"));
+        }
+
+        // A rival killing something else is no loss.
+        GameEngine engine = new GameEngine(campaign.loadMap(race), GameRules.defaults().maxNeutrals(0), new Random(2));
+        ChapterRun run = new ChapterRun(race, engine, new Random(2));
+        join(engine);
+        while (engine.getUnits().stream().noneMatch(u -> u.getType().name().equals("PARTY_GNAWER"))) play(engine, run, 1);
+        play(engine, run, 1);
+        fellAll(engine, "PARTY_GNAWER", Unit.rivalOwner(0));
+        play(engine, run, 1);
+        assertEquals(ChapterRun.Outcome.PLAYING, run.outcome(), "the gnawers aren't the boss");
+
+        // A lord of the players' own (a raised one) that a rival fells is no boss taken: only a wild one is.
+        engine = new GameEngine(campaign.loadMap(race), GameRules.defaults().maxNeutrals(0), new Random(2));
+        run = new ChapterRun(race, engine, new Random(2));
+        int vesper = join(engine);
+        Unit raised = engine.spawn(UnitType.valueOf("PARTY_LORD"), vesper, new Position(25, 3));
+        play(engine, run, 1);
+        raised.takeDamage(10_000, Unit.rivalOwner(0));
+        play(engine, run, 1);
+        assertFalse(raised.isAlive());
+        assertEquals(ChapterRun.Outcome.PLAYING, run.outcome(), "the players' own lord isn't the boss");
+
+        // Resumed from a save, the first update after it still knows the boss a rival fells.
+        engine = new GameEngine(campaign.loadMap(race), GameRules.defaults().maxNeutrals(0), new Random(2));
+        run = new ChapterRun(race, engine, new Random(2));
+        join(engine);
+        while (engine.getUnits().stream().noneMatch(u -> u.getType().name().equals("PARTY_LORD"))) play(engine, run, 1);
+        play(engine, run, 1);
+        ChapterRun resumed = ChapterRun.rebuild(race, engine, new Random(2), run.capture());
+        fellAll(engine, "PARTY_LORD", Unit.rivalOwner(0));
+        play(engine, resumed, 1);
+        assertEquals(ChapterRun.Outcome.LOST, resumed.outcome());
+        assertEquals("The Grey Lances took the Barrow Lord. The chapter begins again.", resumed.lossReason());
+
+        // Over the wire: the defeat names the team and the boss.
+        assertDefeat(2, engine2 -> engine2.getUnits().stream().filter(u -> u.getType().name().equals("PARTY_LORD"))
+                        .forEach(u -> u.takeDamage(10_000, Unit.rivalOwner(1))),
+                "The Red Hounds took the Barrow Lord. The chapter begins again.",
+                engine2 -> engine2.spawn(UnitType.valueOf("PARTY_LORD"), Unit.NEUTRAL, new Position(16, 7)));
+    }
+
+    // #17
+    @Test
+    void progressReadsAsDrawn() throws Exception {
+        Campaign campaign = Campaign.load(folder());
+        Chapter chain = campaign.chapters().get(2);
+        GameEngine engine = new GameEngine(campaign.loadMap(chain), GameRules.defaults().maxNeutrals(0), new Random(2));
+        ChapterRun run = new ChapterRun(chain, engine, new Random(2));
+        int vesper = join(engine);
+        play(engine, run, 1);
+        assertEquals("Step 1 of 3 · 0 / 2 slain", run.progress(), "a chain is prefixed");
+        fell(engine, 2, vesper);
+        play(engine, run, 1);
+        assertEquals("Step 2 of 3 · 5s to hold out", run.progress(), "others as today, prefixed");
+        play(engine, run, 50);
+        assertEquals("Step 3 of 3 · 0 / 1 slain · 20s left", run.progress(), "the stage's own limit, from its start");
+        play(engine, run, 30);
+        assertEquals("Step 3 of 3 · 0 / 1 slain · 17s left", run.progress());
+
+        // The chapter's limit shows instead when it's sooner; the stage's when it is.
+        Campaign limited = loadChanged(c -> c.put("timeLimitSeconds", 30)
+                .put("objective", new JSONObject().put("kind", "SURVIVE").put("seconds", 2).put("text", "Wait"))
+                .put("then", new JSONArray()
+                        .put(new JSONObject().put("kind", "SURVIVE").put("seconds", 2).put("timeLimitSeconds", 20).put("text", "Wait again"))
+                        .put(new JSONObject().put("kind", "SURVIVE").put("seconds", 60).put("timeLimitSeconds", 29)
+                                .put("text", "Wait longer"))));
+        Chapter chapter = limited.chapters().get(0);
+        engine = new GameEngine(limited.loadMap(chapter), GameRules.defaults().maxNeutrals(0), new Random(2));
+        run = new ChapterRun(chapter, engine, new Random(2));
+        join(engine);
+        play(engine, run, 1);
+        assertEquals("Step 1 of 3 · 2s to hold out · 30s left", run.progress(), "the chapter's limit, the only one");
+        while (run.step() == 1) play(engine, run, 1);
+        assertEquals("Step 2 of 3 · 2s to hold out · 20s left", run.progress(), "the stage's 20 is sooner than the chapter's 28");
+        while (run.step() == 2) play(engine, run, 1);
+        assertEquals("Step 3 of 3 · 60s to hold out · 26s left", run.progress(), "the chapter's 26 is sooner than the stage's 29");
+
+        // One objective: no prefix, and the chapter's limit as today.
+        Chapter party = campaign.chapters().get(0);
+        engine = new GameEngine(campaign.loadMap(party), GameRules.defaults().maxNeutrals(0), new Random(2));
+        run = new ChapterRun(party, engine, new Random(2));
+        join(engine);
+        play(engine, run, 1);
+        assertEquals("2 creatures remain", run.progress());
+
+        // RESCUE and DEFEND, as their tests show them, and as numbers for the tracker.
+        Chapter rescue = campaign.chapters().get(3);
+        engine = new GameEngine(campaign.loadMap(rescue), GameRules.defaults().maxNeutrals(0), new Random(2));
+        run = new ChapterRun(rescue, engine, new Random(2));
+        join(engine);
+        play(engine, run, 1);
+        assertEquals("0 / 2 brought to safety", run.progress());
+        assertEquals(new ChapterRun.Goal(Objective.Kind.RESCUE, 0, 2), run.goal());
+        Chapter gate = campaign.chapters().get(4);
+        engine = new GameEngine(campaign.loadMap(gate), GameRules.defaults().maxNeutrals(0), new Random(2));
+        run = new ChapterRun(gate, engine, new Random(2));
+        join(engine);
+        play(engine, run, 20);
+        assertEquals("Kestrel 300 / 300 · 8s to hold", run.progress());
+        assertEquals(new ChapterRun.Goal(Objective.Kind.DEFEND, 2, 10), run.goal());
+    }
+
     // ------------------------------------------------------------------ helpers
+
+    /**
+     * Plays chapter {@code chapterNumber} on a server, does {@code before} on its engine (then lets a tick
+     * pass) and {@code blow}, and expects the defeat with {@code line} as its only line.
+     */
+    @SafeVarargs
+    private static void assertDefeat(int chapterNumber, Consumer<GameEngine> blow, String line, Consumer<GameEngine>... before)
+            throws Exception {
+        StoryDirector director = new StoryDirector(Campaign.load(folder()), new Random(4));
+        GameServer server = new GameServer(director.firstEngine(), 4);
+        TestSocket socket = null;
+        try {
+            server.start(0);
+            director.attach(server);
+            socket = TestSocket.join(server.port(), "Vesper");
+            socket.awaitType("welcome");
+            server.runOnLoop(() -> director.jumpTo(chapterNumber));
+            socket.awaitState(m -> m.getJSONObject("story").getInt("chapter") == chapterNumber);
+            for (Consumer<GameEngine> step : before) {
+                server.runOnLoop(() -> step.accept(server.engine()));
+                long tick = socket.awaitState(m -> true).getLong("tick");
+                socket.awaitState(m -> m.getLong("tick") > tick + 1);
+            }
+            server.runOnLoop(() -> blow.accept(server.engine()));
+            JSONObject defeat = socket.awaitType("story", m -> m.getString("kind").equals("defeat"));
+            assertEquals(List.of(line), defeat.getJSONArray("lines").toList());
+        } finally {
+            if (socket != null) socket.abort();
+            server.stop();
+        }
+    }
+
+    /** Walks the player's commander to {@code to}. */
+    private static void walk(GameEngine engine, ChapterRun run, int playerId, Position to) {
+        engine.submit(new Command.Move(playerId, List.of(engine.getPlayer(playerId).getNecromancerId()), to, false));
+    }
+
+    /** The allies on the field, lowest id first. */
+    private static List<Unit> knights(GameEngine engine) {
+        return engine.getUnits().stream().filter(u -> u.getOwnerId() == Unit.ALLY)
+                .sorted(java.util.Comparator.comparingInt(Unit::getId)).toList();
+    }
+
+    private static boolean inside(Unit unit, int x1, int y1, int x2, int y2) {
+        Position p = unit.getPosition();
+        return p.x() >= x1 && p.x() <= x2 && p.y() >= y1 && p.y() <= y2;
+    }
 
     /** Joins a player and lets them rise; returns their id. */
     private static int join(GameEngine engine) {
