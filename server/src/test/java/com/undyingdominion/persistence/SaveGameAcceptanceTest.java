@@ -485,6 +485,85 @@ class SaveGameAcceptanceTest {
         assertEquals(played, replayed, "and the same routes from there");
     }
 
+    // #20 (allies.md §10): a party saved mid-chain resumes with the same stage, allies, stances and rivals.
+    @Test
+    void aChainWithAlliesResumes() throws Exception {
+        Path source = Path.of(getClass().getResource("/campaigns/party/campaign.json").toURI()).getParent();
+        Path party = dir.resolve("party");
+        Files.createDirectories(party.resolve("maps"));
+        Files.copy(source.resolve("campaign.json"), party.resolve("campaign.json"));
+        Files.copy(source.resolve("maps/party.properties"), party.resolve("maps/party.properties"));
+        dominion = raise("-p", "0", "--campaign", party.toString(), "--db", db, "--seed", "4");
+        TestSocket vesper = join("Vesper");
+        int playerId = vesper.await("the welcome", m -> m.getString("type").equals("welcome")).getInt("playerId");
+        vesper.await("the chapter running", m -> isState(m) && m.has("story"));
+        onLoop(() -> dominion.story().jumpTo(3));
+        vesper.await("The Chain", m -> isState(m) && m.getJSONObject("story").getInt("chapter") == 3);
+
+        // The chain's HOLD knight, a seer still waiting to join, and a rival marching on the stumps; then the
+        // first stage's two stumps fall, so the chain stands on its second step.
+        onLoop(() -> {
+            GameEngine engine = dominion.engine();
+            engine.spawn(UnitType.valueOf("PARTY_SEER"), Unit.ALLY, new Position(22, 15), Unit.Stance.WAIT, null);
+            engine.spawn(UnitType.valueOf("PARTY_LANCE"), Unit.rivalOwner(0), new Position(28, 18), Unit.Stance.RIVAL,
+                    "PARTY_STUMP");
+            engine.getUnits().stream().filter(u -> u.getType().name().equals("PARTY_STUMP")).limit(2)
+                    .forEach(u -> u.takeDamage(10_000, playerId));
+        });
+        long from = vesper.await("the second step", m -> isState(m) && m.getJSONObject("story").getInt("step") == 2)
+                .getLong("tick");
+        vesper.await("a second into it", m -> isState(m) && m.getLong("tick") >= from + 10);
+        vesper.send("{\"command\":\"pause\"}");
+        vesper.await("the world paused", m -> isState(m) && m.has("paused"));
+        vesper.send("{\"command\":\"save\",\"name\":\"party\"}");
+        JSONObject before = vesper.awaitNotice("Saved \"party\": chapter 3, The Chain.");
+
+        List<String> saved = new ArrayList<>(), played = new ArrayList<>();
+        StoryState[] stage = new StoryState[2];
+        onLoop(() -> {
+            stage[0] = dominion.story().capture();
+            saved.addAll(sides(dominion.engine()));
+            played.addAll(playOn(dominion.engine()));
+            played.addAll(sides(dominion.engine()));
+        });
+        assertEquals(1, stage[0].run().objectiveIndex(), "saved on the chain's second stage");
+        assertTrue(saved.stream().anyMatch(u -> u.contains("PARTY_KNIGHT owner=-1") && u.contains("stance=HOLD")), saved.toString());
+        assertTrue(saved.stream().anyMatch(u -> u.contains("PARTY_SEER owner=-1") && u.contains("stance=WAIT")), saved.toString());
+        assertTrue(saved.stream().anyMatch(u -> u.contains("PARTY_LANCE owner=-2") && u.contains("stance=RIVAL")
+                && u.contains("goal=PARTY_STUMP")), saved.toString());
+
+        vesper.abort();
+        dominion.close();
+        dominion = raise("-p", "0", "--resume", "party", "--db", db);
+        TestSocket someone = join("Someone");
+        JSONObject after = someone.awaitNotice("Resumed \"party\": chapter 3, The Chain. You are Vesper. Press P to carry on.");
+
+        List<String> resumed = new ArrayList<>(), replayed = new ArrayList<>();
+        onLoop(() -> {
+            stage[1] = dominion.story().capture();
+            resumed.addAll(sides(dominion.engine()));
+            replayed.addAll(playOn(dominion.engine()));
+            replayed.addAll(sides(dominion.engine()));
+        });
+        assertEquals(stage[0], stage[1], "the same stage, its start, kills and target");
+        assertEquals(saved, resumed, "the same allies and rivals, stances and goals");
+        assertEquals(played, replayed, "and they play on as they would have");
+        JSONObject story = after.getJSONObject("story");
+        assertEquals(2, story.getInt("step"));
+        assertEquals(3, story.getInt("steps"));
+        assertEquals(before.getJSONObject("story").getString("progress"), story.getString("progress"));
+        assertEquals(project(before.getJSONArray("units"), "id", "type", "owner", "x", "y", "hp"),
+                project(after.getJSONArray("units"), "id", "type", "owner", "x", "y", "hp"));
+    }
+
+    /** Every unit with its side's mind: owner, stance and goal, besides where it stands. */
+    private static List<String> sides(GameEngine engine) {
+        return engine.getUnits().stream().sorted(java.util.Comparator.comparingInt(Unit::getId))
+                .map(u -> u.getId() + " " + u.getType().name() + " owner=" + u.getOwnerId() + " stance=" + u.getStance()
+                        + " goal=" + u.getGoal() + " at=" + u.getPosition() + " hp=" + u.getHp())
+                .toList();
+    }
+
     /** Every unit, then each tile: who may stand there on the ground, on the wall and in the air, and whether Vesper sees it. */
     private static List<String> layersAndCover(GameEngine engine, int playerId) {
         List<String> out = new ArrayList<>(units(engine));

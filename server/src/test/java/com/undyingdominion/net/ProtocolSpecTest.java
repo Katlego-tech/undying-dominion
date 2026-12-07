@@ -256,6 +256,53 @@ class ProtocolSpecTest {
         assertTrue(undocumented.isEmpty(), "sent by the server but not in asyncapi.json: " + undocumented);
     }
 
+    /** #22 (allies.md §6 Protocol): an ally's owner −1, a rival team's −2 − team, and a rival's killing blow in DEATH's b. */
+    @Test
+    void alliesRivalsAndTheirBlowsAreDocumented() throws Exception {
+        Path party = Path.of(getClass().getResource("/campaigns/party/campaign.json").toURI()).getParent();
+        dominion = Dominion.raise(ServerOptions.parse(new String[] {
+                "-p", "0", "--db", db(), "--seed", "4", "--campaign", party.toString()}));
+        TestSocket player = socket(example("join"));
+        player.awaitState(m -> m.has("story") && !m.getJSONObject("you").isNull("necromancerId"));
+        runOnLoop(() -> {
+            GameEngine engine = dominion.engine();
+            Position at = engine.getUnit(engine.getPlayers().iterator().next().getNecromancerId()).getPosition();
+            List<Position> free = new ArrayList<>();
+            for (int dx = 1; dx <= 4 && free.size() < 2; dx++) {
+                if (engine.isFree(at.offset(dx, 2))) free.add(at.offset(dx, 2));
+            }
+            engine.spawn(UnitType.valueOf("PARTY_LANCE"), Unit.rivalOwner(0), free.get(0), Unit.Stance.RIVAL, "PARTY_LORD");
+            engine.spawn(UnitType.valueOf("PARTY_GNAWER"), Unit.NEUTRAL, free.get(1)).takeDamage(10_000, Unit.rivalOwner(0));
+        });
+        player.awaitState(m -> owners(m).contains(Unit.ALLY) && owners(m).contains(Unit.rivalOwner(0)));
+        player.collect(300);
+        boolean rivalsBlow = false;
+        for (JSONObject m : player.history()) {
+            if (!m.getString("type").equals("state")) continue;
+            for (Object e : m.getJSONArray("events")) {
+                JSONObject event = (JSONObject) e;
+                rivalsBlow |= event.getString("kind").equals("DEATH") && event.getInt("b") == Unit.rivalOwner(0);
+            }
+        }
+        assertTrue(rivalsBlow, "a DEATH whose b is rival team 0's");
+
+        checkAll(player.history());
+        assertTrue(undocumented.isEmpty(), "sent by the server but not in asyncapi.json: " + undocumented);
+        JSONObject state = messages.getJSONObject("state").getJSONObject("payload").getJSONObject("properties");
+        String owner = state.getJSONObject("units").getJSONObject("items").getJSONObject("properties")
+                .getJSONObject("owner").getString("description");
+        assertTrue(owner.contains("-1 for an ally") && owner.contains("-2 - team"), owner);
+        String events = state.getJSONObject("events").getJSONObject("items").getString("description");
+        assertTrue(events.contains("DEATH: unit a at x,y, killed by a blow from owner b"), events);
+    }
+
+    private static Set<Integer> owners(JSONObject state) {
+        Set<Integer> owners = new TreeSet<>();
+        JSONArray units = state.getJSONArray("units");
+        for (int i = 0; i < units.length(); i++) owners.add(units.getJSONObject(i).getInt("owner"));
+        return owners;
+    }
+
     @Test
     void theFinaleAndTheNextArcAreDocumented() throws Exception {
         Path first = Path.of(getClass().getResource("/campaigns/arcs/first/campaign.json").toURI()).getParent();

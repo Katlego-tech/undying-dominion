@@ -8,10 +8,12 @@ import com.googlecode.lanterna.terminal.virtual.DefaultVirtualTerminal;
 import com.undyingdominion.game.Command;
 import com.undyingdominion.game.GameEngine;
 import com.undyingdominion.game.GameRules;
+import com.undyingdominion.game.Unit;
 import com.undyingdominion.game.UnitType;
 import com.undyingdominion.net.AdminConsole;
 import com.undyingdominion.world.GameMap;
 import com.undyingdominion.world.MapConfig;
+import com.undyingdominion.world.Position;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -78,6 +80,29 @@ class DashboardTest {
         assertTrue(render(140, 42).contains("0/10+2"), "two raised beside an empty legion");
         assertEquals("0/10 +2 raised", AdminConsole.legionColumn(0, 10, 2));
         assertEquals("3/10", AdminConsole.legionColumn(3, 10, 0));
+    }
+
+    /** allies.md §7: allies and rival teams are counted as theirs, not as a necromancer's undead. */
+    @Test
+    void alliesAndRivalsAreCountedAsTheirOwn() throws IOException {
+        WorldSnapshot before = WorldSnapshot.of(engine, 1.5);
+        assertFalse(render(140, 42).contains("allies"), "a world without them doesn't mention them");
+        List<Position> free = new ArrayList<>();
+        for (int x = 0; x < engine.getMap().getWidth() && free.size() < 3; x++) {
+            Position p = new Position(x, 0);
+            if (engine.isFree(p)) free.add(p);
+        }
+        engine.spawn(UnitType.KNIGHT, Unit.ALLY, free.get(0), Unit.Stance.HOLD, null);
+        engine.spawn(UnitType.KNIGHT, Unit.rivalOwner(0), free.get(1), Unit.Stance.RIVAL, null);
+        engine.spawn(UnitType.KNIGHT, Unit.rivalOwner(1), free.get(2), Unit.Stance.RIVAL, null);
+        WorldSnapshot after = WorldSnapshot.of(engine, 1.5);
+        dashboard.setSnapshot(after);
+
+        assertEquals(before.undeadCount(), after.undeadCount(), "allies and rivals are nobody's undead");
+        assertEquals(before.wildCount(), after.wildCount(), "nor wild");
+        assertEquals(1, after.allyCount());
+        assertEquals(2, after.rivalCount());
+        assertTrue(render(140, 42).contains("undead " + after.undeadCount() + " · allies 1 · rivals 2 · wild "));
     }
 
     @Test
