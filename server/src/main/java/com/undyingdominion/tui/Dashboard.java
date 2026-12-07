@@ -382,8 +382,10 @@ public class Dashboard {
         }
 
         g.setForegroundColor(DIM);
-        put(g, x + 2, y + h - 2, "undead " + snapshot.undeadCount() + " · wild " + snapshot.wildCount()
-                + " · corpses " + snapshot.corpses().size() + " · traps " + snapshot.traps().size(), inner);
+        // Allies and rival teams are named only in a world that has them (docs/design/allies.md §7).
+        long allies = snapshot.allyCount(), rivals = snapshot.rivalCount();
+        put(g, x + 2, y + h - 2, "undead " + snapshot.undeadCount() + (allies > 0 ? " · allies " + allies : "")
+                + (rivals > 0 ? " · rivals " + rivals : "") + " · wild " + snapshot.wildCount() + " · corpses " + snapshot.corpses().size() + " · traps " + snapshot.traps().size(), inner);
     }
 
     /** Lays the table columns out across the available width, giving the name what is left. */

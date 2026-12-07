@@ -347,7 +347,9 @@ Started in a terminal, the server takes over the window with a live dashboard:
 
 - **World:** the whole battlefield without fog, two tiles per character cell, with every unit, corpse
   and trap.
-- **Necromancers:** level, soul, legion, kills and deaths for each player.
+- **Necromancers:** level, soul, legion, kills and deaths for each player, and below them the
+  count of every side's units: `undead {n} · wild {n} · corpses {n} · traps {n}`, with
+  `· allies {n}` and `· rivals {n}` after the undead in a campaign that has them.
 - **Log:** joins, leaves, warnings and the output of your commands.
 - **Header:** the port, the tick time, a link other players on your network can open, and who has
   paused the world, when someone has. A campaign shows its chapter there, and a match server (or, on
@@ -366,6 +368,10 @@ Started in a terminal, the server takes over the window with a live dashboard:
 | `o` | Open the game in your browser |
 | `:` | Type a console command: `players`, `dump`, `pause`, `resume`, `purge <name>`, `chapter <n>`, `start`, `results`, `save <name>`, `save --force <name>`, `saves`, `help` |
 | `q` | Close the Dominion (asks to confirm) |
+
+`dump` lists the units by side and type, each side by its name: a player's, `wild`, `ally`, or a
+rival team's label from the chapter's `rivals` (`rival team {n}` for a team the chapter doesn't
+list), and `?` for a unit whose player has left.
 
 The dashboard needs a terminal of at least 94 x 26, or 94 x 27 on a plain start for the Worlds line. When output isn't an interactive terminal (piped,
 a service, a container without `-t`), or with `--plain`, the server runs a plain line console instead,
@@ -514,8 +520,12 @@ The server sends four kinds of message:
   `paused`: `{ "by": "Vesper", "reason": "player" }`, with `reason` `player`, `host`, `story`, `resume` (a resumed save waiting for its player),
   `away` (every player's connection has dropped, so no connected client ever sees it), or on a match
   server `lobby` and `over` (`by` is null for both).
-  The tick stands still and `events` stays empty. A `DEATH` event's `b` is the player credited with
-  the kill, 0 for nobody.
+  The tick stands still and `events` stays empty. A unit's `owner` is a player id, 0 for a wild
+  creature, -1 for an ally, or -2 - team for a rival team (`team` its index in the chapter's
+  `rivals`: -2 the first, -3 the second). A `DEATH` event's `b` is the owner of the killing blow: a
+  player id, -1 for an ally, -2 - team for a rival team; 0 for a wild creature's blow, a blow from
+  the unit's own side, and a unit removed without one (dismissed, a decoy whose time is up, a raised
+  unit that returns to the dead). Only a player's `b` may be credited with the kill.
   On a match server every `state` also carries `match`:
 
   ```json
@@ -554,9 +564,19 @@ The server sends four kinds of message:
   `Vesper is the last one standing.`, `Vesper wins the match with 7.`,
   `The match is drawn between Corvin and Vesper.` and `Back to the lobby. Ready up for the next match.`
   Names are joined `A, B and C`, in standings order.
-- `story`, in a campaign: a chapter's `briefing`, a line said mid-chapter (`say`), `victory`,
-  `defeat` or the `finale`, with the chapter's title, objective and `lines`. During a campaign every
-  `state` also carries `story`: chapter, objective and progress. A second `welcome` means the
+- `story`, in a campaign: a chapter's `briefing`, a line said mid-chapter (`say`), an `objective`,
+  `victory`, `defeat` or the `finale`, with the chapter's title, objective and `lines`. An
+  `objective` is sent to everyone when a stage of a chain of objectives is met and the next begins:
+  its `objective` is the next stage's text, `lines` the finished stage's `say` (`[]` when none), and
+  `step` (from 1) and `steps` say where the chain now stands, e.g.
+  `{"type": "story", "kind": "objective", ..., "objective": "Slay the king", "lines": ["The king rises in the east."], "step": 2, "steps": 3}`.
+  A `defeat`'s line says why: `Time has run out. The chapter begins again.`,
+  `{label} has fallen. The chapter begins again.` or
+  `{rival label} took the {boss label}. The chapter begins again.` During a campaign every
+  `state` also carries `story`: chapter, objective (the current stage's), progress, `step` and
+  `steps` (both 1 for a chapter of one objective), and `rivals`, the chapter's rival teams in order,
+  each its `owner` (as units carry it) and `label`, e.g.
+  `"rivals": [{"owner": -2, "label": "The Grey Lances"}]` (`[]` when it has none). A second `welcome` means the
   campaign has moved to the next chapter's map.
 - `error`, when a message can't be acted on: `Unsupported command`, `Could not parse arguments`,
   `Join the Dominion first`, `You have already joined`, `No commander called WIZARD`,
@@ -677,11 +697,80 @@ The folder holds a `campaign.json` and the map files it names:
 - **Objectives:** `CLEAR_ALL` (once five or fewer creatures remain and no timed wave is still to
   come, the last few are marked on the minimap, so the end of a clear is about speed, not search),
   `KILL_BOSS` (`unit` may list several types: `"A,B,C"`), `KILL_COUNT`
-  (`count`) or `SURVIVE` (`seconds`).
+  (`count`), `SURVIVE` (`seconds`), `RESCUE` or `DEFEND` (both under **Allies**, below). Every
+  objective also takes, optionally:
+  - `timeLimitSeconds` (default 0, none): the objective is lost with
+    `Time has run out. The chapter begins again.` that many seconds after it began (for a `DEFEND`,
+    after its allies first stand on the field: the stage's clock starts again then). The chapter's
+    own `timeLimitSeconds` still applies, and the progress line counts down to whichever comes sooner.
+  - `say` (default `[]`): lines spoken when the objective is met and the chain moves on to the next
+    one (below). The last objective's are never spoken: the chapter's `victory` is.
+  - `KILL_COUNT` only: `unit` (optional) counts only deaths of that type (or of `"A,B"`), and
+    `by` is `ANYONE` (the default) or `PLAYERS`, which counts only a player's killing blow, not an
+    ally's or a rival's. A kill count counts the chapter's own creatures (its wild ones and its rival
+    teams', never allies or structures) that die after the objective began.
+  - `KILL_BOSS` in a chapter with `rivals` (below) is lost with
+    `{rival label} took the {boss label}. The chapter begins again.` when a rival team lands the wild
+    boss's killing blow.
+- **A chain of objectives:** a chapter's optional `then` (default `[]`) lists the objectives that
+  follow its `objective`, in order. Each is a stage: when one is met the next begins, with its own
+  clock (`SURVIVE` and `timeLimitSeconds` count from the stage's start, a `DEFEND`'s from when its
+  allies first stand on the field) and its own count
+  (`KILL_COUNT` counts the kills since). The chapter is won when the last is met. A
+  chain's progress line starts with `Step {i} of {n} · `; a chapter without `then` is a chain of one,
+  and reads as before. Objectives are numbered from 1: the chapter's `objective`, then each of `then`.
 - **Triggers** fire once: `AT_SECOND` (`seconds`), `BOSS_HP_BELOW` (`unit`, `percent`),
-  `TYPE_CLEARED` (`unit`, after it has appeared and every one has fallen) or `PICKUP` (`pickup`, the
-  first time a pickup of that `id` is taken). Each can `say` lines of story, bring more `spawns`, and
-  `unlock` locked summons and skills (below).
+  `TYPE_CLEARED` (`unit`, after it has appeared and every one has fallen), `PICKUP` (`pickup`, the
+  first time a pickup of that `id` is taken) or `OBJECTIVE_DONE` (`objective`, a number from 1 as
+  above: once that objective is met, in the same moment the chain moves on). Each can `say` lines of
+  story, bring more `spawns`, `unlock` locked summons and skills (below), and give a `buff`, e.g.
+  `"buff": {"status": "MIGHT", "magnitude": 30, "seconds": 600}`: a status (as in a `status` effect)
+  put on every living unit friendly to the players, their own and the allies, when the trigger fires.
+- **Allies** are units on the players' side that no player commands: a spawn with `"side": "ALLY"`.
+  Players and allies never target or hurt each other, area damage and Corpse Explosion spare them,
+  and players see what allies see. No player can order one (`move`, `attack`, `stop` and `dismiss`
+  pass them by). An ally's kill gives nobody soul or xp. A fallen ally leaves no corpse, and every
+  player hears `{label} has fallen.` An ally's `stance` says what it does:
+  - `FOLLOW` (the default): keeps within 4 tiles of the nearest living player commander and fights
+    beside them.
+  - `HOLD`: guards where it stands. `ROAM`: as a wild creature does: fights what comes within its
+    `aggro`, and otherwise wanders a few tiles at a time.
+  - `WAIT`: holds its place until a player commander comes within 3 tiles, then follows, and every
+    player hears `{label} joins you.`
+
+  Two objectives are about allies, and both name them by `unit` (`"A,B"` for several types):
+  - `RESCUE` needs `unit` and `area` (`[x1, y1, x2, y2]`, on the map). A following ally of those
+    types that reaches the area is safe and holds its place there. It's met when `count` of them are
+    safe (default: as many as live when the stage starts), and lost with
+    `{label} has fallen. The chapter begins again.` once fewer than that many live. Progress reads
+    `{n} / {m} brought to safety`.
+  - `DEFEND` needs `unit` (allied types) and `seconds`. It's met once `seconds` pass from when its
+    allies first stand on the field, with at least one of them alive, and lost with
+    `{label} has fallen. The chapter begins again.` when the last falls. Progress reads
+    `{label} {hp} / {max} · {s}s to hold`, the hp summed over the living; for a gate or barrier, the
+    weakest tile's hp of one tile's max, since its tiles fall together.
+
+  Until one of its allies has been on the field (a trigger may bring them), a `RESCUE` or `DEFEND`
+  is neither met nor lost by its allies, though the stage's and the chapter's time limits still run
+  and can lose it while it waits. When a `DEFEND`'s allies arrive its stage clock starts again, so a
+  stage `timeLimitSeconds` counts from then and ` · {s}s left` goes back up.
+- **Rival teams** fight everyone: the players, their allies, the wild creatures and each other. A
+  chapter lists them in `rivals` (default `[]`), each a `label` and an optional `goal`, a creature
+  type, e.g. `"rivals": [{"label": "The Grey Lances", "goal": "BARROW_LORD"}]`. A spawn with
+  `"side": "RIVAL"` and `"team": 0` (an index into `rivals`, default 0) belongs to the first team.
+  A rival team marches on the nearest living unit of its `goal` type, fighting what it meets on the
+  way; with no goal, or none of that type alive, it wanders as a wild creature does. Its kills count toward
+  a `KILL_COUNT` unless the objective says `"by": "PLAYERS"`.
+- **Spawns** of every kind take `side` (`WILD`, the default, `ALLY` or `RIVAL`), `stance` (allies
+  only: `FOLLOW`, `HOLD`, `ROAM` or `WAIT`) and `team` (rivals only). A mistake stops the campaign
+  loading, with spawns numbered from 0 in their list and a trigger's spawns prefixed
+  `{chapter id}: trigger {t}: ` (triggers numbered from 0):
+  `{chapter id}: spawn {i}: no side {X}`, `{chapter id}: spawn {i}: no stance {X}`,
+  `{chapter id}: spawn {i}: stance {X} is for allies` and `{chapter id}: spawn {i}: no rival team {n}`.
+  So does a `RESCUE` without `unit` or `area` (or with an area off the map), or a `DEFEND` without
+  `unit` or `seconds` (above 0): `{chapter id}: objective {i}: {KIND} needs {field}`, e.g.
+  `rift: objective 1: RESCUE needs area`; and an `OBJECTIVE_DONE` that names no objective:
+  `{chapter id}: trigger {i}: no objective {n}`.
 - **Best times:** a chapter with `"record": true` keeps its fastest clear in the save database
   (`--db`), per campaign title and chapter id, with the names of whoever played it. Its victory card
   shows the clear's time in game seconds (a pause doesn't count, and a save resumed is timed from the
@@ -766,6 +855,16 @@ campaign with more than one player in it.
   until they press `P`.
 - A save made against a campaign whose files have since changed is refused, because its creatures
   and maps no longer line up.
+- **Allies, rival teams and chains** are saved with everything else. Each unit keeps its `ownerId`
+  (-1 for an ally, -2 - team for a rival team), and an ally's or rival's `stance` (`FOLLOW`, `HOLD`,
+  `ROAM`, `WAIT`, `SAFE` for one brought to safety, `RIVAL` for a rival) and a rival's `goal`; a unit
+  without them saves neither. The chapter's progress keeps its stage: `objectiveIndex` (0 for the
+  chapter's `objective`, 1 for the first of `then`), `stageStartTick` (for a `DEFEND`, the tick its
+  allies first stood), `stageKills` and `stageTarget`
+  (how many the stage needs; -1 while a `RESCUE` or `DEFEND` waits for its allies). A save from
+  before these fields loads as a chapter of one objective begun at the chapter's start, with every
+  kill its own, and plays on as it did. Rival labels and goals and the objectives come from
+  `campaign.json`, which the fingerprint pins.
 
 ## Logs
 

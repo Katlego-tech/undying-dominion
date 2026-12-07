@@ -1433,7 +1433,7 @@
                   },
                   "owner": {
                     "type": "integer",
-                    "description": "A player id, or 0 for wild creatures."
+                    "description": "Whose unit it is: a player id; 0 for a wild creature; -1 for an ally, on the players' side but never theirs to command; -2 - team for a rival team, team its index in the chapter's rivals from 0 (-2 the first, -3 the second). Allies and rival teams come only in a campaign (docs/design/allies.md §6 Protocol)."
                   },
                   "x": {
                     "type": "integer"
@@ -1611,7 +1611,7 @@
                     "description": "CAST only: the ability's radius."
                   }
                 },
-                "description": "ATTACK: a hits b, from x,y to x2,y2. DEATH: unit a at x,y, the kill credited to player b (0 for nobody). SUMMON, RAISE, FUSE, MEND, TRAP_SET, TRAP_SPRUNG: unit a at x,y. LEVEL_UP: player a reached level b. EXPLOSION: player a, radius b, at x,y. CAST: unit a cast `ability` from x,y at unit b (0 for a tile or itself) on tile x2,y2, over `radius`."
+                "description": "ATTACK: a hits b, from x,y to x2,y2. DEATH: unit a at x,y, killed by a blow from owner b: a player id, -1 for an ally, -2 - team for a rival team; 0 for a wild creature's blow, a blow from the unit's own side, and a unit removed without one (one dismissed, a decoy whose time is up, a raised unit that returns to the dead). Only a player's b may be credited with the kill. SUMMON, RAISE, FUSE, MEND, TRAP_SET, TRAP_SPRUNG: unit a at x,y. LEVEL_UP: player a reached level b. EXPLOSION: player a, radius b, at x,y. CAST: unit a cast `ability` from x,y at unit b (0 for a tile or itself) on tile x2,y2, over `radius`."
               },
               "description": "What happened this tick, where you could see it. Empty while paused."
             },
@@ -1673,7 +1673,8 @@
                   "type": "string"
                 },
                 "objective": {
-                  "type": "string"
+                  "type": "string",
+                  "description": "The current objective's text: in a chain, the current stage's."
                 },
                 "step": {
                   "type": "integer",
@@ -1682,6 +1683,27 @@
                 "steps": {
                   "type": "integer",
                   "description": "How many stages the chapter has: its objective and its then; 1 for a chapter of one objective."
+                },
+                "rivals": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "owner": {
+                        "type": "integer",
+                        "description": "The team's owner id, as units[].owner carries it: -2 - team, team its index in the chapter's rivals (-2 the first, -3 the second)."
+                      },
+                      "label": {
+                        "type": "string",
+                        "description": "The team's name, as the chapter's rivals give it."
+                      }
+                    },
+                    "required": [
+                      "owner",
+                      "label"
+                    ]
+                  },
+                  "description": "The chapter's rival teams, in the order its rivals lists them; [] when it has none (docs/design/allies.md §6 Protocol)."
                 },
                 "progress": {
                   "type": "string"
@@ -1753,15 +1775,15 @@
                       "type": "integer"
                     }
                   },
-                  "description": "The objective as numbers, for the phone's tracker (`progress` stays the words). Of the current stage (step), counted from the stage's start; a chapter of one objective has one stage, its whole length. CLEAR_ALL: creatures slain this stage, of slain plus still alive, so `of` grows when a timed wave lands. KILL_COUNT: kills this stage up to the count, of the count. KILL_BOSS: 1 once the boss is slain, else 0, of 1. SURVIVE and DEFEND: seconds held this stage, of the seconds to hold. RESCUE: allies brought to safety, of how many it needs (docs/design/allies.md §6)."
+                  "description": "The objective as numbers, for the phone's tracker (`progress` stays the words). Of the current stage (step), counted from the stage's start; a chapter of one objective has one stage, its whole length. CLEAR_ALL: creatures slain this stage, of slain plus still alive, so `of` grows when a timed wave lands. KILL_COUNT: kills this stage up to the count, of the count. KILL_BOSS: 1 once the boss is slain, else 0, of 1. SURVIVE: seconds held this stage, of the seconds to hold. DEFEND: seconds held since its allies first stood on the field (0 until then), of the seconds to hold. RESCUE: allies brought to safety, of how many it needs (docs/design/allies.md §6)."
                 },
                 "timeLeft": {
                   "type": "integer",
-                  "description": "Whole seconds left on the chapter's clock. Only when the chapter has a time limit."
+                  "description": "Whole seconds left on the chapter's clock. Only when the chapter has a time limit (timeLimitSeconds). A stage's own time limit isn't counted here: progress ends with ` · {s}s left`, the sooner of the stage's and the chapter's."
                 },
                 "timeLimit": {
                   "type": "integer",
-                  "description": "The chapter's time limit in seconds. Only when it has one."
+                  "description": "The chapter's time limit in seconds. Only when it has one; a stage's own limit is never here."
                 }
               },
               "description": "Present in a campaign."
@@ -2104,7 +2126,7 @@
       },
       "story": {
         "name": "story",
-        "summary": "In a campaign: a chapter's briefing, a line said mid-chapter, victory, defeat or the finale. The finale, sent when the last chapter is won (and again to a player who joins a won arc), carries next when an arc follows. The victory or finale of a chapter that keeps a best time (record) carries time, best and newBest.",
+        "summary": "In a campaign: a chapter's briefing, a line said mid-chapter, an objective (a stage of a chain is done), victory, defeat or the finale. An objective is sent to everyone when a stage of a chapter's chain of objectives is met and the next begins: objective is the next stage's text, lines the finished stage's say ([] when none), and step and steps where the chain now stands. A defeat's line says why: `Time has run out. The chapter begins again.`, `{label} has fallen. The chapter begins again.` (a unit to rescue or defend) or `{rival label} took the {boss label}. The chapter begins again.` (docs/design/allies.md §6). The finale, sent when the last chapter is won (and again to a player who joins a won arc), carries next when an arc follows. The victory or finale of a chapter that keeps a best time (record) carries time, best and newBest.",
         "payload": {
           "type": "object",
           "properties": {
@@ -2138,7 +2160,8 @@
               "type": "string"
             },
             "objective": {
-              "type": "string"
+              "type": "string",
+              "description": "The current objective's text; on kind objective, the stage that now begins."
             },
             "lines": {
               "type": "array",
@@ -2209,6 +2232,23 @@
               "lines": [
                 "Clear the yard."
               ]
+            }
+          },
+          {
+            "payload": {
+              "type": "story",
+              "kind": "objective",
+              "campaign": "A Party Campaign",
+              "chapter": 3,
+              "chapters": 5,
+              "title": "The Chain",
+              "source": "A test",
+              "objective": "Hold the field",
+              "lines": [
+                "Two are down."
+              ],
+              "step": 2,
+              "steps": 3
             }
           },
           {

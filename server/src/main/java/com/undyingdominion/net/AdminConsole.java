@@ -5,6 +5,7 @@ import com.undyingdominion.game.Player;
 import com.undyingdominion.game.Unit;
 import com.undyingdominion.persistence.SaveService;
 import com.undyingdominion.persistence.SaveSummary;
+import com.undyingdominion.story.Campaign;
 import com.undyingdominion.story.StoryDirector;
 
 import org.slf4j.Logger;
@@ -186,12 +187,27 @@ public class AdminConsole implements Runnable {
                 engine.getMap().getWidth(), engine.getMap().getHeight(), engine.getMap().getObstacles().size());
         Map<String, Integer> census = new TreeMap<>();
         for (Unit unit : engine.getUnits()) {
-            Player owner = engine.getPlayer(unit.getOwnerId());
-            String side = unit.getOwnerId() == Unit.NEUTRAL ? "wild" : owner == null ? "?" : owner.getName();
-            census.merge(side + " " + unit.getType().label, 1, Integer::sum);
+            census.merge(sideOf(engine, unit.getOwnerId()) + " " + unit.getType().label, 1, Integer::sum);
         }
         census.forEach((group, count) -> out.printf("  %3d  %s%n", count, group));
         out.printf("Corpses: %d. Traps: %d.%n", engine.getCorpses().size(), engine.getTraps().size());
+    }
+
+    /**
+     * Whose a unit is, for {@code dump} (docs/design/allies.md §3 Sides): a player's name, {@code wild},
+     * {@code ally}, or a rival team's label from the chapter's {@code rivals} ({@code rival team {n}} when
+     * the chapter lists no such team).
+     */
+    private String sideOf(GameEngine engine, int ownerId) {
+        if (ownerId == Unit.NEUTRAL) return "wild";
+        if (ownerId == Unit.ALLY) return "ally";
+        if (ownerId <= Unit.rivalOwner(0)) {
+            int team = Unit.rivalOwner(0) - ownerId;
+            List<Campaign.Rival> rivals = story == null ? List.of() : story.current().rivals();
+            return team < rivals.size() ? rivals.get(team).label() : "rival team " + team;
+        }
+        Player owner = engine.getPlayer(ownerId);
+        return owner == null ? "?" : owner.getName();
     }
 
     private void save(String argument) {

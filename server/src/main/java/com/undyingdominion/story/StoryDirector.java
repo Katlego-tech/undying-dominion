@@ -262,6 +262,10 @@ public class StoryDirector {
                 .put("objective", run.current().text())
                 .put("step", run.step())
                 .put("steps", run.steps())
+                // The chapter's rival teams by owner and label (allies.md §6 Protocol); [] when none.
+                .put("rivals", new JSONArray(java.util.stream.IntStream.range(0, current().rivals().size())
+                        .mapToObj(i -> new JSONObject().put("owner", com.undyingdominion.game.Unit.rivalOwner(i))
+                                .put("label", current().rivals().get(i).label())).toList()))
                 .put("progress", run.progress())
                 .put("outcome", run.outcome().name())
                 .put("stragglers", stragglers())

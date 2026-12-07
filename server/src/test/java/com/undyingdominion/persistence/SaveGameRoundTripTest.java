@@ -18,10 +18,13 @@ import com.undyingdominion.story.ChapterRunState;
 import com.undyingdominion.story.StoryDirector;
 import com.undyingdominion.story.StoryState;
 import com.undyingdominion.world.Position;
+import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
@@ -35,6 +38,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** The invariants of docs/design/persistence.md §3: what is captured comes back exactly, and plays on identically. */
 class SaveGameRoundTripTest {
+
+    @TempDir
+    Path dir;
 
     private Campaign campaign;
     private Chapter yard;
@@ -261,6 +267,224 @@ class SaveGameRoundTripTest {
             assertEquals(null, u.stance(), "a save from before allies has no stance");
             assertEquals(null, u.goal());
         });
+    }
+
+    /**
+     * allies.md §6 Save format, #20: a run saved on the second stage of a chain keeps its stage, the tick the
+     * stage began, its kills and its target, and the rebuilt run plays on to the third stage as the original.
+     */
+    @Test
+    void aChainsStageRoundTripsAndPlaysOn() throws Exception {
+        Campaign party = Campaign.load(Path.of(getClass().getResource("/campaigns/party/campaign.json").toURI()).getParent());
+        Chapter chain = party.chapters().get(2);
+        Random chainRandom = new Random(4);
+        GameEngine world = new GameEngine(party.loadMap(chain), rules(chain), chainRandom);
+        ChapterRun chainRun = new ChapterRun(chain, world, chainRandom);
+        int id = world.allocatePlayerId();
+        world.submit(new Command.Join(id, "Vesper"));
+        world.tick();
+        chainRun.update();
+        world.getUnits().stream().filter(u -> u.getType().name().equals("PARTY_STUMP")).limit(2)
+                .forEach(u -> u.takeDamage(10_000, id));
+        for (int i = 0; i < 12; i++) {
+            world.tick();
+            chainRun.update();
+        }
+        ChapterRunState state = chainRun.capture();
+        assertEquals(1, state.objectiveIndex(), "on the chain's second stage");
+        assertTrue(state.stageStartTick() > state.startTick(), "the stage began after the chapter");
+        assertEquals(2, state.kills());
+        assertEquals(0, state.stageKills(), "no kill since the stage began");
+        assertEquals(0, state.stageTarget(), "a SURVIVE's target is resolved: nothing to count");
+
+        SaveGame save = new SaveGame(SaveGame.FORMAT, "chain", Instant.parse("2026-12-07T09:00:00Z"), "/somewhere/party",
+                party.title(), "9f2c", RandomState.of(chainRandom), new StoryState(2, -1, 0, state), world.capture());
+        String json = SaveGameCodec.toJson(save);
+        JSONObject runJson = new JSONObject(json).getJSONObject("story").getJSONObject("run");
+        assertEquals(1, runJson.getInt("objectiveIndex"));
+        assertEquals(state.stageStartTick(), runJson.getLong("stageStartTick"));
+        assertEquals(0, runJson.getInt("stageKills"));
+        assertEquals(0, runJson.getInt("stageTarget"));
+        SaveGame loaded = SaveGameCodec.fromJson(json);
+        assertEquals(save, loaded);
+
+        Random copy = RandomState.restore(loaded.random());
+        GameEngine rebuilt = GameEngine.rebuild(world.getMap(), world.getRules(), copy, loaded.engine());
+        ChapterRun resumed = ChapterRun.rebuild(chain, rebuilt, copy, loaded.story().run());
+        assertEquals(chainRun.progress(), resumed.progress());
+        for (int i = 0; i < 80; i++) {
+            world.tick();
+            chainRun.update();
+            rebuilt.tick();
+            resumed.update();
+        }
+        assertEquals(3, chainRun.step(), "the original moved on to the third stage");
+        assertEquals(world.capture(), rebuilt.capture());
+        assertEquals(chainRun.capture(), resumed.capture());
+        assertEquals(chainRun.progress(), resumed.progress());
+    }
+
+    /**
+     * allies.md §6 Save format: a run saved before chains has none of the four fields, and loads as a
+     * one-objective chapter from today: its first objective, begun at the chapter's start, every kill its own,
+     * its target resolved again at the first update. It plays on exactly as the run it was saved from.
+     */
+    @Test
+    void aRunFromBeforeChainsResumesAsItsOnlyStage() {
+        JSONObject old = new JSONObject(SaveGameCodec.toJson(save(engine.capture())));
+        JSONObject oldRun = old.getJSONObject("story").getJSONObject("run");
+        for (String field : List.of("objectiveIndex", "stageStartTick", "stageKills", "stageTarget")) oldRun.remove(field);
+        ChapterRunState original = run.capture();
+        oldRun.put("startTick", 3).put("kills", 2);
+
+        ChapterRunState loaded = SaveGameCodec.fromJson(old.toString()).story().run();
+        assertEquals(0, loaded.objectiveIndex());
+        assertEquals(3, loaded.stageStartTick(), "the stage began when the chapter did");
+        assertEquals(2, loaded.stageKills(), "every kill is the stage's");
+        assertEquals(-1, loaded.stageTarget(), "resolved again at the first update");
+
+        oldRun.put("startTick", original.startTick()).put("kills", original.kills());
+        ChapterRunState asSaved = SaveGameCodec.fromJson(old.toString()).story().run();
+        Random copy = RandomState.restore(RandomState.of(random));
+        GameEngine rebuilt = GameEngine.rebuild(engine.getMap(), engine.getRules(), copy, engine.capture());
+        ChapterRun resumed = ChapterRun.rebuild(yard, rebuilt, copy, asSaved);
+        assertEquals(1, resumed.step());
+        assertEquals(1, resumed.steps());
+        for (int i = 0; i < 200; i++) {
+            engine.tick();
+            run.update();
+            rebuilt.tick();
+            resumed.update();
+        }
+        assertEquals(engine.capture(), rebuilt.capture());
+        assertEquals(run.capture(), resumed.capture(), "the same stage, kills and target as the run never saved");
+        assertEquals(run.progress(), resumed.progress());
+    }
+
+    /** #20: an ally brought to safety is saved SAFE, and resumes SAFE where it stands while the other still waits. */
+    @Test
+    void aSafeAllyResumesSafeInPlace() throws Exception {
+        Campaign party = partyWith(c -> c.put("objective", new JSONObject().put("kind", "RESCUE").put("unit", "PARTY_KNIGHT")
+                        .put("area", new JSONArray().put(1).put(1).put(8).put(8)).put("text", "Bring the knights home"))
+                .put("spawns", new JSONArray()
+                        .put(new JSONObject().put("unit", "PARTY_KNIGHT").put("side", "ALLY").put("at", new JSONArray().put(new JSONArray().put(6).put(6))))
+                        .put(new JSONObject().put("unit", "PARTY_KNIGHT").put("side", "ALLY").put("stance", "WAIT")
+                                .put("at", new JSONArray().put(new JSONArray().put(22).put(12))))));
+        Played played = play(party, 10);
+        Unit safe = played.world.getUnits().stream().filter(u -> u.getStance() == Unit.Stance.SAFE).findFirst().orElseThrow();
+        assertEquals("1 / 2 brought to safety", played.run.progress());
+
+        Played resumed = played.resume(SaveGameCodec.toJson(played.save()));
+        Unit back = resumed.world.getUnit(safe.getId());
+        assertEquals(Unit.Stance.SAFE, back.getStance(), "still safe");
+        assertEquals(safe.getPosition(), back.getPosition(), "where it stood");
+        assertEquals("1 / 2 brought to safety", resumed.run.progress());
+        played.playOnBesides(resumed, 60);
+        assertEquals(safe.getPosition(), resumed.world.getUnit(safe.getId()).getPosition(), "and it holds its place");
+    }
+
+    /** #20: a save taken while a DEFEND waits for its allies (stageTarget −1) resumes waiting, and holds from their arrival. */
+    @Test
+    void aDefenceSavedWhileWaitingHoldsFromArrival() throws Exception {
+        Campaign party = partyWith(c -> c.put("objective", new JSONObject().put("kind", "DEFEND").put("unit", "PARTY_KNIGHT")
+                        .put("seconds", 5).put("text", "Hold it"))
+                .put("spawns", new JSONArray())
+                .put("triggers", new JSONArray().put(new JSONObject().put("when", "AT_SECOND").put("seconds", 8)
+                        .put("spawns", new JSONArray().put(new JSONObject().put("unit", "PARTY_KNIGHT").put("side", "ALLY")
+                                .put("stance", "HOLD").put("at", new JSONArray().put(new JSONArray().put(15).put(10))))))));
+        Played played = play(party, 30);
+        assertEquals(-1, played.run.capture().stageTarget(), "still waiting for its allies");
+        String json = SaveGameCodec.toJson(played.save());
+        assertEquals(-1, new JSONObject(json).getJSONObject("story").getJSONObject("run").getInt("stageTarget"));
+
+        Played resumed = played.resume(json);
+        int tps = resumed.world.getRules().ticksPerSecond();
+        for (int i = 0; i < 20 * tps && resumed.world.getUnits().stream().noneMatch(u -> u.getOwnerId() == Unit.ALLY); i++) {
+            resumed.tick();
+        }
+        assertEquals(ChapterRun.Outcome.PLAYING, resumed.run.outcome(), "neither met nor lost while it waited");
+        assertTrue(resumed.world.getUnits().stream().anyMatch(u -> u.getOwnerId() == Unit.ALLY), "the allies came");
+        long arrived = resumed.world.getTick();
+        for (int i = 0; i < 20 * tps && resumed.run.outcome() == ChapterRun.Outcome.PLAYING; i++) resumed.tick();
+        assertEquals(ChapterRun.Outcome.WON, resumed.run.outcome());
+        assertEquals(arrived + 5L * tps, resumed.world.getTick(), "held five seconds from the allies' arrival");
+    }
+
+    /** #20: an old-shape save (none of the four run fields) of a chapter with allies resumes as the run it was saved from. */
+    @Test
+    void anOldSaveWithAlliesResumes() throws Exception {
+        Played played = play(Campaign.load(partyFolder()), 60);
+        ChapterRunState state = played.run.capture();
+        assertTrue(state.kills() > 0, "the field has seen kills: " + state);
+        JSONObject old = new JSONObject(SaveGameCodec.toJson(played.save()));
+        for (String field : List.of("objectiveIndex", "stageStartTick", "stageKills", "stageTarget")) {
+            old.getJSONObject("story").getJSONObject("run").remove(field);
+        }
+
+        Played resumed = played.resume(old.toString());
+        ChapterRunState loaded = resumed.run.capture();
+        assertEquals(0, loaded.objectiveIndex());
+        assertEquals(state.startTick(), loaded.stageStartTick(), "its one stage begun at the chapter's start");
+        assertEquals(state.kills(), loaded.stageKills(), "with every kill its own");
+        assertEquals(-1, loaded.stageTarget(), "its target resolved again at the next update");
+        assertTrue(resumed.world.getUnits().stream().anyMatch(u -> u.getOwnerId() == Unit.ALLY && u.getStance() != null));
+        played.playOnBesides(resumed, 100);
+    }
+
+    /** A world and its chapter run, played from a seed; {@code resume} rebuilds both from a save's JSON. */
+    private record Played(Campaign campaign, Chapter chapter, GameEngine world, ChapterRun run, Random random) {
+        void tick() {
+            world.tick();
+            run.update();
+        }
+
+        SaveGame save() {
+            return new SaveGame(SaveGame.FORMAT, "party", Instant.parse("2026-12-07T09:00:00Z"), "/somewhere/party",
+                    campaign.title(), "9f2c", RandomState.of(random), new StoryState(0, -1, 0, run.capture()), world.capture());
+        }
+
+        Played resume(String json) {
+            SaveGame loaded = SaveGameCodec.fromJson(json);
+            Random copy = RandomState.restore(loaded.random());
+            GameEngine rebuilt = GameEngine.rebuild(world.getMap(), world.getRules(), copy, loaded.engine());
+            return new Played(campaign, chapter, rebuilt, ChapterRun.rebuild(chapter, rebuilt, copy, loaded.story().run()), copy);
+        }
+
+        /** Plays this and {@code other} on side by side, and checks they stay the same. */
+        void playOnBesides(Played other, int ticks) {
+            for (int i = 0; i < ticks; i++) {
+                tick();
+                other.tick();
+            }
+            assertEquals(world.capture(), other.world.capture());
+            assertEquals(run.capture(), other.run.capture());
+        }
+    }
+
+    /** The party fixture's first chapter, with a player joined, played {@code ticks} ticks. */
+    private static Played play(Campaign party, int ticks) throws Exception {
+        Chapter chapter = party.chapters().get(0);
+        Random random = new Random(4);
+        GameEngine world = new GameEngine(party.loadMap(chapter), rules(chapter), random);
+        Played played = new Played(party, chapter, world, new ChapterRun(chapter, world, random), random);
+        world.submit(new Command.Join(world.allocatePlayerId(), "Vesper"));
+        for (int i = 0; i < ticks; i++) played.tick();
+        return played;
+    }
+
+    private Path partyFolder() throws Exception {
+        return Path.of(getClass().getResource("/campaigns/party/campaign.json").toURI()).getParent();
+    }
+
+    /** The party fixture copied, its first chapter changed. */
+    private Campaign partyWith(java.util.function.Consumer<JSONObject> change) throws Exception {
+        Path copy = Files.createTempDirectory(dir, "party");
+        Files.createDirectories(copy.resolve("maps"));
+        Files.copy(partyFolder().resolve("maps/party.properties"), copy.resolve("maps/party.properties"));
+        JSONObject json = new JSONObject(Files.readString(partyFolder().resolve("campaign.json")));
+        change.accept(json.getJSONArray("chapters").getJSONObject(0));
+        Files.writeString(copy.resolve("campaign.json"), json.toString());
+        return Campaign.load(copy);
     }
 
     private SaveGame save(EngineState state) {

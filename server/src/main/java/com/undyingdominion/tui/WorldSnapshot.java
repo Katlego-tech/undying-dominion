@@ -72,8 +72,19 @@ public record WorldSnapshot(long tick, double tickMillis, GameMap map, String st
         return "#8a8580";
     }
 
+    /** The players' units: every owner above 0 (docs/design/allies.md §3 Sides). */
     public long undeadCount() {
-        return units.stream().filter(u -> u.owner() != Unit.NEUTRAL).count();
+        return units.stream().filter(u -> u.owner() > Unit.NEUTRAL).count();
+    }
+
+    /** The allies' units: owner {@link Unit#ALLY}. */
+    public long allyCount() {
+        return units.stream().filter(u -> u.owner() == Unit.ALLY).count();
+    }
+
+    /** Every rival team's units: owners of −2 and below. */
+    public long rivalCount() {
+        return units.stream().filter(u -> u.owner() <= Unit.rivalOwner(0)).count();
     }
 
     public long wildCount() {

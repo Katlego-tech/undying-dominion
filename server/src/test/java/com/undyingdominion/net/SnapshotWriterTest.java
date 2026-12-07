@@ -182,6 +182,51 @@ class SnapshotWriterTest {
         assertEquals(List.of("intangible"), ids, "intangible is shown on an enemy; empowered stays hidden");
     }
 
+    /**
+     * allies.md §6 Protocol: an ally's units carry owner −1 and a rival team's −2 − team, and a DEATH's b
+     * is the owner of the killing blow: an ally's −1, a rival's −2 − team, a player's id.
+     */
+    @Test
+    void alliesRivalsAndTheirKillingBlowsAreSent() {
+        GameEngine engine = new GameEngine(MAP, GameRules.defaults().maxNeutrals(0), new Random(3));
+        Player vesper = join(engine, "Vesper");
+        Unit necromancer = engine.getUnit(vesper.getNecromancerId());
+        Unit ally = near(engine, necromancer, UnitType.KNIGHT, Unit.ALLY, Unit.Stance.HOLD, null);
+        Unit rival = near(engine, necromancer, UnitType.KNIGHT, Unit.rivalOwner(1), Unit.Stance.RIVAL, "LICH");
+        Unit byAlly = near(engine, necromancer, UnitType.WOLF, Unit.NEUTRAL, null, null);
+        Unit byRival = near(engine, necromancer, UnitType.WOLF, Unit.NEUTRAL, null, null);
+        Unit byVesper = near(engine, necromancer, UnitType.WOLF, Unit.NEUTRAL, null, null);
+        byAlly.takeDamage(10_000, Unit.ALLY);
+        byRival.takeDamage(10_000, Unit.rivalOwner(1));
+        byVesper.takeDamage(10_000, vesper.getId());
+        engine.tick();
+
+        JSONObject state = new JSONObject(SnapshotWriter.state(engine, vesper, new JSONArray()));
+        assertEquals(-1, unitIn(state, ally.getId()).getInt("owner"));
+        assertEquals(-3, unitIn(state, rival.getId()).getInt("owner"), "rival team 1");
+        JSONArray events = state.getJSONArray("events");
+        java.util.Map<Integer, Integer> blows = new java.util.HashMap<>();
+        for (int i = 0; i < events.length(); i++) {
+            JSONObject e = events.getJSONObject(i);
+            if (e.getString("kind").equals("DEATH")) blows.put(e.getInt("a"), e.getInt("b"));
+        }
+        assertEquals(-1, blows.get(byAlly.getId()), "an ally's blow");
+        assertEquals(-3, blows.get(byRival.getId()), "rival team 1's blow");
+        assertEquals(vesper.getId(), blows.get(byVesper.getId()), "a player's blow");
+    }
+
+    /** A unit of this owner on the first free tile within two of {@code unit}, so it's in plain sight. */
+    private static Unit near(GameEngine engine, Unit unit, UnitType type, int owner, Unit.Stance stance, String goal) {
+        for (int dx = -2; dx <= 2; dx++) {
+            for (int dy = -2; dy <= 2; dy++) {
+                Position at = unit.getPosition().offset(dx, dy);
+                if (!engine.getMap().inBounds(at.x(), at.y()) || !engine.isFree(at)) continue;
+                return engine.spawn(type, owner, at, stance, goal);
+            }
+        }
+        throw new AssertionError("no room near " + unit.getPosition());
+    }
+
     /** One of the other player's warriors, put next to this unit so it's in plain sight. */
     private static Unit besides(GameEngine engine, Unit unit, Player owner) {
         for (int dx = -1; dx <= 1; dx++) {
