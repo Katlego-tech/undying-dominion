@@ -61,6 +61,7 @@ public final class MatchDirector {
     static final String ALREADY_BEGUN = "The match has already begun";
     static final String PICK_FIRST = "Pick a commander first";
     static final String TOO_FEW = "A match needs at least 2 commanders";
+    static final String TOO_FEW_TEAMS = "A match needs at least 2 teams";
     static final String UNDER_WAY = "A match is already under way";
     static final int RESULTS_LISTED = 10;
     static final String BACK_TO_LOBBY = "Back to the lobby. Ready up for the next match.";
@@ -210,6 +211,8 @@ public final class MatchDirector {
     public String start() {
         if (phase != Phase.LOBBY) return UNDER_WAY;
         if (seated() < rules.minPlayers()) return TOO_FEW;
+        // The host may start uneven teams (teams.md §4), never one team alone.
+        if (rules.teams() && teamSizes().size() < 2) return TOO_FEW_TEAMS;
         return begin();
     }
 
@@ -391,6 +394,16 @@ public final class MatchDirector {
     private String begin() {
         int players = seated();
         GameEngine next = new GameEngine(homeMap, matchWorldRules(), random);
+        if (rules.teams()) {
+            // Before the swap: the joins it queues read each player's team for their colour and start. Every
+            // seat it joins, including one whose join hasn't landed here yet: that one is assigned now, by the
+            // join rule (§4), since its own assignment would come once the lobby has closed.
+            for (int id : server.seatedIds()) {
+                assign(id);
+                if (teams.containsKey(id)) next.sides().assign(id, teams.get(id));
+            }
+        }
+        int teamsPlaying = teamSizes().size();
         phase = Phase.RUNNING;
         ready.clear();
         clearMatch();
@@ -404,7 +417,8 @@ public final class MatchDirector {
         startedAtTick = next.getTick();
         phaseEndsAtTick = startedAtTick + (long) rules.minutes() * 60 * next.getRules().ticksPerSecond();
         server.replaceEngine(next, false);
-        String begins = "The match begins: " + minutes(rules.minutes()) + ". Each commander rises once.";
+        String begins = "The match begins: " + minutes(rules.minutes())
+                + (rules.teams() ? ", " + teamsPlaying + " teams" : "") + ". Each commander rises once.";
         // The players' joins into the match world land with the next tick; tell them once they have.
         server.runAfterStep(() -> announce(begins));
         log.info("The match begins: {} players, {}", players, minutes(rules.minutes()));
@@ -522,12 +536,30 @@ public final class MatchDirector {
         log.info("Back to the lobby");
     }
 
-    /** A joiner's team, once their seat is taken. Loop thread. */
+    /** A joiner's team, once their seat is taken: in the lobby only, as the match fixes teams (§3). Loop thread. */
     private void assign(int playerId) {
-        if (teams.containsKey(playerId) || !server.isSeated(playerId)) return;
+        if (phase != Phase.LOBBY || teams.containsKey(playerId) || !server.isSeated(playerId)) return;
         int team = smallestTeam(rules, teams);
         teams.put(playerId, team);
         log.info("Player {} is on Team {}", playerId, Team.of(team).name());
+    }
+
+    /** The number of players on each team that has any, by team number. */
+    private Map<Integer, Integer> teamSizes() {
+        Map<Integer, Integer> sizes = new HashMap<>();
+        for (int id : server.seatedIds()) {
+            int team = teamOf(id);
+            if (team != 0 && !leavers.containsKey(id)) sizes.merge(team, 1, Integer::sum);
+        }
+        return sizes;
+    }
+
+    /** Whether readiness alone may start these teams (§4): at least two with players, sizes within one. */
+    static boolean fairTeams(Map<Integer, Integer> sizes) {
+        if (sizes.size() < 2) return false;
+        int least = sizes.values().stream().mapToInt(Integer::intValue).min().orElse(0);
+        int most = sizes.values().stream().mapToInt(Integer::intValue).max().orElse(0);
+        return most - least <= 1;
     }
 
     private int membersOf(int team) {
@@ -590,6 +622,7 @@ public final class MatchDirector {
 
     private boolean everyoneReady() {
         if (ready.isEmpty() || seated() < rules.minPlayers()) return false;
+        if (rules.teams() && !fairTeams(teamSizes())) return false;
         for (Player player : server.engine().getPlayers()) {
             if (!server.isAway(player.getId()) && !ready.contains(player.getId())) return false;
         }

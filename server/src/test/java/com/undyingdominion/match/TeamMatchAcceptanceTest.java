@@ -3,17 +3,34 @@ package com.undyingdominion.match;
 import com.undyingdominion.Dominion;
 import com.undyingdominion.ServerOptions;
 import com.undyingdominion.TestSocket;
+import com.undyingdominion.game.GameEngine;
+import com.undyingdominion.game.GameEvent;
+import com.undyingdominion.game.Player;
+import com.undyingdominion.game.Status;
+import com.undyingdominion.game.StatusEffect;
+import com.undyingdominion.game.Unit;
+import com.undyingdominion.net.AdminConsole;
+import com.undyingdominion.world.Position;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -120,7 +137,384 @@ class TeamMatchAcceptanceTest {
         assertEquals(1, seated.getJSONObject("match").getJSONObject("you").getInt("team"), "the seat freed on Dusk");
     }
 
+    /** #12: one team, all ready, never starts; the host's {@code start} says why. */
+    @Test
+    void aMatchNeedsTwoTeams() {
+        dominion = raise("--match", "1", "--teams", "2");
+        StringBuilderConsole console = console();
+        TestSocket vesper = seat("Vesper", "HEXER");
+        TestSocket corvin = seat("Corvin", "BULWARK");
+        awaitMatch(corvin, "both seated, on Dusk and Moss", m -> seated(m) == 2 && everyoneOnATeam(m));
+        corvin.send(team(1));
+        awaitMatch(vesper, "Corvin on Dusk", m -> seated(m) == 2 && standing(m, "Corvin").getInt("team") == 1);
+
+        ready(vesper, true);
+        ready(corvin, true);
+        awaitMatch(vesper, "both ready", m -> standing(m, "Vesper").getBoolean("ready") && standing(m, "Corvin").getBoolean("ready"));
+        for (JSONObject state : states(vesper.collect(1500))) {
+            assertEquals("lobby", state.getJSONObject("match").getString("phase"), "one team alone never starts a match");
+        }
+
+        console.handle("start");
+        console.awaitLine("A match needs at least 2 teams");
+        for (JSONObject state : states(vesper.collect(500))) {
+            assertEquals("lobby", state.getJSONObject("match").getString("phase"));
+        }
+    }
+
+    /** #13: three against one, all ready, waits; the host's {@code start} begins it. */
+    @Test
+    void unevenTeamsNeedTheHost() {
+        dominion = raise("--match", "1", "--teams", "3");
+        StringBuilderConsole console = console();
+        TestSocket vesper = seat("Vesper", "HEXER");
+        TestSocket corvin = seat("Corvin", "BULWARK");
+        TestSocket ilse = seat("Ilse", "SEER");
+        TestSocket brann = seat("Brann", "SHADE");
+        awaitMatch(brann, "four seated, on four teams", m -> seated(m) == 4 && everyoneOnATeam(m));
+        corvin.send(team(1));
+        ilse.send(team(1));
+        awaitMatch(vesper, "three on Dusk", m -> seated(m) == 4 && team(m, 1).getJSONArray("members").length() == 3);
+
+        List.of(vesper, corvin, ilse, brann).forEach(socket -> ready(socket, true));
+        awaitMatch(vesper, "all four ready", m -> {
+            JSONArray standings = m.getJSONArray("standings");
+            for (int i = 0; i < standings.length(); i++) if (!standings.getJSONObject(i).getBoolean("ready")) return false;
+            return true;
+        });
+        for (JSONObject state : states(vesper.collect(1500))) {
+            assertEquals("lobby", state.getJSONObject("match").getString("phase"), "three against one waits for the host");
+        }
+
+        console.handle("start");
+        JSONObject begun = brann.awaitNotice("The match begins: 1 minute, 2 teams. Each commander rises once.");
+        assertEquals("running", begun.getJSONObject("match").getString("phase"));
+    }
+
+    /** #14: two teams of two begin together, with the notice, in their teams' colours, team-mates side by side. */
+    @Test
+    void teamsBeginTogether() {
+        dominion = raise("--match", "1", "--teams", "2");
+        Map<Integer, Position> risenAt = watchCommandersRise();
+        Four four = beginTwoAgainstTwo();
+
+        for (TestSocket socket : four.all()) {
+            JSONObject begun = noticed(socket, "The match begins: 1 minute, 2 teams. Each commander rises once.");
+            JSONObject match = begun.getJSONObject("match");
+            assertEquals("running", match.getString("phase"));
+            assertEquals(2, match.getInt("teamSize"));
+            assertEquals(List.of(1, 2), sorted(teamNumbers(match.getJSONArray("teams"))), "the teams that began with members");
+            assertEquals(socket == four.vesper || socket == four.ilse ? 1 : 2, match.getJSONObject("you").getInt("team"));
+            assertEquals(List.of(1, 1), teamsOf(match, "Vesper", "Ilse"));
+            assertEquals(List.of(2, 2), teamsOf(match, "Corvin", "Brann"));
+            JSONArray players = begun.getJSONArray("players");
+            for (int i = 0; i < players.length(); i++) {
+                JSONObject player = players.getJSONObject(i);
+                int on = standing(match, player.getString("name")).getInt("team");
+                assertEquals(Team.of(on).color(), player.getString("color"), player.getString("name") + " in the team's colour");
+            }
+        }
+
+        awaitRisen(risenAt, four.ids());
+        assertTrue(risenAt.get(four.vesper.playerId()).distanceTo(risenAt.get(four.ilse.playerId())) <= 3,
+                "Dusk starts together: " + risenAt);
+        assertTrue(risenAt.get(four.corvin.playerId()).distanceTo(risenAt.get(four.brann.playerId())) <= 3,
+                "Moss starts together: " + risenAt);
+    }
+
+    /** #15: a fallen commander rises within 3 of its living team-mate. */
+    @Test
+    void aRiseIsBesideATeamMate() {
+        dominion = raise("--match", "1", "--teams", "2");
+        Four four = beginTwoAgainstTwo();
+        int vesperId = four.vesper.playerId();
+        int ilseId = four.ilse.playerId();
+        // Ilse waits in a corner, so a rise that landed anywhere would only rarely land beside her by chance.
+        wardEveryCommander();
+        int ilseCommander = onLoop(() -> commanderOf(ilseId).getId());
+        four.ilse.send(new JSONObject().put("command", "move").put("units", new JSONArray().put(ilseCommander))
+                .put("x", 1).put("y", 1).put("attackMove", false));
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+        while (onLoop(() -> commanderOf(ilseId).getPosition().distanceTo(new Position(1, 1))) > 1) {
+            if (System.nanoTime() > deadline) fail("Ilse never reached the corner");
+            sleep(100);
+        }
+        Position ilseAt = onLoop(() -> {
+            Unit ilse = commanderOf(ilseId);
+            ilse.apply(new StatusEffect(Status.ROOTED, 100, Long.MAX_VALUE, 0));
+            ilse.apply(new StatusEffect(Status.WARD, 100, Long.MAX_VALUE, 0));
+            return ilse.getPosition();
+        });
+        Map<Integer, Position> risenAt = watchCommandersRise();
+
+        fell(vesperId, four.corvin.playerId());
+        four.vesper.awaitNotice("Vesper has fallen. One rise left.");
+        awaitRisen(risenAt, List.of(vesperId));
+        assertTrue(risenAt.get(vesperId).distanceTo(ilseAt) <= 3,
+                "Vesper rises beside Ilse at " + ilseAt + ", not at " + risenAt.get(vesperId));
+    }
+
+    /**
+     * #14, a seat whose join hasn't landed in the lobby world when the host starts: it is put on the smallest
+     * team at once, and the match world plays it on that team, in that colour, as the director shows it.
+     */
+    @Test
+    void aSeatStillJoiningAsTheMatchBeginsPlaysOnItsTeam() throws Exception {
+        dominion = raise("--match", "1", "--teams", "2");
+        TestSocket vesper = seat("Vesper", "HEXER");
+        TestSocket corvin = seat("Corvin", "BULWARK");
+        awaitMatch(corvin, "both seated", m -> seated(m) == 2 && everyoneOnATeam(m));
+
+        // Hold the loop: Ilse's seat is taken and her join queued, but no tick lands it, before the host starts.
+        CompletableFuture<String> started = new CompletableFuture<>();
+        dominion.server().runOnLoop(() -> {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (dominion.server().joinedCount() < 3 && System.nanoTime() < deadline) Thread.onSpinWait();
+            started.complete(dominion.match().start());
+        });
+        TestSocket ilse = joinAs("Ilse", "SEER");
+        assertEquals("The match begins: 1 minute, 3 teams. Each commander rises once.", started.get(8, TimeUnit.SECONDS),
+                "Ilse counted on Blood, the smallest team");
+        int ilseId = ilse.awaitType("welcome").getInt("playerId");
+
+        awaitMatch(ilse, "the match, Ilse on the field", m -> m.getString("phase").equals("running"));
+        ilse.awaitState(m -> !m.getJSONObject("you").isNull("necromancerId"));
+        int[] sides = onLoop(() -> new int[] {dominion.engine().sides().teamOf(ilseId), dominion.match().teamOf(ilseId)});
+        assertEquals(3, sides[0], "the match world plays Ilse on Blood");
+        assertEquals(3, sides[1], "as the director shows her");
+        assertEquals(Team.of(3).color(), onLoop(() -> dominion.engine().getPlayer(ilseId).getColor()));
+        JSONObject later = awaitMatch(vesper, "three in the match", m -> seated(m) == 3);
+        assertEquals(3, standing(later.getJSONObject("match"), "Ilse").getInt("team"), "still Blood, not assigned again");
+    }
+
+    /** #21: after the results the lobby opens with the teams as they were, nobody ready. */
+    @Test
+    void theLobbyKeepsTheTeams() {
+        dominion = raise("--match", "1", "--teams", "2");
+        Four four = beginTwoAgainstTwo();
+
+        runOutTheClock(60);
+        awaitMatch(four.vesper, "sudden death", m -> m.getString("phase").equals("sudden-death"));
+        runOutTheClock(180);
+        awaitMatch(four.vesper, "the match to end", m -> m.getString("phase").equals("over"));
+
+        JSONObject lobby = awaitLongNotice(four.vesper, "Back to the lobby. Ready up for the next match.", 30);
+        JSONObject match = lobby.getJSONObject("match");
+        assertEquals("lobby", match.getString("phase"));
+        assertEquals(List.of(1, 1), teamsOf(match, "Vesper", "Ilse"), "Dusk kept");
+        assertEquals(List.of(2, 2), teamsOf(match, "Corvin", "Brann"), "Moss kept");
+        for (String name : List.of("Vesper", "Ilse", "Corvin", "Brann")) {
+            assertFalse(standing(match, name).getBoolean("ready"), "readiness resets in the lobby");
+        }
+        assertEquals(4, match.getJSONArray("teams").length(), "four banners again");
+    }
+
     // ------------------------------------------------------------------ helpers
+
+    /** Vesper and Ilse on Dusk, Corvin and Brann on Moss: four players readied into a running match. */
+    private record Four(TestSocket vesper, TestSocket corvin, TestSocket ilse, TestSocket brann) {
+        List<TestSocket> all() {
+            return List.of(vesper, corvin, ilse, brann);
+        }
+
+        List<Integer> ids() {
+            return all().stream().map(TestSocket::playerId).toList();
+        }
+    }
+
+    private Four beginTwoAgainstTwo() {
+        TestSocket vesper = seat("Vesper", "HEXER");
+        TestSocket corvin = seat("Corvin", "BULWARK");
+        TestSocket ilse = seat("Ilse", "SEER");
+        TestSocket brann = seat("Brann", "SHADE");
+        awaitMatch(brann, "four seated, on four teams", m -> seated(m) == 4 && everyoneOnATeam(m));
+        ilse.send(team(1));
+        brann.send(team(2));
+        awaitMatch(vesper, "two on Dusk and two on Moss", m -> seated(m) == 4 && standing(m, "Ilse").getInt("team") == 1
+                && standing(m, "Brann").getInt("team") == 2);
+        Four four = new Four(vesper, corvin, ilse, brann);
+        four.all().forEach(socket -> ready(socket, true));
+        for (TestSocket socket : four.all()) {
+            awaitMatch(socket, "the match to begin", m -> m.getString("phase").equals("running"));
+            socket.awaitState(m -> !m.getJSONObject("you").isNull("necromancerId"));
+        }
+        return four;
+    }
+
+    /** Where each player's commander rises next, by player id, read from the engine's own SUMMON as it lands. */
+    private Map<Integer, Position> watchCommandersRise() {
+        Map<Integer, Position> risenAt = new ConcurrentHashMap<>();
+        dominion.server().addTickListener(engine -> {
+            for (GameEvent event : engine.getEvents()) {
+                if (event.kind() != GameEvent.Kind.SUMMON) continue;
+                for (Player player : engine.getPlayers()) {
+                    Integer commander = player.getNecromancerId();
+                    if (commander != null && commander == event.a()) {
+                        risenAt.putIfAbsent(player.getId(), new Position(event.x(), event.y()));
+                    }
+                }
+            }
+        });
+        return risenAt;
+    }
+
+    private static void awaitRisen(Map<Integer, Position> risenAt, List<Integer> ids) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+        while (System.nanoTime() < deadline) {
+            if (risenAt.keySet().containsAll(ids)) return;
+            sleep(50);
+        }
+        fail("commanders " + ids + " never rose: " + risenAt);
+    }
+
+    private Unit commanderOf(int playerId) {
+        GameEngine engine = dominion.engine();
+        return engine.getUnit(engine.getPlayer(playerId).getNecromancerId());
+    }
+
+    /** Runs on the game loop between ticks, as the engine's own work does, and returns what it gave. */
+    private <T> T onLoop(Supplier<T> work) {
+        CompletableFuture<T> done = new CompletableFuture<>();
+        dominion.server().runOnLoop(() -> {
+            try {
+                done.complete(work.get());
+            } catch (RuntimeException e) {
+                done.completeExceptionally(e);
+            }
+        });
+        try {
+            return done.get(8, TimeUnit.SECONDS);
+        } catch (Exception e) {
+            return fail("the loop did not run the task: " + e);
+        }
+    }
+
+    private void runOnLoop(Runnable work) {
+        onLoop(() -> {
+            work.run();
+            return null;
+        });
+    }
+
+    /** Fells this player's commander, the blow credited to {@code byPlayerId}, once it stands; returns the tile. */
+    private Position fell(int playerId, int byPlayerId) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+        while (System.nanoTime() < deadline) {
+            Position tile = onLoop(() -> {
+                GameEngine engine = dominion.engine();
+                Integer commanderId = engine.getPlayer(playerId).getNecromancerId();
+                if (commanderId == null) return null;
+                Unit commander = engine.getUnit(commanderId);
+                commander.remove(Status.WARD);
+                commander.takeDamage(1_000_000, byPlayerId);
+                return commander.getPosition();
+            });
+            if (tile != null) return tile;
+            sleep(100);
+        }
+        return fail("player " + playerId + "'s commander never stood to be felled");
+    }
+
+    /** Wards every commander standing, so nothing falls while the clock is run on. */
+    private void wardEveryCommander() {
+        runOnLoop(() -> {
+            GameEngine engine = dominion.engine();
+            for (Player player : engine.getPlayers()) {
+                if (player.getNecromancerId() == null) continue;
+                engine.getUnit(player.getNecromancerId()).apply(new StatusEffect(Status.WARD, 100, Long.MAX_VALUE, 0));
+            }
+        });
+    }
+
+    /** Runs the engine on by this many ticks in one go, as if that much match time had passed. */
+    private void runTicks(int ticks) {
+        runOnLoop(() -> {
+            GameEngine engine = dominion.engine();
+            for (int i = 0; i < ticks; i++) engine.tick();
+        });
+    }
+
+    /** Runs the current phase's clock out: {@code seconds} of match time with every commander warded. */
+    private void runOutTheClock(int seconds) {
+        wardEveryCommander();
+        runTicks(seconds * dominion.engine().getRules().ticksPerSecond());
+    }
+
+    private StringBuilderConsole console() {
+        return new StringBuilderConsole(dominion);
+    }
+
+    /** The host's console, built as Main builds it, with what it prints kept for the test to read. */
+    private static final class StringBuilderConsole {
+        private final ByteArrayOutputStream printed = new ByteArrayOutputStream();
+        private final AdminConsole console;
+
+        StringBuilderConsole(Dominion dominion) {
+            console = new AdminConsole(dominion.server(), InputStream.nullInputStream(),
+                    new PrintStream(printed, true, StandardCharsets.UTF_8), () -> { })
+                    .withStory(dominion.story()).withSaves(dominion.saves());
+        }
+
+        void handle(String line) {
+            console.handle(line);
+        }
+
+        void awaitLine(String line) {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
+            while (System.nanoTime() < deadline) {
+                if (printed.toString(StandardCharsets.UTF_8).lines().anyMatch(line::equals)) return;
+                sleep(50);
+            }
+            fail("the console never printed: " + line + "\n" + printed.toString(StandardCharsets.UTF_8));
+        }
+    }
+
+    /** As {@link TestSocket#awaitState}, for what takes longer than its eight seconds. */
+    private static JSONObject awaitLong(TestSocket socket, String what, Predicate<JSONObject> match, int seconds) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds);
+        while (System.nanoTime() < deadline) {
+            for (JSONObject message : socket.collect(200)) {
+                if (TestSocket.isState(message) && match.test(message)) return message;
+            }
+        }
+        return fail("waited " + seconds + " seconds for " + what);
+    }
+
+    private static JSONObject awaitLongNotice(TestSocket socket, String notice, int seconds) {
+        return awaitLong(socket, "the notice: " + notice,
+                m -> m.getJSONObject("you").getJSONArray("notices").toList().contains(notice), seconds);
+    }
+
+    /** The state that carried this notice, among everything the socket has had or has still to come. */
+    private static JSONObject noticed(TestSocket socket, String notice) {
+        return socket.history().stream()
+                .filter(m -> TestSocket.isState(m) && m.getJSONObject("you").getJSONArray("notices").toList().contains(notice))
+                .findFirst().orElseGet(() -> socket.awaitNotice(notice));
+    }
+
+    private static List<JSONObject> states(List<JSONObject> messages) {
+        return messages.stream().filter(TestSocket::isState).toList();
+    }
+
+    private static List<Integer> teamNumbers(JSONArray teams) {
+        List<Integer> numbers = new ArrayList<>();
+        for (int i = 0; i < teams.length(); i++) numbers.add(teams.getJSONObject(i).getInt("team"));
+        return numbers;
+    }
+
+    private static List<Integer> sorted(List<Integer> ids) {
+        List<Integer> list = new ArrayList<>(ids);
+        list.sort(Integer::compare);
+        return list;
+    }
+
+    private static void sleep(long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
 
     private Dominion raise(String... match) {
         List<String> args = new ArrayList<>(List.of("-p", "0", "--no-beacon", "--seed", "7", "-m", ARENA,
@@ -137,6 +531,13 @@ class TeamMatchAcceptanceTest {
         TestSocket socket = TestSocket.open(dominion.server().port());
         sockets.add(socket);
         socket.send(new JSONObject().put("command", "join").put("name", name).put("commander", commander));
+        return socket;
+    }
+
+    /** Joins and waits for the welcome, so players are seated, and put on teams, in the order the test names them. */
+    private TestSocket seat(String name, String commander) {
+        TestSocket socket = joinAs(name, commander);
+        socket.awaitType("welcome");
         return socket;
     }
 
