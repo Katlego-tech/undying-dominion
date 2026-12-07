@@ -15,8 +15,10 @@ import com.undyingdominion.world.Position;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.OptionalInt;
 import java.util.Random;
 import java.util.Set;
@@ -36,6 +38,10 @@ public class ChapterRun {
     public record PickupAt(String id, String label, int x, int y) {}
 
     private static final int START_CLEARANCE = 6;
+
+    /** The defeat line when a clock runs out, the chapter's or a stage's (allies.md §6 Messages). */
+    public static final String OUT_OF_TIME = "Time has run out. The chapter begins again.";
+    private static final String BEGINS_AGAIN = ". The chapter begins again.";
 
     private final Chapter chapter;
     private final GameEngine engine;
@@ -63,6 +69,13 @@ public class ChapterRun {
     private long stageStartTick;
     private int stageKills;
     private int stageTarget = -1;
+    /**
+     * Every unit on the field as last seen, by id, so a death read from the events (after the engine has
+     * removed the dead) still knows whose and what it was. Rebuilt from the field, so it isn't saved.
+     */
+    private final Map<Integer, Unit> known = new HashMap<>();
+    /** Why the chapter was lost, the defeat line; null while it hasn't been (allies.md §6 {@code lossReason}). */
+    private String lossReason;
     /** How few creatures must remain before a clearing chapter shows where they are. */
     public static final int STRAGGLERS_SHOWN = 5;
     private Outcome outcome = Outcome.PLAYING;
@@ -81,6 +94,7 @@ public class ChapterRun {
         engine.setStartArea(start[0], start[1], start[2], start[3]);
         placeAll(chapter.spawns());
         stageTarget = target(current());
+        remember();
     }
 
     /** A chapter carrying on from a capture. Its creatures are already on the field, so nothing is placed. */
@@ -113,6 +127,7 @@ public class ChapterRun {
         stageStartTick = state.stageStartTick();
         stageKills = state.stageKills();
         stageTarget = state.stageTarget();
+        remember();
     }
 
     public static ChapterRun rebuild(Chapter chapter, GameEngine engine, Random random, ChapterRunState state) {
@@ -141,10 +156,25 @@ public class ChapterRun {
     public Outcome update() {
         if (outcome != Outcome.PLAYING) return outcome;
 
+        Objective current = current();
+        String fallen = null;   // the first of the stage's allies to fall this update, by label
+        String takenBy = null;  // the rival team that took the stage's boss
         for (GameEvent event : engine.getEvents()) {
-            if (event.kind() == GameEvent.Kind.DEATH && creatures.remove(event.a())) {
+            if (event.kind() != GameEvent.Kind.DEATH) continue;
+            Unit dead = known.get(event.a());
+            if (creatures.remove(event.a())) {
                 kills++;
-                stageKills++;
+                if (countsForStage(current, dead, event.b())) stageKills++;
+            }
+            if (dead == null) continue;
+            if (fallen == null && guards(current) && dead.getOwnerId() == Unit.ALLY && ofTypes(dead, current.unitType())) {
+                fallen = dead.getType().label;
+            }
+            if (takenBy == null && current.kind() == Objective.Kind.KILL_BOSS && ofTypes(dead, current.unitType())) {
+                int team = Unit.rivalOwner(0) - event.b();  // b = -2 - team for a rival's blow
+                if (team >= 0 && team < chapter.rivals().size()) {
+                    takenBy = chapter.rivals().get(team).label() + " took the " + dead.getType().label;
+                }
             }
         }
         for (Unit unit : engine.getUnits()) {
@@ -152,10 +182,14 @@ public class ChapterRun {
         }
         takePickups();
         fireDueTriggers();
-        if (stageTarget < 0) stageTarget = target(current());  // a save from before chains
+        if (stageTarget < 0) stageTarget = target(current);  // a save from before chains
+        if (current.kind() == Objective.Kind.RESCUE) bringToSafety(current);
 
-        Objective current = current();
-        if (objectiveMet()) {
+        if (takenBy != null) {
+            lose(takenBy + BEGINS_AGAIN);
+        } else if (stageLost(current)) {
+            lose((fallen != null ? fallen : firstLabel(current.unitType())) + " has fallen" + BEGINS_AGAIN);
+        } else if (objectiveMet()) {
             if (objectiveIndex == chapter.then().size()) {
                 outcome = Outcome.WON;
                 wonAtTick = engine.getTick();
@@ -163,25 +197,83 @@ public class ChapterRun {
                 nextStage();
             }
             fireDueTriggers();  // OBJECTIVE_DONE for the one just met, in the same update
+            // Resolved once the stage's opening triggers have fired, so a RESCUE counts the allies they bring.
+            if (outcome == Outcome.PLAYING) stageTarget = target(current());
         } else if (chapter.timeLimitSeconds() > 0 && elapsedSeconds() >= chapter.timeLimitSeconds()
                 || current.timeLimitSeconds() > 0 && stageSeconds() >= current.timeLimitSeconds()) {
-            outcome = Outcome.LOST;
+            lose(OUT_OF_TIME);
         }
+        remember();
         return outcome;
     }
 
-    /** The chain moves on (allies.md §4): the next objective, its clock and count from now. */
+    private void lose(String reason) {
+        outcome = Outcome.LOST;
+        lossReason = reason;
+    }
+
+    /** Notes every unit on the field, so the next update's deaths can be told apart. */
+    private void remember() {
+        known.clear();
+        for (Unit unit : engine.getUnits()) known.put(unit.getId(), unit);
+    }
+
+    /**
+     * Whether a death counts toward the stage: always, but a KILL_COUNT counts only its {@code unit}'s, when
+     * it names one, and with {@code by PLAYERS} only a player's killing blow ({@code b > 0}) (allies.md §6).
+     */
+    private static boolean countsForStage(Objective objective, Unit dead, int killer) {
+        if (objective.kind() != Objective.Kind.KILL_COUNT) return true;
+        if (objective.unitType() != null && (dead == null || !ofTypes(dead, objective.unitType()))) return false;
+        return objective.by() != Objective.By.PLAYERS || killer > 0;
+    }
+
+    /** A stage whose allies the players must keep alive: a RESCUE's, or a DEFEND's. */
+    private static boolean guards(Objective objective) {
+        return objective.kind() == Objective.Kind.RESCUE || objective.kind() == Objective.Kind.DEFEND;
+    }
+
+    /** A RESCUE is lost when fewer of its allies live than it needs; a DEFEND when none of them does. */
+    private boolean stageLost(Objective objective) {
+        return switch (objective.kind()) {
+            case RESCUE -> alliesOf(objective.unitType()).size() < stageTarget;
+            case DEFEND -> alliesOf(objective.unitType()).isEmpty();
+            default -> false;
+        };
+    }
+
+    /** A following ally of the RESCUE's that stands in its area is safe there: it holds its place (allies.md §5). */
+    private void bringToSafety(Objective objective) {
+        for (Unit ally : alliesOf(objective.unitType())) {
+            if (ally.getStance() == Unit.Stance.FOLLOW && inArea(ally, objective.area())) ally.setStance(Unit.Stance.SAFE);
+        }
+    }
+
+    /** How many of a RESCUE's allies are safe in its area. */
+    private int safeInArea(Objective objective) {
+        return (int) alliesOf(objective.unitType()).stream()
+                .filter(u -> u.getStance() == Unit.Stance.SAFE && inArea(u, objective.area())).count();
+    }
+
+    /** The chain moves on (allies.md §4): the next objective, its clock and count from now; its target once its triggers fire. */
     private void nextStage() {
         objectiveIndex++;
         stageStartTick = engine.getTick();
         stageKills = 0;
         bossSeen = false;
-        stageTarget = target(current());
+        stageTarget = -1;
     }
 
-    /** How many a stage needs, resolved as it starts: a kill count's count; 0 for a kind that counts nothing. */
-    private static int target(Objective objective) {
-        return objective.kind() == Objective.Kind.KILL_COUNT ? objective.count() : 0;
+    /**
+     * How many a stage needs, resolved as it starts: a kill count's count; a RESCUE's {@code count}, or when it
+     * gives none, how many of its allies live; 0 for a kind that counts nothing.
+     */
+    private int target(Objective objective) {
+        return switch (objective.kind()) {
+            case KILL_COUNT -> objective.count();
+            case RESCUE -> objective.count() > 0 ? objective.count() : alliesOf(objective.unitType()).size();
+            default -> 0;
+        };
     }
 
     /** Fires every trigger now due that hasn't fired: its spawns, unlocks, lines and buff. */
@@ -275,19 +367,43 @@ public class ChapterRun {
             }
             case KILL_COUNT -> stageKills >= stageTarget;
             case SURVIVE -> stageSeconds() >= objective.seconds();
+            case RESCUE -> safeInArea(objective) >= stageTarget;
+            case DEFEND -> stageSeconds() >= objective.seconds();  // with one alive: a stage with none is lost first
         };
     }
 
-    /** A short line for the HUD saying how close the goal is. */
+    /**
+     * A short line for the HUD saying how close the goal is (allies.md §6 Progress): a chain's prefixed with
+     * its step, and ending with the seconds left on the sooner of the chapter's clock and the stage's.
+     */
     public String progress() {
         Objective objective = current();
-        return switch (objective.kind()) {
+        String line = switch (objective.kind()) {
             case CLEAR_ALL -> wildAlive() + " creatures remain";
             case KILL_BOSS -> aliveOfType(objective.unitType()) > 0 ? "The " + label(objective.unitType()) + " lives"
                     : bossSeen ? "Slain" : "Not yet found";
             case KILL_COUNT -> Math.min(stageKills, objective.count()) + " / " + objective.count() + " slain";
             case SURVIVE -> Math.max(0, objective.seconds() - stageSeconds()) + "s to hold out";
-        } + (chapter.timeLimitSeconds() > 0 ? " · " + Math.max(0, chapter.timeLimitSeconds() - elapsedSeconds()) + "s left" : "");
+            case RESCUE -> {
+                int of = Math.max(0, stageTarget);
+                yield Math.min(safeInArea(objective), of) + " / " + of + " brought to safety";
+            }
+            case DEFEND -> {
+                List<Unit> living = alliesOf(objective.unitType());
+                int hp = living.stream().mapToInt(Unit::getHp).sum();
+                int max = living.stream().mapToInt(u -> u.getType().maxHp).sum();
+                yield firstLabel(objective.unitType()) + " " + hp + " / " + max + " · "
+                        + Math.max(0, objective.seconds() - stageSeconds()) + "s to hold";
+            }
+        };
+        String step = steps() > 1 ? "Step " + step() + " of " + steps() + " · " : "";
+        Integer left = null;
+        if (chapter.timeLimitSeconds() > 0) left = chapter.timeLimitSeconds() - elapsedSeconds();
+        if (objective.timeLimitSeconds() > 0) {
+            int stageLeft = objective.timeLimitSeconds() - stageSeconds();
+            left = left == null ? stageLeft : Math.min(left, stageLeft);
+        }
+        return step + line + (left != null ? " · " + Math.max(0, left) + "s left" : "");
     }
 
     /**
@@ -302,7 +418,11 @@ public class ChapterRun {
             case KILL_COUNT -> new Goal(objective.kind(), Math.min(stageKills, objective.count()), objective.count());
             case KILL_BOSS -> new Goal(objective.kind(),
                     bossSeen && aliveOfType(objective.unitType()) == 0 ? 1 : 0, 1);
-            case SURVIVE -> new Goal(objective.kind(), Math.min(stageSeconds(), objective.seconds()), objective.seconds());
+            case SURVIVE, DEFEND -> new Goal(objective.kind(), Math.min(stageSeconds(), objective.seconds()), objective.seconds());
+            case RESCUE -> {
+                int of = Math.max(0, stageTarget);
+                yield new Goal(objective.kind(), Math.min(safeInArea(objective), of), of);
+            }
         };
     }
 
@@ -363,6 +483,13 @@ public class ChapterRun {
     public Chapter chapter() { return chapter; }
     public Outcome outcome() { return outcome; }
     public int kills() { return kills; }
+
+    /**
+     * The defeat line once the chapter is lost (allies.md §6 Messages): the time, a rescued or defended ally
+     * fallen, or a rival that took the boss. Null while it isn't lost, and for a run rebuilt from a save
+     * already lost, whose defeat was told before the save.
+     */
+    public String lossReason() { return lossReason; }
 
     // ------------------------------------------------------------------ helpers
 
@@ -430,6 +557,29 @@ public class ChapterRun {
         return engine.getUnits().stream()
                 .filter(u -> u.isAlive() && u.getOwnerId() == Unit.NEUTRAL && names.contains(u.getType().name()))
                 .count();
+    }
+
+    /** The living allies of a type, or of any of several written as {@code A,B}, lowest id first. */
+    private List<Unit> alliesOf(String typeNames) {
+        Set<String> names = Set.of(typeNames.split(","));
+        return engine.getUnits().stream()
+                .filter(u -> u.isAlive() && u.getOwnerId() == Unit.ALLY && names.contains(u.getType().name()))
+                .sorted(Comparator.comparingInt(Unit::getId))
+                .toList();
+    }
+
+    private static boolean ofTypes(Unit unit, String typeNames) {
+        return typeNames != null && Set.of(typeNames.split(",")).contains(unit.getType().name());
+    }
+
+    private static boolean inArea(Unit unit, int[] area) {
+        Position p = unit.getPosition();
+        return p.x() >= area[0] && p.x() <= area[2] && p.y() >= area[1] && p.y() <= area[3];
+    }
+
+    /** The label of the first of the types named, as a defeat or a DEFEND line names its ally. */
+    private static String firstLabel(String typeNames) {
+        return UnitType.valueOf(typeNames.split(",")[0]).label;
     }
 
     private long wildAlive() {
