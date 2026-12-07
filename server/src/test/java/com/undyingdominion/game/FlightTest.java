@@ -500,4 +500,52 @@ class FlightTest {
                 "on its own tile over ground; else the first walkable tile of the nearest ring within 2; "
                         + "none from the middle of the rift");
     }
+
+    // #9
+    @Test
+    void theDawnRiderFlies() {
+        Player aurelle = join("Aurelle", "DAWN_RIDER");
+        Unit rider = engine.commanderOf(aurelle);
+        assertEquals(Movement.FLIES, rider.getType().movement, "her mount flies (characters.md §11)");
+        assertEquals(90, rider.getType().maxHp, "and pays for it in hp (150 settled, 90 by the balance report)");
+        assertEquals(90, rider.getHp());
+
+        // Radiant Descent flies straight over the ruins at x 8, where a walker's dash has no way through.
+        engine.place(rider, new Position(5, 5));
+        rider.orderIdle();
+        aurelle.setSoul(100);
+        assertEquals(Terrain.RUINS, keep.terrainAt(8, 5));
+        engine.submit(new Command.Cast(aurelle.getId(), "radiant-descent", null, new Position(11, 5)));
+        engine.tick();
+        assertEquals(new Position(11, 5), rider.getPosition(), "straight over the ruins: " + aurelle.takeNotices());
+
+        // Walking, she crosses ruins and abyss in a straight line.
+        engine.place(rider, new Position(5, 10));
+        Position goal = new Position(20, 10);
+        engine.submit(new Command.Move(aurelle.getId(), List.of(rider.getId()), goal, false));
+        Set<Terrain> crossed = new java.util.HashSet<>();
+        for (int i = 0; i < 200 && !rider.getPosition().equals(goal); i++) {
+            engine.tick();
+            crossed.add(keep.terrainAt(rider.getPosition().x(), rider.getPosition().y()));
+        }
+        assertEquals(goal, rider.getPosition());
+        assertTrue(crossed.containsAll(Set.of(Terrain.RUINS, Terrain.ABYSS)), "crossed " + crossed);
+
+        // A melee retinue beside her can't strike her; a ranged one can.
+        Player liora = join("Liora", "FLAME_DANCER");
+        Unit duelist = engine.spawn(UnitType.valueOf("ACADEMY_DUELIST"), liora.getId(), new Position(21, 10));
+        Unit archer = engine.spawn(UnitType.valueOf("ACADEMY_ARCHER"), liora.getId(), new Position(21, 12));
+        assertTrue(duelist.getType().isMelee());
+        assertFalse(engine.canReach(duelist, rider), "melee on the ground doesn't reach her");
+        assertTrue(engine.canReach(archer, rider));
+        duelist.orderAttack(rider.getId());
+        List<GameEvent> blows = new ArrayList<>();
+        for (int i = 0; i < 40; i++) {
+            engine.tick();
+            engine.getEvents().stream().filter(e -> e.kind() == GameEvent.Kind.ATTACK && e.b() == rider.getId())
+                    .forEach(blows::add);
+        }
+        assertTrue(blows.stream().noneMatch(e -> e.a() == duelist.getId()), "the duelist never strikes her");
+        assertTrue(blows.stream().anyMatch(e -> e.a() == archer.getId()), "the archer shoots her");
+    }
 }

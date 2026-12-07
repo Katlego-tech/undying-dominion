@@ -1,5 +1,6 @@
 package com.undyingdominion.game;
 
+import com.undyingdominion.world.Movement;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.jupiter.api.Test;
@@ -84,6 +85,12 @@ class RosterTest {
             assertEquals(row[3], u.attackCooldown, c.id() + " attack cd is not traded");
             assertEquals(row[5], u.aggroRange, c.id() + " aggro");
             assertEquals(row[6], u.visionRange, c.id() + " vision");
+            if (u.movement == Movement.FLIES) {
+                // Flight is paid for in hp, below the row, and the balance report sets how much (characters.md §11,
+                // structures-and-flight.md §11 q1); the rest of her kit is pinned by theDawnRiderFliesAndOnlyCampaignCreaturesAreStructuresOrClimbDown.
+                assertTrue(u.maxHp < row[0], c.id() + " flies, so pays in hp");
+                continue;
+            }
             assertFairTrade(c.id(), row[0], row[1], 1, row[2], row[4], u.maxHp, u.damage, 1, u.range, u.moveCooldown);
         }
     }
@@ -332,6 +339,38 @@ class RosterTest {
         for (int i = 0; i < retinue.length(); i++) {
             retinue.getJSONObject(i).put("name", retinue.getJSONObject(i).getString("name") + suffix);
         }
+    }
+
+    @Test
+    void theDawnRiderFliesAndOnlyCampaignCreaturesAreStructuresOrClimbDown() throws IOException {
+        UnitType rider = roster.get("DAWN_RIDER").unit();
+        assertEquals(Movement.FLIES, rider.movement, "structures-and-flight.md §6 roster.json");
+        assertEquals(90, rider.maxHp, "tuned from the settled 150 by the balance report: 68 % at 150, 56 % at 90");
+        // Nothing else in her kit changes.
+        assertEquals(List.of(9, 3, 12, 3, 3, 8), List.of(rider.damage, rider.range, rider.attackCooldown,
+                rider.moveCooldown, rider.aggroRange, rider.visionRange));
+        assertEquals(UnitType.Look.HUMANOID, rider.look);
+        for (Commander c : roster.all()) {
+            if (c.unit() != rider) assertEquals(Movement.GROUND, c.unit().movement, c.id());
+            c.retinue().forEach(t -> assertEquals(Movement.GROUND, t.movement, c.id() + "." + t.name()));
+        }
+
+        JSONObject hexer = hexer();
+        renameUnits(hexer, "_WINGED");
+        hexer.getJSONArray("retinue").getJSONObject(1).put("movement", "FLIES");
+        Commander winged = load(new JSONArray().put(hexer)).get("HEXER");
+        assertEquals(Movement.FLIES, winged.retinue().get(1).movement, "a retinue entry may carry movement too");
+        assertEquals(Movement.GROUND, winged.unit().movement);
+
+        assertRefused("roster.json: HEXER.unit: unknown movement SWIMS", h -> h.getJSONObject("unit").put("movement", "SWIMS"));
+        assertRefused("roster.json: HEXER.unit: structure is for campaign creatures",
+                h -> h.getJSONObject("unit").put("structure", "GATE"));
+        assertRefused("roster.json: HEXER.unit: descend is for campaign creatures",
+                h -> h.getJSONObject("unit").put("descend", 2));
+        assertRefused("roster.json: HEXER.retinue[0]: structure is for campaign creatures",
+                h -> h.getJSONArray("retinue").getJSONObject(0).put("structure", "BARRIER"));
+        assertRefused("roster.json: HEXER.retinue[0]: descend is for campaign creatures",
+                h -> h.getJSONArray("retinue").getJSONObject(0).put("movement", "CLIMBS").put("descend", 0));
     }
 
     @Test

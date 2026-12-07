@@ -2627,6 +2627,15 @@
           },
           "cost": {
             "type": "integer"
+          },
+          "movement": {
+            "type": "string",
+            "enum": [
+              "GROUND",
+              "CLIMBS",
+              "FLIES"
+            ],
+            "description": "Where it may stand and path; GROUND when left out. A FLIES unit crosses any terrain and can't be struck by melee from the ground."
           }
         }
       },
