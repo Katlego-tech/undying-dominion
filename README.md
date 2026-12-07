@@ -185,10 +185,12 @@ necromancer walks only in the campaign.
   unless one of their units stands next to it, a commander who sees through stealth is near, or a
   reveal covers it.
 - **No corpses.** Nobody can raise the dead in a free-for-all, so the dead leave nothing behind.
-- Every kit's numbers are in `server/src/main/resources/commanders/roster.json`. A unit there
-  may carry `"movement"` (`GROUND` by default, or `FLIES`): the Dawn Rider flies, so melee on the
-  ground can't strike her. `structure` and `descend` are for campaign creatures only, and the
-  server won't start with `roster.json: {id}.unit: {field} is for campaign creatures`.
+- Every kit's numbers are in `server/src/main/resources/commanders/roster.json`. A commander's
+  `unit` or a retinue entry may carry `"movement"` (`GROUND` by default, `CLIMBS` or `FLIES`, as for
+  campaign creatures below); every shipped kit walks. `structure`, `blocksSight` and `descend` are
+  for campaign creatures only, and the server won't start with
+  `roster.json: {id}.unit: {field} is for campaign creatures`, or for a retinue entry
+  `roster.json: {id}.retinue[{n}]: {field} is for campaign creatures`.
 
 In the browser, the join screen lists the 19 by role with a card for each: stats, retinue,
 abilities and passive, each ability described from its own numbers. Press `R`, `F` or `X` to cast;
@@ -645,12 +647,14 @@ The folder holds a `campaign.json` and the map files it names:
 - **Creatures** need a `label` and `hp`. Optional: `level`, `damage`, `range`, `attackCooldown` and
   `moveCooldown` (ticks), `aggro`, `vision`, `splash`, `soul`, `xp`, `raise` (cost; -1: it leaves no
   corpse, so it can't be raised, collected or exploded),
-  `look` (`BEAST`, `GOBLIN`, `PLANT`, `HUMANOID`, `BEASTMAN`, `DEMON`, `UNDEAD`), `boss`, `stationary`,
+  `look` (`BEAST`, `GOBLIN`, `PLANT`, `HUMANOID`, `BEASTMAN`, `DEMON`, `UNDEAD`, `STRUCTURE`), `boss`, `stationary`,
   `element` (what its strikes deal: `PHYSICAL`, the default, `FIRE`, `ICE`, `LIGHTNING`, `WIND` or
   `HOLY`), `immune` (elements it takes nothing from) and `resist` (elements it takes half from), e.g.
   `"element": "FIRE", "immune": ["FIRE"], "raise": -1` for a fire sprite that leaves no corpse. An
   element can't be in both lists; an unknown one, or one in both, stops the campaign loading.
-  `controlImmune: true` makes stuns and charms slide off it (a boss, say).
+  `controlImmune: true` makes stuns and charms slide off it (a boss, say). `movement` (`GROUND`,
+  `CLIMBS`, `FLIES`) and `descend` are under **Flyers and wall defenders**, and `structure` and
+  `blocksSight` under **Structures**, below.
 - **Creature skills:** a creature's optional `skills` list holds abilities in `roster.json`'s format
   (`id`, `label`, `target`, `cooldown` in seconds, `range`, `radius`, `affects`, `effects`; `slot`
   and `cost` may be left out, as a creature has no key or energy). The creature casts them by itself,
@@ -724,7 +728,7 @@ The folder holds a `campaign.json` and the map files it names:
   corpse on the nearest walkable tile within 2, or none.
 - **Structures.** `"structure": "BARRIER"` or `"GATE"` makes a creature a gate or wall that never
   moves or acts, blocks its tile, takes no status, heal or shield, and leaves no corpse. Its
-  `damage` defaults to 0, and `soul` and `xp` to 0, `raise` is -1 and `look` defaults to
+  `damage` defaults to 0 (any other value is refused), `soul` and `xp` to 0, `raise` is -1 and `look` defaults to
   `STRUCTURE`. `blocksSight` (default `true`) says whether it blocks sight along the ground while it
   stands. Place one creature per tile with `at`; a joined run of the same type and owner falls
   together when any tile of it reaches 0 hp. A gate lets its own side (`side`, as for allies)

@@ -351,7 +351,7 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
         UnitType.Structure structure = structure(name, c.optString("structure", "NONE"));
         boolean built = structure != UnitType.Structure.NONE;
         int damage = c.optInt("damage", built ? 0 : 8);  // a structure strikes nothing unless it says otherwise, which is refused
-        if (built && damage > 0) {
+        if (built && damage != 0) {
             throw new IllegalArgumentException("campaign.json: creature " + name + ": a structure doesn't strike");
         }
         if (!built && c.has("blocksSight")) {

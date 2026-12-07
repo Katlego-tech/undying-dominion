@@ -142,7 +142,7 @@ class SnapshotWriterTest {
         assertMoves(types, "KEEP_GATE", "GROUND", "GATE", true);
         assertMoves(types, "KEEP_BRAMBLE", "GROUND", "BARRIER", false);
         assertMoves(types, "SKELETON_WARRIOR", "GROUND", "NONE", false);
-        assertMoves(types, "DAWN_RIDER", "FLIES", "NONE", false);
+        assertMoves(types, "DAWN_RIDER", "GROUND", "NONE", false);
         assertEquals("STRUCTURE", types.getJSONObject("KEEP_GATE").getString("look"), "a structure is drawn as one");
         assertEquals("DEMON", types.getJSONObject("SKY_WATCHER").getString("look"));
 
