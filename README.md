@@ -217,7 +217,8 @@ java -jar target/undying-dominion-0.1.0-SNAPSHOT-jar-with-dependencies.jar --mat
 
 - **The lobby.** The world is the home map, held still (`paused` with reason `lobby`). Players join
   and pick a commander, then send `ready`. The match begins when every connected player is ready and
-  at least 2 are seated, or when the host types `start` at the console, ready or not. A player who
+  at least 2 are seated (with `--teams`, at least 2 teams have players and their sizes differ by at most
+  one; see Teams), or when the host types `start` at the console, ready or not. A player who
   joins mid-lobby is not ready, and readiness resets each time the lobby opens. `ready: true` needs a
   pick first (join with a `commander`, or send `pick`); `ready: false` is always accepted. The host's `start` leaves anyone who never picked
   the commander they were given at random.
@@ -449,6 +450,7 @@ Connect a WebSocket to `ws://<host>:<port>/ws`. Every client message is a JSON o
 { "command": "reading", "open": true }
 { "command": "save", "name": "crypt", "force": false }
 { "command": "ready", "ready": true }
+{ "command": "team", "team": 2 }
 ```
 
 `join` takes an optional `commander` (an id from the welcome's `roster`); a campaign ignores it.
@@ -480,6 +482,11 @@ necromancer. The reply is a notice, `Dismissed 2 from your legion.`
 without a pick answers `Pick a commander first` (`ready: false` is accepted); outside the lobby, `The match has already begun`; without a
 boolean `ready`, `Could not parse arguments`; and on a server not running matches,
 `Unsupported command`.
+`team` moves you to another team, 1 to 4 (Dusk, Moss, Blood, Tide), in the lobby of a match server
+started with `--teams` 2 to 4 (see Matches, Teams), and clears your `ready`. A full team answers
+`That team is full`; a match server without teams, `Teams are off in this match`; outside the lobby,
+`The match has already begun`; without an integer `team` from 1 to 4, `Could not parse arguments`;
+and on a server not running matches, `Unsupported command`.
 `save` saves a solo campaign (see Saving). The reply comes back as a notice in `you.notices`:
 `Saved "crypt": chapter 2, The Hall.`, or a refusal such as `Saving only works in a story campaign`,
 `Saving only works with one player in the world`, `Save names are 1 to 32 letters, digits, - or _`

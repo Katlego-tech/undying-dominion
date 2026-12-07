@@ -255,7 +255,7 @@ public final class MatchDirector {
             boolean teams = result.teamSize() >= 2;
             if (teams) text.append(" · teams of ").append(result.teamSize());
             text.append(" · ").append(result.winner() == null ? "drawn" : result.winner() + " won");
-            for (Standing s : result.standings()) {
+            for (Standing s : teams ? byTeam(result.standings()) : result.standings()) {
                 text.append("\n    ").append(s.name());
                 if (teams && s.team() >= 1 && s.team() <= Team.ALL.size()) text.append(" · ").append(Team.of(s.team()).name());
                 text.append(" · ").append(s.score())
@@ -265,6 +265,23 @@ public final class MatchDirector {
             }
         }
         return text.toString();
+    }
+
+    /**
+     * A team match's standings grouped by team: the teams in the order the state lists them (score, then
+     * those with a member in, then number), each team's members in standings order.
+     */
+    static List<Standing> byTeam(List<Standing> standings) {
+        Map<Integer, Integer> scores = new HashMap<>();
+        Set<Integer> in = new HashSet<>();
+        for (Standing s : standings) {
+            scores.merge(s.team(), s.score(), Integer::sum);
+            if (s.in()) in.add(s.team());
+        }
+        Comparator<Standing> teamOrder = Comparator.comparingInt((Standing s) -> scores.get(s.team())).reversed()
+                .thenComparing(s -> !in.contains(s.team()))
+                .thenComparingInt(Standing::team);
+        return standings.stream().sorted(teamOrder.thenComparing(STANDINGS_ORDER)).toList();
     }
 
     private static String count(int n, String what) {
@@ -876,11 +893,11 @@ public final class MatchDirector {
                 .append(" · ").append(clock / 60).append(':').append(String.format("%02d", clock % 60));
         List<Line> lines = lines();
         if (rules.teams()) {
-            List<TeamLine> teamLines = teamLines(lines);
-            if (!teamLines.isEmpty()) {
-                TeamLine leader = teamLines.getFirst();
-                line.append(" · Team ").append(leader.team().name()).append(' ').append(leader.score());
-            }
+            // The leading team among those with players: none until someone is seated, as without teams.
+            Set<Integer> playing = new HashSet<>();
+            for (Line seated : lines) playing.add(seated.standing().team());
+            teamLines(lines).stream().filter(t -> playing.contains(t.team().number())).findFirst().ifPresent(leader ->
+                    line.append(" · Team ").append(leader.team().name()).append(' ').append(leader.score()));
         } else if (!lines.isEmpty()) {
             Standing leader = lines.getFirst().standing();
             line.append(" · ").append(leader.name()).append(' ').append(leader.score());

@@ -139,18 +139,23 @@ class MatchConsoleTest {
     void aTeamMatchIsListedWithItsTeamsAndEachStandingsTeam() {
         matchServer(keeping());
         Instant played = Instant.parse("2026-11-28T18:00:00Z");
+        // Saved in score order, as the standings are, so the teams interleave: Vesper, Corvin, Ilse, Brann.
         recorded.add(new MatchResult("arena", "arena", played, 312, "Team Dusk", List.of(
-                new Standing("Vesper", 7, 3, 1, true, 1), new Standing("Brann", 5, 1, 1, false, 1),
-                new Standing("Corvin", 4, 4, 0, false, 2), new Standing("Ilse", 2, 2, 0, false, 2)), 2));
+                new Standing("Vesper", 7, 3, 1, true, 1), new Standing("Corvin", 4, 4, 0, false, 2),
+                new Standing("Ilse", 2, 2, 0, false, 2), new Standing("Brann", 1, 1, 0, false, 1)), 2));
 
         console.handle("results");
 
-        awaitLine(WHEN.format(played) + " · arena · 5:12 · teams of 2 · Team Dusk won");
+        String header = WHEN.format(played) + " · arena · 5:12 · teams of 2 · Team Dusk won";
+        awaitLine(header);
         List<String> lines = printed().lines().toList();
-        assertTrue(lines.contains("    Vesper · Dusk · 7 · 3 kills · 1 commander · in"), printed());
-        assertTrue(lines.contains("    Brann · Dusk · 5 · 1 kill · 1 commander · out"), printed());
-        assertTrue(lines.contains("    Corvin · Moss · 4 · 4 kills · 0 commanders · out"), printed());
-        assertTrue(lines.contains("    Ilse · Moss · 2 · 2 kills · 0 commanders · out"), printed());
+        assertEquals(List.of(header,
+                "    Vesper · Dusk · 7 · 3 kills · 1 commander · in",
+                "    Brann · Dusk · 1 · 1 kill · 0 commanders · out",
+                "    Corvin · Moss · 4 · 4 kills · 0 commanders · out",
+                "    Ilse · Moss · 2 · 2 kills · 0 commanders · out"),
+                lines.subList(lines.indexOf(header), lines.indexOf(header) + 5),
+                "grouped by team, Dusk (8) before Moss (6), members by score within each:\n" + printed());
     }
 
     @Test

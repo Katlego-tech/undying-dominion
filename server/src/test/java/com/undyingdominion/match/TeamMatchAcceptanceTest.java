@@ -145,6 +145,19 @@ class TeamMatchAcceptanceTest {
         assertEquals(1, seated.getJSONObject("match").getJSONObject("you").getInt("team"), "the seat freed on Dusk");
     }
 
+    /** The headline names a leading team only once a team has players, as the solo lobby names a leader once one is seated. */
+    @Test
+    void anEmptyLobbysHeadlineNamesNoTeam() {
+        dominion = raise("--match", "1", "--teams", "2");
+        awaitHeadline("Match · lobby · 1:00");
+        TestSocket vesper = seat("Vesper", "HEXER");
+        awaitMatch(vesper, "Vesper on Dusk", m -> seated(m) == 1 && everyoneOnATeam(m));
+        awaitHeadline("Match · lobby · 1:00 · Team Dusk 0");
+        seat("Corvin", "BULWARK").send(team(1));
+        awaitMatch(vesper, "Corvin on Dusk", m -> seated(m) == 2 && standing(m, "Corvin").getInt("team") == 1);
+        awaitHeadline("Match · lobby · 1:00 · Team Dusk 0");
+    }
+
     /** #12: one team, all ready, never starts; the host's {@code start} says why. */
     @Test
     void aMatchNeedsTwoTeams() {
