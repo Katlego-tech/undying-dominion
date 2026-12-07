@@ -157,6 +157,8 @@ class ObjectivesTest {
         assertEquals(ChapterRun.Outcome.WON, run.outcome(), "the last is met: the chapter is won");
         assertEquals(3, run.kills());
 
+        aBossStageTheLastTriggerAndTheChaptersClock();
+
         // Over the wire: each stage's end says the finished one's say, the next text, and where the chain is.
         StoryDirector director = new StoryDirector(campaign, new Random(4));
         GameServer server = new GameServer(director.firstEngine(), 4);
@@ -189,6 +191,65 @@ class ObjectivesTest {
             if (socket != null) socket.abort();
             server.stop();
         }
+    }
+
+    /**
+     * A chain of two KILL_BOSS stages, the second's boss brought at second 30, in a chapter of 40 seconds:
+     * the first boss's sighting doesn't meet the second stage, the last objective's trigger fires in the
+     * update that wins, and the chapter's own clock still runs through the chain. Its objective's {@code by}
+     * and {@code area} read as given.
+     */
+    private void aBossStageTheLastTriggerAndTheChaptersClock() throws Exception {
+        Campaign campaign = loadChanged(c -> c
+                .put("timeLimitSeconds", 40)
+                .put("objective", new JSONObject().put("kind", "KILL_BOSS").put("unit", "PARTY_LORD").put("text", "Fell the lord")
+                        .put("by", "PLAYERS").put("area", new JSONArray().put(1).put(2).put(3).put(4)))
+                .put("then", new JSONArray().put(new JSONObject().put("kind", "KILL_BOSS").put("unit", "PARTY_HOUND")
+                        .put("text", "Fell the hound")))
+                .put("spawns", new JSONArray().put(new JSONObject().put("unit", "PARTY_LORD")
+                        .put("at", new JSONArray().put(new JSONArray().put(15).put(10)))))
+                .put("triggers", new JSONArray()
+                        .put(new JSONObject().put("when", "AT_SECOND").put("seconds", 30).put("spawns", new JSONArray()
+                                .put(new JSONObject().put("unit", "PARTY_HOUND")
+                                        .put("at", new JSONArray().put(new JSONArray().put(25).put(15))))))
+                        .put(new JSONObject().put("when", "OBJECTIVE_DONE").put("objective", 2)
+                                .put("say", new JSONArray().put("The hound is down.")))));
+        Chapter chapter = campaign.chapters().get(0);
+        assertEquals(Objective.By.PLAYERS, chapter.objective().by());
+        assertEquals(List.of(1, 2, 3, 4), java.util.Arrays.stream(chapter.objective().area()).boxed().toList());
+
+        // Won: the lord falls, the second stage waits for its own boss, then the hound falls.
+        GameEngine engine = new GameEngine(campaign.loadMap(chapter), GameRules.defaults().maxNeutrals(0), new Random(2));
+        ChapterRun run = new ChapterRun(chapter, engine, new Random(2));
+        int vesper = join(engine);
+        play(engine, run, 5);
+        fellAll(engine, "PARTY_LORD", vesper);
+        play(engine, run, 1);
+        assertEquals(2, run.step());
+        play(engine, run, 50);
+        assertEquals(ChapterRun.Outcome.PLAYING, run.outcome(), "the first boss's sighting doesn't meet the second stage");
+        assertTrue(run.progress().startsWith("Not yet found"), run.progress());
+        while (engine.getUnits().stream().noneMatch(u -> u.getType().name().equals("PARTY_HOUND"))) play(engine, run, 1);
+        run.takeLines();
+        play(engine, run, 5);
+        assertEquals(ChapterRun.Outcome.PLAYING, run.outcome());
+        fellAll(engine, "PARTY_HOUND", vesper);
+        play(engine, run, 1);
+        assertEquals(ChapterRun.Outcome.WON, run.outcome());
+        assertEquals(List.of("The hound is down."), run.takeLines(), "the last objective's trigger fires in the winning update");
+
+        // Lost: the chapter's 40 seconds run on through the chain.
+        engine = new GameEngine(campaign.loadMap(chapter), GameRules.defaults().maxNeutrals(0), new Random(2));
+        run = new ChapterRun(chapter, engine, new Random(2));
+        vesper = join(engine);
+        play(engine, run, 1);
+        fellAll(engine, "PARTY_LORD", vesper);
+        play(engine, run, 1);
+        assertEquals(2, run.step());
+        while (run.outcome() == ChapterRun.Outcome.PLAYING && run.elapsedSeconds() < 41) play(engine, run, 1);
+        assertEquals(ChapterRun.Outcome.LOST, run.outcome(), "the chapter's own limit still applies");
+        assertEquals(40, run.elapsedSeconds());
+        assertEquals(2, run.step());
     }
 
     // #16
@@ -254,6 +315,12 @@ class ObjectivesTest {
         engine.submit(new Command.Join(id, "Player " + id));
         engine.tick();
         return id;
+    }
+
+    /** Fells every living unit of a type by the player's hand; they fall at the next tick. */
+    private static void fellAll(GameEngine engine, String type, int playerId) {
+        engine.getUnits().stream().filter(u -> u.isAlive() && u.getType().name().equals(type))
+                .forEach(u -> u.takeDamage(10_000, playerId));
     }
 
     private static Unit commander(GameEngine engine, int playerId) {

@@ -123,7 +123,8 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
      * What has to happen for a stage of the chapter to be done: its {@code objective}, then each of its
      * {@code then} in turn (docs/design/allies.md §3). {@code timeLimitSeconds} (0 for none) and the kind's
      * seconds and count are the stage's own, from its start; {@code say} is spoken when it is met and the
-     * chain moves on. {@code area} and {@code by} are read for the kinds and filters that use them.
+     * chain moves on. {@code area} and {@code by} are read and kept here; they take effect in T065g (RESCUE's
+     * area, KILL_COUNT's {@code by PLAYERS}), and until then a kill count counts anyone's kills.
      */
     public record Objective(Kind kind, String text, String unitType, int count, int seconds, int[] area,
                             By by, int timeLimitSeconds, List<String> say) {
