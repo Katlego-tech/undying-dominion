@@ -16,9 +16,13 @@ import java.util.Random;
  * each enemy commander killed, 1 for any other enemy unit), and level scores go to what each team has
  * left, {@link Duel#value} summed over its two players.
  *
- * <p>It also measures {@code healed}: the hp a team's heals restored to the team-mate's units, not the
- * healer's own. In a tick with a {@code CAST} of an ability that heals, the hp gained by the caster's
- * team-mate's units the cast reached (its target, or within its radius of the cast tile) is counted.
+ * <p>It also measures {@code healed} (teams.md §9): the hp a team's heals restored to the team-mate's
+ * units, not the healer's own. In a tick with one or more {@code CAST}s of an ability with a heal
+ * effect, each unit of the caster's team-mate that a cast reached (its target, or within its radius of
+ * the cast tile) counts its hp gained over that tick, <em>once</em>, however many casts reached it.
+ * The gain is net for the tick: a regen tick in it counts, damage taken in it is taken off, and a unit
+ * that lost hp counts nothing. Ticks with no heal cast count nothing, so regen and shields alone are
+ * never {@code healed}. Teams are read from the duel's own player lists, not the engine's sides.
  */
 public final class TeamDuel {
 
@@ -77,6 +81,8 @@ public final class TeamDuel {
                 new DuelBrain(engine, firstA, teamB), new DuelBrain(engine, secondA, teamB),
                 new DuelBrain(engine, firstB, teamA), new DuelBrain(engine, secondB, teamA));
 
+        Map<Integer, Integer> teamOf = Map.of(firstA.getId(), TEAM_A, secondA.getId(), TEAM_A,
+                firstB.getId(), TEAM_B, secondB.getId(), TEAM_B);
         int[] healed = new int[3];
         while (engine.getTick() < LIMIT_TICKS) {
             Map<Integer, Unit> unitsBefore = new HashMap<>();
@@ -87,7 +93,7 @@ public final class TeamDuel {
             }
             for (DuelBrain brain : brains) brain.act();
             engine.tick();
-            countHeals(engine, before, healed);
+            countHeals(engine, before, teamOf, healed);
             watcher.afterTick(engine, unitsBefore, before);
             boolean aOut = out(teamA), bOut = out(teamB);
             if (aOut || bOut) {
@@ -123,11 +129,12 @@ public final class TeamDuel {
     }
 
     /**
-     * Adds this tick's heals that crossed to a team-mate: for each {@code CAST} of a healing ability,
-     * the hp gained by the units of the caster's team-mates that the cast reached.
+     * Adds this tick's heals that crossed to a team-mate: every unit of a caster's team-mate that a
+     * healing cast reached this tick, counted once with its hp gained over the tick.
      */
-    private static void countHeals(GameEngine engine, Map<Integer, Integer> before, int[] healed) {
-        Sides sides = engine.sides();
+    private static void countHeals(GameEngine engine, Map<Integer, Integer> before, Map<Integer, Integer> teamOf,
+                                   int[] healed) {
+        Map<Integer, Integer> reached = new HashMap<>();  // unit id -> the healing team
         for (GameEvent event : engine.getEvents()) {
             if (event.kind() != GameEvent.Kind.CAST) continue;
             Unit caster = engine.getUnit(event.a());
@@ -136,18 +143,22 @@ public final class TeamDuel {
             if (player == null) continue;
             Ability ability = player.commander().ability(event.ability());
             if (ability == null || ability.effects().stream().noneMatch(e -> e instanceof Effect.Heal)) continue;
-            int team = sides.teamOf(player.getId());
+            int team = teamOf.getOrDefault(player.getId(), 0);
+            if (team == 0) continue;
             Position tile = new Position(event.x2(), event.y2());
             for (Unit unit : engine.getUnits()) {
-                Integer was = before.get(unit.getId());
-                if (was == null || !unit.isAlive() || unit.getHp() <= was) continue;
                 int owner = unit.getOwnerId();
-                if (owner == player.getId() || team == 0 || sides.teamOf(owner) != team) continue;
-                boolean reached = unit.getId() == event.b()
+                if (owner == player.getId() || teamOf.getOrDefault(owner, 0) != team) continue;
+                boolean hit = unit.getId() == event.b()
                         || event.b() == 0 && unit.getPosition().distanceTo(tile) <= event.radius();
-                if (reached) healed[team] += unit.getHp() - was;
+                if (hit) reached.put(unit.getId(), team);
             }
         }
+        reached.forEach((id, team) -> {
+            Unit unit = engine.getUnit(id);
+            Integer was = before.get(id);
+            if (unit != null && was != null && unit.isAlive() && unit.getHp() > was) healed[team] += unit.getHp() - was;
+        });
     }
 
     /** A tile 3 to 7 in from the west or east edge, anywhere down the map but its last 3 rows. */

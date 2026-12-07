@@ -22,7 +22,12 @@ class TeamBalanceDuelTest {
 
     private final Roster roster = Roster.builtIn();
 
-    /** Four fixed 2v2s × 3 seeds: each finishes inside 5 game-minutes, and no hp is ever lost to a team-mate. */
+    /**
+     * Four fixed 2v2s × 3 seeds: each finishes inside 5 game-minutes (a team is put out before the
+     * clock), and no hp is ever lost to a team-mate. Who is a team-mate comes from the duel's own
+     * line-up (players A1, A2 against B1, B2), not from the engine's sides, so a harness that forgot to
+     * put the players on teams fails here.
+     */
     @Test
     void itRunsAndNoHpIsLostToATeamMate() {
         List<List<String>> duels = List.of(
@@ -36,7 +41,7 @@ class TeamBalanceDuelTest {
                 String label = ids + " seed " + seed;
                 TeamDuel.Result result = fight(ids, seed, (engine, units, hp) -> checkNoFriendlyHarm(engine, units, hp, label, friendlyHarm));
                 System.out.println("  " + label + ": " + result);
-                assertTrue(result.ticks() <= TeamDuel.LIMIT_TICKS, label + " ran past 5 game-minutes: " + result);
+                assertTrue(result.ended(), label + " didn't finish inside 5 game-minutes: " + result);
             }
         }
         assertEquals(List.of(), friendlyHarm, "hp lost to a team-mate");
@@ -79,16 +84,16 @@ class TeamBalanceDuelTest {
     }
 
     /**
-     * Every {@code ATTACK} this tick has a hostile attacker and target, and every unit that lost hp
-     * this tick was last hit by a hostile owner (a unit that crumbles with its commander has no hitter).
+     * Every {@code ATTACK} this tick has an attacker and target on different teams, and every unit that
+     * lost hp this tick was last hit by the other team (a unit that crumbles with its commander has no
+     * hitter). A side is the team letter of the owning player's name in the line-up: A or B.
      */
     private static void checkNoFriendlyHarm(GameEngine engine, Map<Integer, Unit> units, Map<Integer, Integer> before,
                                             String label, List<String> harm) {
-        Sides sides = engine.sides();
         for (GameEvent event : engine.getEvents()) {
             if (event.kind() != GameEvent.Kind.ATTACK) continue;
             Unit attacker = units.get(event.a()), target = units.get(event.b());
-            if (attacker != null && target != null && !attacker.isHostileTo(target, sides)) {
+            if (attacker != null && target != null && side(engine, attacker.allegiance()) == side(engine, target.allegiance())) {
                 harm.add(label + " tick " + engine.getTick() + ": " + attacker.getType() + " struck " + target.getType());
             }
         }
@@ -96,10 +101,17 @@ class TeamBalanceDuelTest {
             Integer was = before.get(unit.getId());
             if (was == null || unit.getHp() >= was) continue;
             int by = unit.getLastHitByOwner();
-            if (by != Unit.NEUTRAL && sides.friendly(by, unit.allegiance())) {
+            if (by != Unit.NEUTRAL && side(engine, by) == side(engine, unit.allegiance())) {
                 harm.add(label + " tick " + engine.getTick() + ": " + unit.getType() + " of " + unit.getOwnerId()
                         + " lost " + (was - unit.getHp()) + " hp to owner " + by);
             }
         }
+    }
+
+    /** The owner's team in the line-up, 'A' or 'B', from its player name (A1, A2, B1, B2). */
+    private static char side(GameEngine engine, int ownerId) {
+        Player player = engine.getPlayer(ownerId);
+        if (player == null) throw new AssertionError("owner " + ownerId + " isn't one of the four players");
+        return player.getName().charAt(0);
     }
 }
