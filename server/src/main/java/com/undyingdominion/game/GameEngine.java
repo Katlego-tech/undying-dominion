@@ -98,7 +98,7 @@ public class GameEngine {
      */
     private final Set<String> immunityTold = new HashSet<>();
 
-    /** No tile costs more to route over than its terrain (structures-and-flight.md §6: the extra cost is 0). */
+    /** No tile costs more to route over than its terrain: a dash, which breaks no structure. */
     private static final ToIntFunction<Position> NO_EXTRA_COST = p -> 0;
 
     private record Scheduled(int unitId, Status status, int magnitude, int ticks, long atTick, int sourceUnitId) {}
@@ -1469,13 +1469,20 @@ public class GameEngine {
         boolean goalMoved = !goal.equals(unit.getPathGoal());
         boolean due = tick - unit.getPathComputedTick() >= 3;
         if (unit.path().isEmpty() ? (goalMoved || due) : (goalMoved && due)) {
-            unit.setPath(pathfinder.findPath(unit.getPosition(), goal, ownTrap, type.movement, NO_EXTRA_COST, wallsFor(type)), goal, tick);
+            unit.setPath(pathfinder.findPath(unit.getPosition(), goal, ownTrap, type.movement, breach(unit), closedTo(unit)), goal, tick);
         }
         Position next = unit.path().peekFirst();
         if (next == null) return false;
 
+        // The way runs through a structure it breaks: it strikes that instead of moving, and keeps its order.
+        Unit standing = structures.get(next);
+        if (standing != null && breaks(unit, next)) {
+            unit.resetBlocked();
+            engage(unit, standing, false);
+            return true;
+        }
         Unit blocker = layer.get(next);
-        if (blocker == null && layer != air) blocker = structures.get(next);
+        if (blocker == null && standing != null && !passes(unit, next)) blocker = standing;
         if (blocker != null && blocker != unit) {
             unit.incrementBlocked();
             if (unit.getBlockedTicks() < 3) return true;
@@ -1484,7 +1491,7 @@ public class GameEngine {
             List<Position> detour = pathfinder.findPath(unit.getPosition(), goal, p -> {
                 Unit other = layer.get(p);
                 return (other != null && other != unit) || ownTrap.test(p);
-            }, type.movement, NO_EXTRA_COST, wallsFor(type));
+            }, type.movement, breach(unit), closedTo(unit));
             unit.setPath(detour, goal, tick);
             return !detour.isEmpty() || chasing;
         }
@@ -1627,18 +1634,40 @@ public class GameEngine {
         reveals.add(reveal);
     }
 
-    /** A route for a dash, around other units in its layer. */
+    /** A route for a dash, around other units in its layer and, for a walker, round every structure: a dash breaks nothing and stops at a gate. */
     List<Position> pathFor(Unit unit, Position goal) {
         Map<Position, Unit> layer = layerOf(unit.getType());
         return pathfinder.findPath(unit.getPosition(), goal, p -> {
             Unit other = layer.get(p);
             return other != null && other != unit;
-        }, unit.getType().movement, NO_EXTRA_COST, wallsFor(unit.getType()));
+        }, unit.getType().movement, NO_EXTRA_COST, layer == occupancy ? structures::containsKey : p -> false);
     }
 
-    /** The tiles closed to a type's routes as walls are: every standing structure, for a walker; none for a flyer. */
-    private Predicate<Position> wallsFor(UnitType type) {
-        return layerOf(type) == occupancy ? structures::containsKey : p -> false;
+    /**
+     * Whether the unit may walk through the structure tile (structures-and-flight.md §3): a flyer passes
+     * both kinds, a unit friendly to it passes a GATE, and nothing else passes. A tile with no structure passes.
+     */
+    private boolean passes(Unit unit, Position p) {
+        Unit s = structures.get(p);
+        if (s == null || flies(unit.getType())) return true;
+        return s.getType().structure == UnitType.Structure.GATE && !unit.isHostileTo(s, sides);
+    }
+
+    /** Whether the unit breaks its way through the structure tile: it's hostile, the unit can strike, and it walks. */
+    private boolean breaks(Unit unit, Position p) {
+        Unit s = structures.get(p);
+        return s != null && unit.isHostileTo(s, sides) && unit.getType().canAttack() && !flies(unit.getType());
+    }
+
+    /** A route's extra cost: {@link GameRules#breachCost()} on each tile the unit breaks, else none. */
+    private ToIntFunction<Position> breach(Unit unit) {
+        int cost = rules.breachCost();
+        return p -> breaks(unit, p) ? cost : 0;
+    }
+
+    /** The tiles closed to the unit's route as walls are: a structure it neither passes nor breaks. */
+    private Predicate<Position> closedTo(Unit unit) {
+        return p -> structures.containsKey(p) && !passes(unit, p) && !breaks(unit, p);
     }
 
     /** A unit an ability places for no energy: in the legion, and crumbling after {@code ticks} if that's not 0. */

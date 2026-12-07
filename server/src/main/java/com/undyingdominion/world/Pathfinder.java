@@ -48,7 +48,7 @@ public class Pathfinder {
 
     /**
      * As {@link #findPath(Position, Position, Predicate)}, for a movement kind, with an extra
-     * cost added for stepping onto each tile (0 = none, never negative).
+     * cost added for stepping onto each tile (0 = none, never negative); a diagonal never cuts the corner of a tile that costs extra.
      */
     public List<Position> findPath(Position start, Position goal, Predicate<Position> occupied,
                                    Movement movement, ToIntFunction<Position> extraCost) {
@@ -57,7 +57,8 @@ public class Pathfinder {
 
     /**
      * As above, with tiles {@code walls} closes as a wall is closed: never stepped on, the goal included,
-     * and never cut past at a corner (a standing structure, for a walker).
+     * and never cut past at a corner (a standing structure, for a walker). A tile with an extra cost is
+     * gone through, never cut past at a corner either (a structure the walker breaks).
      */
     public List<Position> findPath(Position start, Position goal, Predicate<Position> occupied,
                                    Movement movement, ToIntFunction<Position> extraCost, Predicate<Position> walls) {
@@ -102,8 +103,8 @@ public class Pathfinder {
                 if (!passable(next, goal, occupied, movement) || walls.test(next)) continue;
                 if (movement != Movement.FLIES && step[0] != 0 && step[1] != 0
                         && (!stands(here.x() + step[0], here.y(), movement) || !stands(here.x(), here.y() + step[1], movement)
-                            || walls.test(new Position(here.x() + step[0], here.y()))
-                            || walls.test(new Position(here.x(), here.y() + step[1])))) {
+                            || standsInTheWay(new Position(here.x() + step[0], here.y()), walls, extraCost)
+                            || standsInTheWay(new Position(here.x(), here.y() + step[1]), walls, extraCost))) {
                     continue;
                 }
                 int nextIdx = index(next);
@@ -128,6 +129,11 @@ public class Pathfinder {
             path.addFirst(position(idx));
         }
         return new ArrayList<>(path);
+    }
+
+    /** A tile a diagonal step may not cut the corner of: one {@code walls} closes, or one that costs extra to go through. */
+    private static boolean standsInTheWay(Position p, Predicate<Position> walls, ToIntFunction<Position> extraCost) {
+        return walls.test(p) || extraCost.applyAsInt(p) > 0;
     }
 
     private boolean passable(Position p, Position goal, Predicate<Position> occupied, Movement movement) {
