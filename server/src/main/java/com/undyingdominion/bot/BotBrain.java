@@ -101,10 +101,11 @@ public final class BotBrain {
         JSONArray units = state.getJSONArray("units");
         JSONObject necromancer = unit(units, you.getInt("necromancerId"));
         if (necromancer == null) return commands;
+        Set<Integer> friends = friends(state);
         int soul = you.getInt("soul");
         boolean room = you.getInt("legion") < you.getInt("legionCap");
 
-        JSONObject cast = basicCast(you, units, necromancer, soul);
+        JSONObject cast = basicCast(you, units, necromancer, soul, friends);
         if (cast != null) {
             commands.add(cast);
             soul -= basic.getInt("cost");
@@ -121,13 +122,13 @@ public final class BotBrain {
         long tick = state.getLong("tick");
         if (tick - lastOrderTick >= ORDER_EVERY) {
             lastOrderTick = tick;
-            commands.addAll(orders(units, necromancer));
+            commands.addAll(orders(units, necromancer, friends));
         }
         return commands;
     }
 
     /** The basic ability at the nearest enemy within its range, when it's ready and affordable. */
-    private JSONObject basicCast(JSONObject you, JSONArray units, JSONObject necromancer, int soul) {
+    private JSONObject basicCast(JSONObject you, JSONArray units, JSONObject necromancer, int soul, Set<Integer> friends) {
         if (basic == null || soul < basic.getInt("cost")) return null;
         JSONObject cooldowns = you.optJSONObject("cooldowns");
         if (cooldowns != null && cooldowns.optDouble(basic.getString("id"), 0) > 0) return null;
@@ -135,7 +136,7 @@ public final class BotBrain {
         JSONObject nearest = null;
         for (int i = 0; i < units.length(); i++) {
             JSONObject unit = units.getJSONObject(i);
-            if (unit.getInt("owner") == playerId || distance(unit, necromancer) > range) continue;
+            if (friends.contains(unit.getInt("owner")) || distance(unit, necromancer) > range) continue;
             if (nearest == null || distance(unit, necromancer) < distance(nearest, necromancer)) nearest = unit;
         }
         return nearest == null ? null : new JSONObject().put("command", "cast").put("ability", basic.getString("id"))
@@ -161,7 +162,7 @@ public final class BotBrain {
         return best;
     }
 
-    private List<JSONObject> orders(JSONArray units, JSONObject necromancer) {
+    private List<JSONObject> orders(JSONArray units, JSONObject necromancer, Set<Integer> friends) {
         List<JSONObject> orders = new ArrayList<>();
         List<Integer> legion = new ArrayList<>();
         JSONObject enemyNecromancer = null;
@@ -172,6 +173,7 @@ public final class BotBrain {
                 if (unit.getInt("id") != necromancer.getInt("id")) legion.add(unit.getInt("id"));
                 continue;
             }
+            if (friends.contains(unit.getInt("owner"))) continue;
             int distance = distance(unit, necromancer);
             if (commanderTypes.contains(unit.getString("type"))) {
                 if (enemyNecromancer == null || distance < distance(enemyNecromancer, necromancer)) enemyNecromancer = unit;
@@ -202,6 +204,29 @@ public final class BotBrain {
         orders.add(move(List.of(necromancer.getInt("id")), goal[0], goal[1], false));
         if (!legion.isEmpty()) orders.add(move(legion, necromancer.getInt("x"), necromancer.getInt("y"), true));
         return orders;
+    }
+
+    /**
+     * This bot and, in a team match, its team-mates: the players {@code state.match.standings} puts on its
+     * team (docs/design/teams.md §7). Team 0 is no team, so without teams it's the bot alone.
+     */
+    private Set<Integer> friends(JSONObject state) {
+        Set<Integer> friends = new HashSet<>();
+        friends.add(playerId);
+        JSONObject match = state.optJSONObject("match");
+        JSONArray standings = match == null ? null : match.optJSONArray("standings");
+        if (standings == null) return friends;
+        int team = 0;
+        for (int i = 0; i < standings.length(); i++) {
+            JSONObject standing = standings.getJSONObject(i);
+            if (standing.getInt("id") == playerId) team = standing.optInt("team", 0);
+        }
+        if (team == 0) return friends;
+        for (int i = 0; i < standings.length(); i++) {
+            JSONObject standing = standings.getJSONObject(i);
+            if (standing.optInt("team", 0) == team) friends.add(standing.getInt("id"));
+        }
+        return friends;
     }
 
     /** The four corners, inset, clockwise from the top left. */

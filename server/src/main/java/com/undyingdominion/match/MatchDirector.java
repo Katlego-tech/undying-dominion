@@ -250,16 +250,38 @@ public final class MatchDirector {
         for (MatchResult result : recent.reversed()) {
             if (!text.isEmpty()) text.append('\n');
             text.append(when.format(result.playedAt())).append(" · ").append(result.map()).append(" · ")
-                    .append(result.seconds() / 60).append(':').append(String.format("%02d", result.seconds() % 60))
-                    .append(" · ").append(result.winner() == null ? "drawn" : result.winner() + " won");
-            for (Standing s : result.standings()) {
-                text.append("\n    ").append(s.name()).append(" · ").append(s.score())
+                    .append(result.seconds() / 60).append(':').append(String.format("%02d", result.seconds() % 60));
+            // A team match says its team size after the length, and each standing its team (teams.md §6).
+            boolean teams = result.teamSize() >= 2;
+            if (teams) text.append(" · teams of ").append(result.teamSize());
+            text.append(" · ").append(result.winner() == null ? "drawn" : result.winner() + " won");
+            for (Standing s : teams ? byTeam(result.standings()) : result.standings()) {
+                text.append("\n    ").append(s.name());
+                if (teams && s.team() >= 1 && s.team() <= Team.ALL.size()) text.append(" · ").append(Team.of(s.team()).name());
+                text.append(" · ").append(s.score())
                         .append(" · ").append(count(s.kills(), "kill"))
                         .append(" · ").append(count(s.commanderKills(), "commander"))
                         .append(" · ").append(s.in() ? "in" : "out");
             }
         }
         return text.toString();
+    }
+
+    /**
+     * A team match's standings grouped by team: the teams in the order the state lists them (score, then
+     * those with a member in, then number), each team's members in standings order.
+     */
+    static List<Standing> byTeam(List<Standing> standings) {
+        Map<Integer, Integer> scores = new HashMap<>();
+        Set<Integer> in = new HashSet<>();
+        for (Standing s : standings) {
+            scores.merge(s.team(), s.score(), Integer::sum);
+            if (s.in()) in.add(s.team());
+        }
+        Comparator<Standing> teamOrder = Comparator.comparingInt((Standing s) -> scores.get(s.team())).reversed()
+                .thenComparing(s -> !in.contains(s.team()))
+                .thenComparingInt(Standing::team);
+        return standings.stream().sorted(teamOrder.thenComparing(STANDINGS_ORDER)).toList();
     }
 
     private static String count(int n, String what) {
@@ -271,7 +293,10 @@ public final class MatchDirector {
         return out.contains(playerId);
     }
 
-    /** {@code Match · {phase} · {m:ss} · {leader} {score}}, for the dashboard. Safe from any thread. */
+    /**
+     * {@code Match · {phase} · {m:ss} · {leader} {score}}, for the dashboard; with teams the leader is the
+     * leading team, {@code Team Dusk 12}. Safe from any thread.
+     */
     public String headline() {
         return headline;
     }
@@ -867,7 +892,13 @@ public final class MatchDirector {
         StringBuilder line = new StringBuilder("Match · ").append(label(phase))
                 .append(" · ").append(clock / 60).append(':').append(String.format("%02d", clock % 60));
         List<Line> lines = lines();
-        if (!lines.isEmpty()) {
+        if (rules.teams()) {
+            // The leading team among those with players: none until someone is seated, as without teams.
+            Set<Integer> playing = new HashSet<>();
+            for (Line seated : lines) playing.add(seated.standing().team());
+            teamLines(lines).stream().filter(t -> playing.contains(t.team().number())).findFirst().ifPresent(leader ->
+                    line.append(" · Team ").append(leader.team().name()).append(' ').append(leader.score()));
+        } else if (!lines.isEmpty()) {
             Standing leader = lines.getFirst().standing();
             line.append(" · ").append(leader.name()).append(' ').append(leader.score());
         }

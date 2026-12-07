@@ -236,8 +236,9 @@ public class Dashboard {
     }
 
     /**
-     * A match's one-line summary, {@code Match · running · 4:12 · Vesper 7}, shown in the header where
-     * a campaign shows its chapter; null where no match is run.
+     * A match's one-line summary, {@code Match · running · 4:12 · Vesper 7} (with teams, the leading team:
+     * {@code Match · running · 4:12 · Team Dusk 12}), shown in the header where a campaign shows its chapter;
+     * null where no match is run.
      */
     public void setHeadline(String headline) {
         this.headline = headline;
