@@ -290,6 +290,22 @@ class ChapterRunTest {
                 "campaign.json: creature BAD_MOTE: FIRE is both immune and resisted");
     }
 
+    @Test
+    void aStructureThatOmitsDamageLoadsStrikingNothing(@org.junit.jupiter.api.io.TempDir Path dir) throws Exception {
+        for (String kind : List.of("GATE", "BARRIER")) {
+            Path folder = dir.resolve(kind);
+            Files.createDirectories(folder.resolve("maps"));
+            Files.copy(folder().resolve("maps/yard.properties"), folder.resolve("maps/yard.properties"));
+            Files.writeString(folder.resolve("campaign.json"), """
+                    {"title": "Quiet", "creatures": {"QUIET_%s": {"label": "Quiet Wall", "hp": 10, "structure": "%s"}},
+                     "chapters": [{"id": "x", "title": "X", "map": "maps/yard.properties",
+                      "start": {"area": [1, 1, 2, 2]}, "objective": {"kind": "SURVIVE", "seconds": 5, "text": "t"}}]}
+                    """.formatted(kind, kind));
+            Campaign.load(folder);
+            assertEquals(0, UnitType.valueOf("QUIET_" + kind).damage, kind + " with no damage strikes for 0");
+        }
+    }
+
     private static void assertRefusedCreature(Path dir, String fields, String message) throws Exception {
         Files.createDirectories(dir.resolve("maps"));
         Files.copy(folder().resolve("maps/yard.properties"), dir.resolve("maps/yard.properties"),
@@ -741,7 +757,7 @@ class ChapterRunTest {
                 "campaign.json: creature BAD_MOTE: unknown structure TOWER");
         assertRefusedCreature(dir, "\"damage\": 4, \"structure\": \"GATE\"",
                 "campaign.json: creature BAD_MOTE: a structure doesn't strike");
-        assertRefusedCreature(dir, "\"structure\": \"BARRIER\"",
+        assertRefusedCreature(dir, "\"damage\": 1, \"structure\": \"BARRIER\"",
                 "campaign.json: creature BAD_MOTE: a structure doesn't strike");
         assertRefusedCreature(dir, "\"blocksSight\": false",
                 "campaign.json: creature BAD_MOTE: blocksSight is for structures");

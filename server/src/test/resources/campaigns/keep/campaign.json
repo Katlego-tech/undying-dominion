@@ -16,9 +16,9 @@
                       {"id": "beam", "label": "Beam", "target": "LINE", "cooldown": 8, "range": 20,
                        "effects": [{"kind": "damage", "amount": 50}]}
                     ]},
-    "KEEP_GATE":    {"label": "Keep Gate", "hp": 400, "damage": 0, "structure": "GATE"},
-    "KEEP_BRAMBLE": {"label": "Keep Bramble", "hp": 300, "damage": 0, "structure": "BARRIER", "blocksSight": false},
-    "KEEP_WARD_GATE": {"label": "Ward Gate", "hp": 400, "damage": 0, "aggro": 6, "structure": "GATE",
+    "KEEP_GATE":    {"label": "Keep Gate", "hp": 400, "structure": "GATE"},
+    "KEEP_BRAMBLE": {"label": "Keep Bramble", "hp": 300, "structure": "BARRIER", "blocksSight": false},
+    "KEEP_WARD_GATE": {"label": "Ward Gate", "hp": 400, "aggro": 6, "structure": "GATE",
                        "skills": [
                          {"id": "ward-pulse", "label": "Ward Pulse", "target": "AROUND_SELF", "cooldown": 2, "radius": 3,
                           "affects": "ENEMIES", "effects": [{"kind": "damage", "amount": 40}]}

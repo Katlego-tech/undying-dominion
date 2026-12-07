@@ -78,6 +78,8 @@ public final class GameRules {
     private int guardTicks = 50;
     /** Guard duty against an attacker ends once it is this far from the commander. */
     private int guardLeash = 10;
+    /** How many tiles longer a way round may be before a unit breaks through a hostile structure instead. */
+    private int breachCost = 10;
 
     public static GameRules defaults() {
         return new GameRules();
@@ -120,6 +122,7 @@ public final class GameRules {
     public int guardRange()                { return guardRange; }
     public int guardTicks()                { return guardTicks; }
     public int guardLeash()                { return guardLeash; }
+    public int breachCost()                { return breachCost; }
 
     public GameRules startingSoul(int value)       { startingSoul = value; return this; }
     public GameRules soulRegenPerSecond(int value) { soulRegenPerSecond = value; return this; }
@@ -145,4 +148,5 @@ public final class GameRules {
     public GameRules guardRange(int value)         { guardRange = value; return this; }
     public GameRules guardTicks(int value)         { guardTicks = value; return this; }
     public GameRules guardLeash(int value)         { guardLeash = value; return this; }
+    public GameRules breachCost(int value)         { breachCost = value; return this; }
 }
