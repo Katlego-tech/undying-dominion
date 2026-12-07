@@ -100,6 +100,7 @@ final class CreatureMind {
         Unit preferred = null, targeted = null, nearest = null;
         for (Unit other : engine.getUnits()) {
             if (!reachable(unit, other, range) || !unit.isHostileTo(other, engine.sides())) continue;
+            if (!abilities.reaches(skill.ability(), unit, other)) continue;  // a blow at range 1: the melee rule
             if (commandersOnly && !other.getType().isCommander()) continue;
             if (prefers && skill.prefers(other.getType()) && nearer(unit, other, preferred)) preferred = other;
             if (current != null && other.getId() == current) targeted = other;
@@ -166,6 +167,6 @@ final class CreatureMind {
         Position from = unit.getPosition(), to = other.getPosition();
         int distance = from.distanceTo(to);
         if (distance > range || !engine.senses(unit, other)) return false;
-        return distance <= 1 || engine.getMap().hasLineOfSight(from, to);
+        return distance <= 1 || engine.lineOfSight(unit, other);
     }
 }

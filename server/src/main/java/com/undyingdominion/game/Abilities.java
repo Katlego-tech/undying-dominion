@@ -92,11 +92,14 @@ final class Abilities {
                     } + ".");
                     return;
                 }
+                if (!reaches(ability, caster, target)) {
+                    player.notice(label + " can't reach the " + target.getType().label + ".");
+                    return;
+                }
                 tile = target.getPosition();
                 if (!inRange(player, ability, caster, tile)) return;
                 boolean inSight = engine.sightOf(player).shows(target)
-                        && (caster.getPosition().distanceTo(tile) <= 1
-                            || engine.getMap().hasLineOfSight(caster.getPosition(), tile));
+                        && (caster.getPosition().distanceTo(tile) <= 1 || engine.lineOfSight(caster, target));
                 if (!inSight) {
                     player.notice("You can't see that target.");
                     return;
@@ -139,9 +142,10 @@ final class Abilities {
             }
             case ENEMY, ENEMY_COMMANDER, ALLY -> {
                 if (target == null || !target.isAlive() || !fits(ability.target(), caster, target)) return false;
+                if (!reaches(ability, caster, target)) return false;
                 tile = target.getPosition();
                 if (from.distanceTo(tile) > ability.range() || !engine.senses(caster, target)) return false;
-                if (from.distanceTo(tile) > 1 && !engine.getMap().hasLineOfSight(from, tile)) return false;
+                if (from.distanceTo(tile) > 1 && !engine.lineOfSight(caster, target)) return false;
             }
             case CORPSE, SELECTION -> {
                 return false;
@@ -165,6 +169,16 @@ final class Abilities {
             case ENEMY_COMMANDER -> caster.isHostileTo(target, sides) && target.getType().isCommander();
             default -> false;
         };
+    }
+
+    /**
+     * The melee rule for a single-target strike (structures-and-flight.md §3): an ability on an enemy with
+     * range 1 or less is a blow, and reaches only what the caster could strike. Areas reach every elevation.
+     */
+    boolean reaches(Ability ability, Unit caster, Unit target) {
+        boolean blow = ability.range() <= 1
+                && (ability.target() == Ability.Target.ENEMY || ability.target() == Ability.Target.ENEMY_COMMANDER);
+        return !blow || engine.canReach(caster, target);
     }
 
     private static boolean inRange(Player player, Ability ability, Unit caster, Position tile) {
@@ -248,9 +262,11 @@ final class Abilities {
             Ability.Affects affects = effect.affects() != null ? effect.affects() : ability.affects();
             List<Unit> out = new ArrayList<>();
             if (ability.target() == Ability.Target.LINE && (affects == Ability.Affects.TARGET || affects == Ability.Affects.ENEMIES)) {
+                // A beam is a blast, not a blow: it reaches the ground and the air alike.
                 for (Position p : ray(caster.getPosition(), centre, ability.range())) {
-                    Unit u = engine.unitAt(p);
-                    if (u != null && u.isAlive() && caster.isHostileTo(u, engine.sides())) out.add(u);
+                    for (Unit u : engine.unitsAt(p)) {
+                        if (u.isAlive() && caster.isHostileTo(u, engine.sides())) out.add(u);
+                    }
                 }
                 return out;
             }

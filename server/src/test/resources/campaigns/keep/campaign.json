@@ -3,7 +3,19 @@
   "creatures": {
     "SKY_WATCHER": {"label": "Sky Watcher", "level": 28, "hp": 200, "damage": 18, "range": 8, "aggro": 4,
                     "vision": 9, "moveCooldown": 4, "movement": "FLIES", "look": "DEMON"},
-    "KEEP_HOUND":  {"label": "Keep Hound", "level": 20, "hp": 80, "damage": 9, "aggro": 4, "look": "BEAST"}
+    "KEEP_HOUND":  {"label": "Keep Hound", "level": 20, "hp": 80, "damage": 9, "aggro": 4, "look": "BEAST"},
+    "KEEP_BRAWLER": {"label": "Keep Brawler", "level": 20, "hp": 2000, "damage": 9, "aggro": 4, "stationary": true,
+                     "look": "BEAST",
+                     "skills": [
+                       {"id": "maul", "label": "Maul", "target": "ENEMY", "cooldown": 3, "range": 1,
+                        "effects": [{"kind": "damage", "amount": 30}]}
+                     ]},
+    "KEEP_BEACON": {"label": "Keep Beacon", "level": 20, "hp": 2000, "damage": 0, "aggro": 20, "vision": 20,
+                    "stationary": true, "look": "DEMON",
+                    "skills": [
+                      {"id": "beam", "label": "Beam", "target": "LINE", "cooldown": 8, "range": 20,
+                       "effects": [{"kind": "damage", "amount": 50}]}
+                    ]}
   },
   "chapters": [
     {

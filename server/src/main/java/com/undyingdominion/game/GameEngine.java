@@ -1,6 +1,7 @@
 package com.undyingdominion.game;
 
 import com.undyingdominion.game.Unit.Order;
+import com.undyingdominion.world.Cover;
 import com.undyingdominion.world.Elevation;
 import com.undyingdominion.world.GameMap;
 import com.undyingdominion.world.Movement;
@@ -61,6 +62,8 @@ public class GameEngine {
      * ground unit nor a ground unit a flyer. Empty in a world with no flyer, which then plays as before.
      */
     private final Map<Position, Unit> air = new HashMap<>();
+    /** Tiles whose ground sight a standing structure blocks: never saved, rebuilt from the structures (§3). */
+    private final Cover cover;
     private final Map<Integer, Corpse> corpses = new LinkedHashMap<>();
     /** Guard duty, by guard unit id (docs/design/bodyguards.md §3). Not saved: a resumed world starts with none. */
     private final Map<Integer, Guard> guards = new LinkedHashMap<>();
@@ -100,6 +103,7 @@ public class GameEngine {
         this.rules = rules;
         this.random = random;
         this.pathfinder = new Pathfinder(map);
+        this.cover = new Cover(map.getWidth(), map.getHeight());
     }
 
     /** Reserves an id for a player who is about to join. Safe from any thread. */
@@ -325,17 +329,28 @@ public class GameEngine {
         }
     }
 
+    /**
+     * An attack order. A melee unit that can't reach the target (another elevation) gets no order and keeps
+     * what it was doing; the player is told once (structures-and-flight.md §6 Messages).
+     */
     private void attack(Player player, Command.Attack attack) {
         Unit target = units.get(attack.targetId());
         if (target == null || !target.isAlive()) return;
+        boolean outOfReach = false;
         for (Unit unit : commandable(player, attack.unitIds())) {
+            boolean strikes = unit.isHostileTo(target, sides) && unit.getType().canAttack();
+            if (strikes && !canReach(unit, target)) {
+                outOfReach = true;
+                continue;
+            }
             guards.remove(unit.getId());
-            if (unit.isHostileTo(target, sides) && unit.getType().canAttack()) {
+            if (strikes) {
                 unit.orderAttack(target.getId());
             } else {
                 unit.orderMove(target.getPosition(), false);
             }
         }
+        if (outOfReach) player.notice("Your melee units can't reach the " + target.getType().label + ".");
     }
 
     private void raise(Player player, int corpseId) {
@@ -879,7 +894,8 @@ public class GameEngine {
 
     /** What a player can see this tick, stealth and reveals included, shared with their team-mates. */
     public Visibility sightOf(Player player) {
-        return Visibility.of(map, units.values(), player.getId(), sides, this::seesStealthRadius, reveals);
+        return Visibility.of(map, units.values(), player.getId(),
+                new Visibility.Sight(sides, this::seesStealthRadius, reveals, cover));
     }
 
     /** How far an owner's commander sees through stealth: its SEES_STEALTH passive's radius, else 0. */
@@ -1205,8 +1221,8 @@ public class GameEngine {
         }
         Position foe = attacker.getPosition();
         int distance = unit.getPosition().distanceTo(foe);
-        boolean inRange = distance <= unit.getType().range
-                && (distance <= 1 || map.hasLineOfSight(unit.getPosition(), foe));
+        boolean inRange = distance <= unit.getType().range && canReach(unit, attacker)
+                && (distance <= 1 || lineOfSight(unit, attacker));
         if (inRange && tick >= unit.getAttackReadyTick()) {
             unit.clearPath();
             strike(unit, attacker);
@@ -1302,7 +1318,7 @@ public class GameEngine {
             int distance = unit.getPosition().distanceTo(other.getPosition());
             if (distance > aggro || distance >= bestDistance) continue;
             if (post != null && post.distanceTo(other.getPosition()) > aggro) continue;
-            if (!map.hasLineOfSight(unit.getPosition(), other.getPosition())) continue;
+            if (!canReach(unit, other) || !lineOfSight(unit, other)) continue;
             if (!senses(unit, other)) continue;
             best = other;
             bestDistance = distance;
@@ -1313,8 +1329,8 @@ public class GameEngine {
 
     private void engage(Unit unit, Unit target, boolean chase) {
         int distance = unit.getPosition().distanceTo(target.getPosition());
-        boolean inRange = distance <= unit.getType().range
-                && (distance <= 1 || map.hasLineOfSight(unit.getPosition(), target.getPosition()));
+        boolean inRange = distance <= unit.getType().range && canReach(unit, target)
+                && (distance <= 1 || lineOfSight(unit, target));
         if (inRange) {
             unit.clearPath();
             if (tick >= unit.getAttackReadyTick()) strike(unit, target);
@@ -1325,7 +1341,8 @@ public class GameEngine {
 
     /**
      * One blow, of the attacker type's element. EMPOWERED changes it once, and striking ends stealth.
-     * Splash, and CLEAVING within a tile, hit the enemies around the target for half, of the same element.
+     * Splash, and CLEAVING within a tile, hit the enemies around the target for half, of the same element:
+     * those the attacker could reach (the melee rule).
      */
     private void strike(Unit attacker, Unit target) {
         UnitType type = attacker.getType();
@@ -1344,7 +1361,7 @@ public class GameEngine {
         int around = Math.max(type.splashRadius, attacker.has(Status.CLEAVING) ? 1 : 0);
         if (around > 0) {
             for (Unit other : units.values()) {
-                if (other == target || !other.isAlive() || !attacker.isHostileTo(other, sides)) continue;
+                if (other == target || !other.isAlive() || !attacker.isHostileTo(other, sides) || !canReach(attacker, other)) continue;
                 if (other.getPosition().distanceTo(target.getPosition()) <= around) {
                     other.takeDamage(damage / 2, element, side);
                     callGuards(other, attacker);
@@ -1356,7 +1373,7 @@ public class GameEngine {
 
     private boolean inVision(Unit unit, Unit other) {
         return unit.getPosition().distanceTo(other.getPosition()) <= unit.getType().visionRange
-                && map.hasLineOfSight(unit.getPosition(), other.getPosition());
+                && lineOfSight(unit, other);
     }
 
     private void followOrder(Unit unit) {
@@ -1486,6 +1503,23 @@ public class GameEngine {
         return Elevation.of(unit.getType().movement, map.terrainAt(unit.getPosition()));
     }
 
+    /**
+     * The melee rule (structures-and-flight.md §3): a melee unit reaches only a target at its own
+     * elevation, unless it flies; a ranged unit reaches every elevation, subject to line of sight.
+     */
+    boolean canReach(Unit attacker, Unit target) {
+        if (!attacker.getType().isMelee()) return true;
+        Elevation from = elevation(attacker);
+        return from == Elevation.AIR || from == elevation(target);
+    }
+
+    /** Line of sight between two units, at the higher of their elevations, through the world's cover. */
+    boolean lineOfSight(Unit a, Unit b) {
+        Elevation ea = elevation(a), eb = elevation(b);
+        Elevation higher = ea.compareTo(eb) >= 0 ? ea : eb;
+        return map.hasLineOfSight(a.getPosition(), b.getPosition(), higher, cover);
+    }
+
     /** The player's commander unit, alive, or null while they're down. */
     Unit commanderOf(Player player) {
         Integer id = player.getNecromancerId();
@@ -1502,6 +1536,15 @@ public class GameEngine {
     /** Whoever stands on the tile, or null. */
     Unit unitAt(Position p) {
         return occupancy.get(p);
+    }
+
+    /** Whoever stands on the tile: the ground unit first, then the flyer over it. */
+    List<Unit> unitsAt(Position p) {
+        List<Unit> out = new ArrayList<>(2);
+        Unit ground = occupancy.get(p), flyer = air.get(p);
+        if (ground != null) out.add(ground);
+        if (flyer != null) out.add(flyer);
+        return out;
     }
 
     void event(GameEvent event) {
