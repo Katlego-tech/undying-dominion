@@ -123,12 +123,12 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
      * What has to happen for a stage of the chapter to be done: its {@code objective}, then each of its
      * {@code then} in turn (docs/design/allies.md §3). {@code timeLimitSeconds} (0 for none) and the kind's
      * seconds and count are the stage's own, from its start; {@code say} is spoken when it is met and the
-     * chain moves on. {@code area} and {@code by} are read and kept here; they take effect in T065g (RESCUE's
-     * area, KILL_COUNT's {@code by PLAYERS}), and until then a kill count counts anyone's kills.
+     * chain moves on. {@code area} is where a RESCUE's allies are safe; {@code by} {@code PLAYERS} counts only
+     * the players' kills toward a KILL_COUNT, whose {@code unitType}, when given, counts only that type.
      */
     public record Objective(Kind kind, String text, String unitType, int count, int seconds, int[] area,
                             By by, int timeLimitSeconds, List<String> say) {
-        public enum Kind { CLEAR_ALL, KILL_BOSS, KILL_COUNT, SURVIVE }
+        public enum Kind { CLEAR_ALL, KILL_BOSS, KILL_COUNT, SURVIVE, RESCUE, DEFEND }
         public enum By { ANYONE, PLAYERS }
 
         public Objective {
@@ -272,9 +272,16 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
             for (Rival rival : chapter.rivals()) {
                 if (rival.goal() != null) UnitType.valueOf(rival.goal());
             }
-            for (Objective objective : objectives(chapter)) {
+            List<Objective> objectives = objectives(chapter);
+            for (int i = 0; i < objectives.size(); i++) {
+                Objective objective = objectives.get(i);
                 if (objective.unitType() != null) {
                     for (String name : objective.unitType().split(",")) UnitType.valueOf(name);
+                }
+                // A RESCUE's area lies on the map, or it could never be met (its shape was checked as it loaded).
+                int[] area = objective.area();
+                if (objective.kind() == Objective.Kind.RESCUE && !map.inBounds(area[2], area[3])) {
+                    throw new IllegalArgumentException(chapter.id() + ": objective " + (i + 1) + ": RESCUE needs area");
                 }
             }
             checkPickupTiles(chapter, map);
@@ -483,11 +490,17 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
         String id = c.getString("id");
         List<Pickup> pickups = pickups(id, c.optJSONArray("pickups", new JSONArray()));
         List<Rival> rivals = rivals(c.optJSONArray("rivals", new JSONArray()));
+        Objective objective = objective(c.getJSONObject("objective"), id + ": objective 1: ");
+        List<Objective> then = then(c, id);
         List<Trigger> triggers = new ArrayList<>();
         JSONArray t = c.optJSONArray("triggers", new JSONArray());
         for (int i = 0; i < t.length(); i++) {
             Trigger trigger = trigger(t.getJSONObject(i), id + ": trigger " + i + ": ", rivals.size());
             if (trigger.when() == Trigger.When.PICKUP) checkPickupNamed(id, i, trigger.pickup(), pickups);
+            // OBJECTIVE_DONE names one of the chapter's objectives, from 1: its objective, then each of its then.
+            if (trigger.when() == Trigger.When.OBJECTIVE_DONE && (trigger.objective() < 1 || trigger.objective() > 1 + then.size())) {
+                throw new IllegalArgumentException(id + ": trigger " + i + ": no objective " + trigger.objective());
+            }
             triggers.add(trigger);
         }
         JSONObject start = c.getJSONObject("start");
@@ -497,10 +510,10 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
         }
         return new Chapter(id, c.getString("title"), c.optString("source", ""),
                 c.getString("map"), ints(start.getJSONArray("area")), start.optInt("soul", 80),
-                strings(c.optJSONArray("briefing")), objective(c.getJSONObject("objective")),
+                strings(c.optJSONArray("briefing")), objective,
                 spawns(c.optJSONArray("spawns"), id + ": ", rivals.size()), List.copyOf(triggers),
                 strings(c.optJSONArray("victory")), c.optInt("timeLimitSeconds", 0), level,
-                strings(start.optJSONArray("unlock")), c.optBoolean("record", false), pickups, then(c), rivals);
+                strings(start.optJSONArray("unlock")), c.optBoolean("record", false), pickups, then, rivals);
     }
 
     /** A chapter's {@code rivals}: each a {@code label} and an optional {@code goal}, a unit type name. */
@@ -552,19 +565,47 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
         if (pickups.stream().noneMatch(p -> p.id().equals(pickup))) throw new IllegalArgumentException(at + "no pickup " + pickup);
     }
 
-    private static Objective objective(JSONObject o) {
-        return new Objective(Objective.Kind.valueOf(o.getString("kind")), o.getString("text"),
+    /**
+     * An objective. {@code where} is {@code "{chapter id}: objective {i}: "}, {@code i} from 1 as a trigger's
+     * {@code objective} counts; a RESCUE without {@code unit} or {@code area}, or a DEFEND without {@code unit}
+     * or {@code seconds}, stops the load as {@code {where}{KIND} needs {field}} (allies.md §6).
+     */
+    private static Objective objective(JSONObject o, String where) {
+        Objective.Kind kind = Objective.Kind.valueOf(o.getString("kind"));
+        List<String> needs = switch (kind) {
+            case RESCUE -> List.of("unit", "area");
+            case DEFEND -> List.of("unit", "seconds");
+            default -> List.of();
+        };
+        for (String field : needs) {
+            if (!o.has(field) || field.equals("seconds") && o.optInt("seconds", 0) <= 0
+                    || field.equals("area") && !isArea(o.get("area"))) {
+                throw new IllegalArgumentException(where + kind + " needs " + field);
+            }
+        }
+        return new Objective(kind, o.getString("text"),
                 o.has("unit") ? o.getString("unit") : null, o.optInt("count", 0), o.optInt("seconds", 0),
                 o.has("area") ? ints(o.getJSONArray("area")) : null,
                 Objective.By.valueOf(o.optString("by", "ANYONE")), o.optInt("timeLimitSeconds", 0),
                 strings(o.optJSONArray("say")));
     }
 
+    /** An area as an objective names it: four whole numbers {@code [x1, y1, x2, y2]}, 0 ≤ x1 ≤ x2 and 0 ≤ y1 ≤ y2. */
+    private static boolean isArea(Object value) {
+        if (!(value instanceof JSONArray a) || a.length() != 4) return false;
+        for (int i = 0; i < 4; i++) {
+            if (!(a.opt(i) instanceof Integer n) || n < 0) return false;
+        }
+        return a.getInt(0) <= a.getInt(2) && a.getInt(1) <= a.getInt(3);
+    }
+
     /** A chapter's {@code then}: the objectives after its first, in order; [] when none. */
-    private static List<Objective> then(JSONObject c) {
+    private static List<Objective> then(JSONObject c, String chapterId) {
         JSONArray list = c.optJSONArray("then", new JSONArray());
         List<Objective> then = new ArrayList<>();
-        for (int i = 0; i < list.length(); i++) then.add(objective(list.getJSONObject(i)));
+        for (int i = 0; i < list.length(); i++) {
+            then.add(objective(list.getJSONObject(i), chapterId + ": objective " + (i + 2) + ": "));
+        }
         return List.copyOf(then);
     }
 
