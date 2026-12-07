@@ -124,6 +124,13 @@ public class Unit {
         hasBeenHit = true;
     }
 
+    /** Falls at once, with the blow that felled its run credited to {@code byOwner}: a structure's collapse. */
+    void fall(int byOwner) {
+        hp = 0;
+        lastHitByOwner = byOwner;
+        hasBeenHit = true;
+    }
+
     /** Physical damage. */
     public void takeDamage(int amount, int attackerOwner) {
         takeDamage(amount, Element.PHYSICAL, attackerOwner);

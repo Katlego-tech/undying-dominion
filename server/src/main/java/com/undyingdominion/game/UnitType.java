@@ -24,7 +24,10 @@ import java.util.Set;
 public final class UnitType {
 
     /** How the client should draw a unit it has no dedicated picture for. */
-    public enum Look { UNDEAD, BEAST, GOBLIN, PLANT, HUMANOID, BEASTMAN, DEMON }
+    public enum Look { UNDEAD, BEAST, GOBLIN, PLANT, HUMANOID, BEASTMAN, DEMON, STRUCTURE }
+
+    /** Whether a type is a structure, and which kind (docs/design/structures-and-flight.md §3). */
+    public enum Structure { NONE, BARRIER, GATE }
 
     private static final Map<String, UnitType> REGISTRY = new LinkedHashMap<>();
 
@@ -96,6 +99,10 @@ public final class UnitType {
     public final List<Skill> skills;
     /** Where it may stand and route (docs/design/structures-and-flight.md §3). {@code GROUND} for every built-in type. */
     public final Movement movement;
+    /** {@code NONE} for every unit; a barrier or a gate makes the type an inert structure (structures-and-flight.md §3). */
+    public final Structure structure;
+    /** Whether a standing structure of this type blocks ground sight. Only ever true for a structure. */
+    public final boolean blocksSight;
 
     private UnitType(Builder b) {
         this.name = b.name;
@@ -126,6 +133,8 @@ public final class UnitType {
         this.controlImmune = b.controlImmune;
         this.skills = List.copyOf(b.skills);
         this.movement = b.movement;
+        this.structure = b.structure;
+        this.blocksSight = b.blocksSight;
     }
 
     private static UnitType builtIn(String name, String label, int maxHp, int damage, int range, int attackCooldown,
@@ -184,6 +193,8 @@ public final class UnitType {
     public boolean isCommander()  { return commander; }
     /** Strikes only what is beside it: range 1 or less. */
     public boolean isMelee()      { return range <= 1; }
+    /** A barrier or a gate: never acts, takes no status, leaves no corpse. */
+    public boolean isStructure()  { return structure != Structure.NONE; }
 
     /** How much of a hit of this element the type takes, in percent: 0 if immune, 50 if resisted, else 100. */
     public int percentTaken(Element element) {
@@ -216,6 +227,8 @@ public final class UnitType {
         private int level;
         private Element element = Element.PHYSICAL;
         private Movement movement = Movement.GROUND;
+        private Structure structure = Structure.NONE;
+        private boolean blocksSight;
         private final Set<Element> immune = EnumSet.noneOf(Element.class);
         private final Set<Element> resist = EnumSet.noneOf(Element.class);
         private final List<UnitType> variants = new ArrayList<>();
@@ -271,8 +284,16 @@ public final class UnitType {
         public Builder controlImmune(boolean immune) { this.controlImmune = immune; return this; }
         public Builder skills(List<Skill> skills) { this.skills.addAll(skills); return this; }
         public Builder movement(Movement movement) { this.movement = movement; return this; }
+        public Builder structure(Structure structure) { this.structure = structure; return this; }
+        public Builder blocksSight(boolean blocksSight) { this.blocksSight = blocksSight; return this; }
 
+        /** A structure is forced still, beyond control, and unraisable. */
         public UnitType build() {
+            if (structure != Structure.NONE) {
+                stationary = true;
+                controlImmune = true;
+                raiseCost = -1;
+            }
             if (stationary) chasesWhenIdle = false;
             return new UnitType(this);
         }

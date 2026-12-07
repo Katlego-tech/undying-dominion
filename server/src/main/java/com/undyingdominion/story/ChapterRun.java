@@ -249,7 +249,7 @@ public class ChapterRun {
             return List.of();
         }
         return engine.getUnits().stream()
-                .filter(u -> u.isAlive() && u.getOwnerId() == Unit.NEUTRAL)
+                .filter(u -> u.isAlive() && u.getOwnerId() == Unit.NEUTRAL && !u.getType().isStructure())
                 .map(Unit::getPosition)
                 .toList();
     }
@@ -297,7 +297,7 @@ public class ChapterRun {
         for (int[] p : spawn.at()) {
             Position position = new Position(p[0], p[1]);
             if (engine.isFree(position, type)) {
-                creatures.add(engine.spawn(type, Unit.NEUTRAL, position).getId());
+                count(engine.spawn(type, Unit.NEUTRAL, position));
                 seenTypes.add(type.name());
             }
         }
@@ -311,11 +311,16 @@ public class ChapterRun {
         for (int attempt = 0; attempt < spawn.count() * 40 && placed < spawn.count(); attempt++) {
             Position position = new Position(a[0] + random.nextInt(a[2] - a[0] + 1), a[1] + random.nextInt(a[3] - a[1] + 1));
             if (engine.isFree(position, type) && !nearStart(position)) {
-                creatures.add(engine.spawn(type, Unit.NEUTRAL, position).getId());
+                count(engine.spawn(type, Unit.NEUTRAL, position));
                 seenTypes.add(type.name());
                 placed++;
             }
         }
+    }
+
+    /** A creature counts toward kills and clearing; a structure doesn't (structures-and-flight.md §3). */
+    private void count(Unit unit) {
+        if (!unit.getType().isStructure()) creatures.add(unit.getId());
     }
 
     /** Scattered creatures keep their distance from where the necromancers rise. */
@@ -338,7 +343,9 @@ public class ChapterRun {
     }
 
     private long wildAlive() {
-        return engine.getUnits().stream().filter(u -> u.isAlive() && u.getOwnerId() == Unit.NEUTRAL).count();
+        return engine.getUnits().stream()
+                .filter(u -> u.isAlive() && u.getOwnerId() == Unit.NEUTRAL && !u.getType().isStructure())
+                .count();
     }
 
     private long pendingTimedTriggers() {
