@@ -32,6 +32,7 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
@@ -236,6 +237,16 @@ class TeamMatchAcceptanceTest {
         Four four = beginTwoAgainstTwo();
         int vesperId = four.vesper.playerId();
         int ilseId = four.ilse.playerId();
+        // Ilse waits in a corner, so a rise that landed anywhere would only rarely land beside her by chance.
+        wardEveryCommander();
+        int ilseCommander = onLoop(() -> commanderOf(ilseId).getId());
+        four.ilse.send(new JSONObject().put("command", "move").put("units", new JSONArray().put(ilseCommander))
+                .put("x", 1).put("y", 1).put("attackMove", false));
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+        while (onLoop(() -> commanderOf(ilseId).getPosition().distanceTo(new Position(1, 1))) > 1) {
+            if (System.nanoTime() > deadline) fail("Ilse never reached the corner");
+            sleep(100);
+        }
         Position ilseAt = onLoop(() -> {
             Unit ilse = commanderOf(ilseId);
             ilse.apply(new StatusEffect(Status.ROOTED, 100, Long.MAX_VALUE, 0));
@@ -379,6 +390,8 @@ class TeamMatchAcceptanceTest {
         assertEquals(0, wrenView.getJSONObject("match").getJSONObject("you").getInt("risesLeft"));
         Integer wrenCommander = onLoop(() -> dominion.engine().getPlayer(wren.playerId()).getNecromancerId());
         assertNull(wrenCommander, "Blood's commander collapsed");
+        wren.send(new JSONObject().put("command", "leave"));
+        wren.awaitClose();
 
         fell(corvinId, vesperId);
         four.vesper.awaitNotice("Corvin has fallen and is out.");
@@ -388,6 +401,8 @@ class TeamMatchAcceptanceTest {
         assertEquals("Team Dusk", over.getJSONObject("match").getString("winner"));
         assertEquals("Brann", over.getJSONObject("match").getJSONObject("finalBlow").getString("victim"));
         awaitLongNotice(four.vesper, "Team Dusk is the last team standing.", 10);
+        assertEquals(0, told(four.vesper, "Team Blood is out."),
+                "a team swept out by sudden death gets no line, not even when its player then leaves");
     }
 
     /** #20: sudden death that runs out is a draw between the teams. */
@@ -407,6 +422,141 @@ class TeamMatchAcceptanceTest {
         assertTrue(result.isNull("winner"));
         assertTrue(result.isNull("winnerTeam"));
         assertTrue(result.isNull("finalBlow"));
+    }
+
+    /**
+     * #17 with leavers: a team put out by its last member leaving is told once, its score keeps what the
+     * leavers scored, and a team left alone in wins with no final blow.
+     */
+    @Test
+    void aLeaverCanPutATeamOutOnce() {
+        dominion = raise("--match", "1", "--teams", "2");
+        List<TestSocket> fifth = new ArrayList<>();
+        Four four = beginTwoAgainstTwo(fifth);
+        TestSocket wren = fifth.getFirst();
+        wardEveryCommander();
+
+        destroySummons(wren.playerId(), four.corvin.playerId(), 3);
+        putOut(four.corvin, "Corvin", four.vesper.playerId());
+        awaitMatch(four.vesper, "Corvin out, Moss on 3", m -> !standing(m, "Corvin").getBoolean("in")
+                && team(m, 2).getInt("score") == 3);
+
+        leave(four.brann);
+        JSONObject mossOut = four.vesper.awaitNotice("Team Moss is out.");
+        assertEquals("running", mossOut.getJSONObject("match").getString("phase"), "Dusk and Blood fight on");
+        leave(four.corvin);
+        four.vesper.collect(300);
+        JSONObject left = awaitMatch(four.vesper, "Moss out, both gone", m -> !team(m, 2).getBoolean("in"));
+        assertEquals(3, team(left.getJSONObject("match"), 2).getInt("score"), "the leavers' scores stay in the team's sum");
+
+        leave(wren);
+        four.vesper.awaitNotice("Team Blood is out.");
+        JSONObject result = awaitMatch(four.ilse, "the match to end", m -> m.getString("phase").equals("over")).getJSONObject("match");
+        assertEquals("Team Dusk", result.getString("winner"));
+        assertEquals(1, result.getInt("winnerTeam"));
+        assertTrue(result.isNull("finalBlow"), "leaving is not a fall");
+        assertEquals(3, team(result, 2).getInt("score"));
+        four.vesper.collect(500);
+        assertEquals(1, told(four.vesper, "Team Dusk is the last team standing."));
+        assertEquals(1, told(four.vesper, "Team Moss is out."), "Moss is told out once, not again when Corvin leaves");
+        assertEquals(1, told(four.vesper, "Team Blood is out."));
+    }
+
+    /** A team's only player leaving on the very step the match begins is told out, before the last team standing. */
+    @Test
+    void aTeamWhoseOnlyPlayerLeavesAsTheMatchBeginsIsOut() throws Exception {
+        dominion = raise("--match", "1", "--teams", "2");
+        TestSocket vesper = seat("Vesper", "HEXER");
+        TestSocket corvin = seat("Corvin", "BULWARK");
+        awaitMatch(vesper, "Vesper on Dusk, Corvin on Moss", m -> seated(m) == 2 && everyoneOnATeam(m));
+        int corvinId = corvin.playerId();
+
+        // Hold the loop over the start until Corvin's leave is queued behind it (the director's leave listener
+        // runs before this one), so it lands on the same step, before any join into the match world has.
+        CountDownLatch gone = new CountDownLatch(1);
+        dominion.server().addLeaveListener(id -> {
+            if (id == corvinId) gone.countDown();
+        });
+        CompletableFuture<String> started = new CompletableFuture<>();
+        dominion.server().runOnLoop(() -> {
+            started.complete(dominion.match().start());
+            try {
+                gone.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        assertEquals("The match begins: 1 minute, 2 teams. Each commander rises once.", started.get(8, TimeUnit.SECONDS));
+        corvin.send(new JSONObject().put("command", "leave"));
+
+        awaitLongNotice(vesper, "Team Moss is out.", 10);
+        vesper.collect(1000);
+        List<JSONObject> states = states(vesper.history());
+        int moss = firstTelling(states, "Team Moss is out.");
+        int won = firstTelling(states, "Team Dusk is the last team standing.");
+        assertTrue(moss >= 0 && won > moss, "Moss is told out, then Dusk the last team standing: " + moss + ", " + won);
+        JSONObject result = states.get(won).getJSONObject("match");
+        assertEquals("Team Dusk", result.getString("winner"));
+        assertTrue(result.isNull("finalBlow"), "leaving is not a fall");
+    }
+
+    private static int firstTelling(List<JSONObject> states, String notice) {
+        for (int i = 0; i < states.size(); i++) {
+            if (states.get(i).getJSONObject("you").getJSONArray("notices").toList().contains(notice)) return i;
+        }
+        return -1;
+    }
+
+    /** #23's guard from this side: without teams there is never a winning team. */
+    @Test
+    void withoutTeamsThereIsNoWinnerTeam() {
+        dominion = raise("--match", "1");
+        TestSocket vesper = seat("Vesper", "HEXER");
+        TestSocket corvin = seat("Corvin", "BULWARK");
+        awaitMatch(vesper, "both seated", m -> seated(m) == 2);
+        ready(vesper, true);
+        ready(corvin, true);
+        awaitMatch(vesper, "the match", m -> m.getString("phase").equals("running"));
+        leave(corvin);
+
+        JSONObject over = vesper.awaitNotice("Vesper is the last one standing.");
+        JSONObject result = over.getJSONObject("match");
+        assertEquals("Vesper", result.getString("winner"));
+        assertTrue(result.isNull("winnerTeam"), "winnerTeam is null at teamSize 1");
+        assertEquals(1, result.getInt("teamSize"));
+    }
+
+    /**
+     * #14, a seat whose join hasn't landed in the lobby world when the host starts: it is put on the smallest
+     * team at once, and the match world plays it on that team, in that colour, as the director shows it.
+     */
+    @Test
+    void aSeatStillJoiningAsTheMatchBeginsPlaysOnItsTeam() throws Exception {
+        dominion = raise("--match", "1", "--teams", "2");
+        TestSocket vesper = seat("Vesper", "HEXER");
+        TestSocket corvin = seat("Corvin", "BULWARK");
+        awaitMatch(corvin, "both seated", m -> seated(m) == 2 && everyoneOnATeam(m));
+
+        // Hold the loop: Ilse's seat is taken and her join queued, but no tick lands it, before the host starts.
+        CompletableFuture<String> started = new CompletableFuture<>();
+        dominion.server().runOnLoop(() -> {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (dominion.server().joinedCount() < 3 && System.nanoTime() < deadline) Thread.onSpinWait();
+            started.complete(dominion.match().start());
+        });
+        TestSocket ilse = joinAs("Ilse", "SEER");
+        assertEquals("The match begins: 1 minute, 3 teams. Each commander rises once.", started.get(8, TimeUnit.SECONDS),
+                "Ilse counted on Blood, the smallest team");
+        int ilseId = ilse.awaitType("welcome").getInt("playerId");
+
+        awaitMatch(ilse, "the match, Ilse on the field", m -> m.getString("phase").equals("running"));
+        ilse.awaitState(m -> !m.getJSONObject("you").isNull("necromancerId"));
+        int[] sides = onLoop(() -> new int[] {dominion.engine().sides().teamOf(ilseId), dominion.match().teamOf(ilseId)});
+        assertEquals(3, sides[0], "the match world plays Ilse on Blood");
+        assertEquals(3, sides[1], "as the director shows her");
+        assertEquals(Team.of(3).color(), onLoop(() -> dominion.engine().getPlayer(ilseId).getColor()));
+        JSONObject later = awaitMatch(vesper, "three in the match", m -> seated(m) == 3);
+        assertEquals(3, standing(later.getJSONObject("match"), "Ilse").getInt("team"), "still Blood, not assigned again");
     }
 
     /** #21: after the results the lobby opens with the teams as they were, nobody ready. */
@@ -590,6 +740,18 @@ class TeamMatchAcceptanceTest {
                 }
             }
         });
+    }
+
+    private static void leave(TestSocket socket) {
+        socket.send(new JSONObject().put("command", "leave"));
+        socket.awaitClose();
+    }
+
+    /** How many states told this socket's player this notice, over everything it has had. */
+    private static long told(TestSocket socket, String notice) {
+        return socket.history().stream()
+                .filter(m -> TestSocket.isState(m) && m.getJSONObject("you").getJSONArray("notices").toList().contains(notice))
+                .count();
     }
 
     /** The match results recorded in the database: winner (null for a draw) and the standings JSON. */
