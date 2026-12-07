@@ -759,6 +759,8 @@ class ChapterRunTest {
                 "campaign.json: creature BAD_MOTE: a structure doesn't strike");
         assertRefusedCreature(dir, "\"damage\": 1, \"structure\": \"BARRIER\"",
                 "campaign.json: creature BAD_MOTE: a structure doesn't strike");
+        assertRefusedCreature(dir, "\"damage\": -3, \"structure\": \"GATE\"",
+                "campaign.json: creature BAD_MOTE: a structure doesn't strike");
         assertRefusedCreature(dir, "\"descend\": 8", "campaign.json: creature BAD_MOTE: descend is for climbers");
         assertRefusedCreature(dir, "\"movement\": \"FLIES\", \"descend\": 0",
                 "campaign.json: creature BAD_MOTE: descend is for climbers");

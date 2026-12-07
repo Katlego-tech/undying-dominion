@@ -103,6 +103,9 @@ public final class SnapshotWriter {
                     .put("resist", new JSONArray(type.resist.stream().map(Enum::name).toList()))
                     .put("variants", new JSONArray(type.variants.stream().map(UnitType::name).toList()))
                     .put("controlImmune", type.controlImmune)
+                    .put("movement", type.movement.name())
+                    .put("structure", type.structure.name())
+                    .put("blocksSight", type.blocksSight)
                     .put("skills", skills(type)));
         }
         return types;
