@@ -737,10 +737,74 @@ class ChapterRunTest {
     void aBadStructureOrFlyerIsRefusedWhenLoading(@org.junit.jupiter.api.io.TempDir Path dir) throws Exception {
         assertRefusedCreature(dir, "\"movement\": \"SWIMS\"", "campaign.json: creature BAD_MOTE: unknown movement SWIMS");
         assertRefusedCreature(dir, "\"movement\": \"flies\"", "campaign.json: creature BAD_MOTE: unknown movement flies");
+        assertRefusedCreature(dir, "\"damage\": 0, \"structure\": \"TOWER\"",
+                "campaign.json: creature BAD_MOTE: unknown structure TOWER");
+        assertRefusedCreature(dir, "\"damage\": 4, \"structure\": \"GATE\"",
+                "campaign.json: creature BAD_MOTE: a structure doesn't strike");
+        assertRefusedCreature(dir, "\"structure\": \"BARRIER\"",
+                "campaign.json: creature BAD_MOTE: a structure doesn't strike");
+        assertRefusedCreature(dir, "\"blocksSight\": false",
+                "campaign.json: creature BAD_MOTE: blocksSight is for structures");
+        assertRefusedKeep(dir, "keep: KEEP_GATE placed on an unwalkable tile 8,3",
+                c -> c.getJSONArray("spawns").getJSONObject(2).put("at", new org.json.JSONArray("[[8, 3]]")));
         assertRefusedKeep(dir, "keep: KEEP_HOUND placed on an unwalkable tile 16,17",
                 c -> c.getJSONArray("spawns").getJSONObject(1).put("at", new org.json.JSONArray("[[16, 17]]")));
         assertRefusedKeep(dir, "keep: SKY_WATCHER placed on an unwalkable tile 40,3",
                 c -> c.getJSONArray("spawns").getJSONObject(0).put("at", new org.json.JSONArray("[[40, 3]]")));
+    }
+
+    // #17
+    @Test
+    void structuresAreNotCreaturesInTheCount() throws Exception {
+        Campaign keep = Campaign.load(keepFolder());
+        Chapter base = keep.chapters().get(0);
+        UnitType gate = UnitType.valueOf("KEEP_GATE");
+        assertTrue(gate.isStructure());
+        assertEquals(UnitType.Structure.GATE, gate.structure);
+        assertTrue(gate.blocksSight, "a structure blocks sight unless it says not");
+        assertFalse(UnitType.valueOf("KEEP_BRAMBLE").blocksSight);
+        assertEquals(-1, gate.raiseCost);
+        assertEquals(0, gate.soulValue);
+        assertEquals(0, gate.xpValue);
+        assertTrue(gate.stationary);
+        assertTrue(gate.controlImmune);
+        assertEquals(UnitType.Look.STRUCTURE, gate.look);
+
+        // Only the hound to clear, with the gate standing; and a line when the gate falls.
+        Chapter clearing = new Chapter("hold", "Hold", "A test", base.mapFile(), base.startArea(), 80, List.of(),
+                new Objective(Objective.Kind.CLEAR_ALL, "Clear the keep", null, 0, 0),
+                List.of(base.spawns().get(1), base.spawns().get(2)),
+                List.of(new Trigger(Trigger.When.TYPE_CLEARED, 0, "KEEP_GATE", 0, List.of(), List.of("The gate is down."))),
+                List.of(), 0);
+        GameEngine engine = new GameEngine(keep.loadMap(base), StoryDirector.rulesFor(base), new Random(2));
+        ChapterRun run = new ChapterRun(clearing, engine, new Random(2));
+        List<Unit> gates = engine.getUnits().stream().filter(u -> u.getType() == gate).toList();
+        assertEquals(4, gates.size());
+        assertEquals(ChapterRun.Outcome.PLAYING, run.update());
+        Unit hound = engine.getUnits().stream().filter(u -> u.getType().name().equals("KEEP_HOUND")).findFirst().orElseThrow();
+        assertEquals("1 creatures remain", run.progress(), "the gate isn't a creature to clear");
+        List<Position> stragglers = runStragglersAfterASecond(engine, run);
+        assertEquals(List.of(hound.getPosition()), stragglers, "nor a straggler");
+
+        gates.get(0).takeDamage(10_000, 9);
+        engine.tick();
+        run.update();
+        assertEquals(List.of("The gate is down."), run.takeLines(), "TYPE_CLEARED sees the gate fall");
+        assertEquals(0, run.kills(), "a structure isn't a kill");
+
+        hound.takeDamage(10_000, 9);
+        engine.tick();
+        assertEquals(ChapterRun.Outcome.WON, run.update());
+        assertEquals(1, run.kills());
+    }
+
+    /** Lets a second pass, so a clearing chapter shows its stragglers, and returns them. */
+    private static List<Position> runStragglersAfterASecond(GameEngine engine, ChapterRun run) {
+        for (int i = 0; i < engine.getRules().ticksPerSecond(); i++) {
+            engine.tick();
+            run.update();
+        }
+        return run.stragglers();
     }
 
     private static void assertRefusedKeep(Path dir, String message,

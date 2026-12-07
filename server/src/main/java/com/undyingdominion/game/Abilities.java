@@ -218,8 +218,10 @@ final class Abilities {
                     int amount = wasStealthed ? d.amount() + d.amount() * d.stealthBonus() / 100 : d.amount();
                     for (Unit u : recipients(d)) engine.abilityDamage(caster, u, amount, d.element());
                 }
-                case Effect.Heal h -> recipients(h).forEach(u -> u.heal(h.amount()));
-                case Effect.Shield s -> recipients(s).forEach(u -> u.shield(s.amount(), tick + s.ticks(), s.breaks()));
+                // A structure is never repaired or shielded (structures-and-flight.md §3).
+                case Effect.Heal h -> recipients(h).stream().filter(u -> !u.getType().isStructure()).forEach(u -> u.heal(h.amount()));
+                case Effect.Shield s -> recipients(s).stream().filter(u -> !u.getType().isStructure())
+                        .forEach(u -> u.shield(s.amount(), tick + s.ticks(), s.breaks()));
                 case Effect.Apply a -> {
                     for (Unit u : recipients(a)) {
                         if (a.afterTicks() > 0) {
@@ -387,7 +389,8 @@ final class Abilities {
 
     /**
      * A LINE's tiles: from {@code from} through {@code through} out to {@code range} tiles, walked as
-     * {@code GameMap.hasLineOfSight} walks, stopping at the map's edge or the first tile that blocks sight.
+     * {@code GameMap.hasLineOfSight} walks, stopping at the map's edge or the first tile that blocks ground
+     * sight, a standing structure's cover included.
      * Aimed at a whole multiple of the step, so the walk passes through the tile aimed at.
      */
     List<Position> ray(Position from, Position through, int range) {
@@ -397,7 +400,8 @@ final class Abilities {
         if (step == 0) return out;
         int times = (range + step - 1) / step;
         for (Position p : line(from, from.offset(dx * times, dy * times))) {
-            if (from.distanceTo(p) > range || !engine.getMap().inBounds(p) || engine.getMap().terrainAt(p).blocksSight) break;
+            if (from.distanceTo(p) > range || !engine.getMap().inBounds(p) || engine.getMap().terrainAt(p).blocksSight
+                    || engine.cover().blocks(p.x(), p.y())) break;
             out.add(p);
         }
         return out;

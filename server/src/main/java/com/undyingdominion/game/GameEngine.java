@@ -62,6 +62,11 @@ public class GameEngine {
      * ground unit nor a ground unit a flyer. Empty in a world with no flyer, which then plays as before.
      */
     private final Map<Position, Unit> air = new HashMap<>();
+    /**
+     * The structures' layer: one per tile, apart from the ground layer (structures-and-flight.md §3). A
+     * structure is in {@link #units} like any unit; it's kept here instead of {@link #occupancy}.
+     */
+    private final Map<Position, Unit> structures = new HashMap<>();
     /** Tiles whose ground sight a standing structure blocks: never saved, rebuilt from the structures (§3). */
     private final Cover cover;
     private final Map<Integer, Corpse> corpses = new LinkedHashMap<>();
@@ -798,6 +803,7 @@ public class GameEngine {
      * and drops what it was doing (docs/design/creature-skills.md §3).
      */
     void applyStatus(Unit unit, Status status, int magnitude, long untilTick, Unit source) {
+        if (unit.getType().isStructure()) return;  // structures take no status, from any side
         int sourceId = source == null ? 0 : source.getId();
         if (status.isControl() && (unit.has(Status.UNSTOPPABLE) || unit.getType().controlImmune)
                 && fromAnotherSide(unit, sourceId)) {
@@ -910,7 +916,12 @@ public class GameEngine {
     private void reapTheDead() {
         List<Unit> dead = units.values().stream().filter(u -> !u.isAlive()).toList();
         while (!dead.isEmpty()) {
+            // A structure that falls brings its whole run down in the same pass (§3).
+            List<Unit> falling = new ArrayList<>(dead);
             for (Unit unit : dead) {
+                if (unit.getType().isStructure()) falling.addAll(fallTogether(unit));
+            }
+            for (Unit unit : falling) {
                 removeUnit(unit);
                 Position at = unit.getPosition();
                 events.add(new GameEvent(GameEvent.Kind.DEATH, unit.getId(), creditedOwner(unit), at.x(), at.y(), 0, 0));
@@ -925,6 +936,35 @@ public class GameEngine {
             // A fallen necromancer takes its legion with it, so go round again.
             dead = units.values().stream().filter(u -> !u.isAlive()).toList();
         }
+    }
+
+    /**
+     * Fells every living structure of the fallen one's type and owner joined to it through 8-way adjacent
+     * tiles, credited to whoever felled it; returns them. Structures already down this tick join the run.
+     */
+    private List<Unit> fallTogether(Unit fallen) {
+        List<Unit> felled = new ArrayList<>();
+        Set<Position> seen = new HashSet<>(List.of(fallen.getPosition()));
+        java.util.ArrayDeque<Position> open = new java.util.ArrayDeque<>(List.of(fallen.getPosition()));
+        while (!open.isEmpty()) {
+            Position here = open.poll();
+            for (int dy = -1; dy <= 1; dy++) {
+                for (int dx = -1; dx <= 1; dx++) {
+                    Position next = here.offset(dx, dy);
+                    Unit joined = structures.get(next);
+                    if (joined == null || !seen.add(next) || joined.getType() != fallen.getType()
+                            || joined.getOwnerId() != fallen.getOwnerId()) {
+                        continue;
+                    }
+                    open.add(next);
+                    if (joined.isAlive()) {
+                        joined.fall(fallen.getLastHitByOwner());
+                        felled.add(joined);
+                    }
+                }
+            }
+        }
+        return felled;
     }
 
     /** The player a kill is credited to, by the victim's last hit: 0 for nobody, a wild creature, or the victim's own side. */
@@ -1314,7 +1354,8 @@ public class GameEngine {
         Unit best = null;
         int bestDistance = Integer.MAX_VALUE;
         for (Unit other : units.values()) {
-            if (!other.isAlive() || !unit.isHostileTo(other, sides)) continue;
+            // A structure is struck only on purpose: an order, a blocked way, an area (§3).
+            if (!other.isAlive() || other.getType().isStructure() || !unit.isHostileTo(other, sides)) continue;
             int distance = unit.getPosition().distanceTo(other.getPosition());
             if (distance > aggro || distance >= bestDistance) continue;
             if (post != null && post.distanceTo(other.getPosition()) > aggro) continue;
@@ -1393,7 +1434,7 @@ public class GameEngine {
         Position here = unit.getPosition();
         Position spot = here.offset(random.nextInt(9) - 4, random.nextInt(9) - 4);
         // On walkable ground only, a flyer too, so the wild never drift over the rift.
-        if (map.inBounds(spot) && map.isWalkable(spot) && !layerOf(unit.getType()).containsKey(spot)) {
+        if (map.inBounds(spot) && map.isWalkable(spot) && !taken(unit.getType(), spot)) {
             unit.orderMove(spot, true);
         }
     }
@@ -1412,7 +1453,9 @@ public class GameEngine {
         UnitType type = unit.getType();
         Map<Position, Unit> layer = layerOf(type);
         // A flyer springs no trap, so it routes round none.
+        // A walker's way is closed by a structure, as by a wall.
         Predicate<Position> ownTrap = layer == air ? p -> false : p -> {
+            if (structures.containsKey(p)) return true;
             Trap trap = traps.get(p);
             return trap != null && (trap.ownerId() == unit.getOwnerId() || sides.friendly(trap.ownerId(), unit.allegiance()));
         };
@@ -1426,6 +1469,7 @@ public class GameEngine {
         if (next == null) return false;
 
         Unit blocker = layer.get(next);
+        if (blocker == null && layer != air) blocker = structures.get(next);
         if (blocker != null && blocker != unit) {
             unit.incrementBlocked();
             if (unit.getBlockedTicks() < 3) return true;
@@ -1478,20 +1522,36 @@ public class GameEngine {
     private Unit addUnit(UnitType type, int ownerId, Position position, boolean raised) {
         Unit unit = new Unit(nextUnitId++, type, ownerId, position, raised);
         units.put(unit.getId(), unit);
-        layerOf(type).put(position, unit);
+        stand(unit);
         return unit;
+    }
+
+    /** Puts a unit in its layer, and a structure that blocks sight in the cover. */
+    private void stand(Unit unit) {
+        layerOf(unit.getType()).put(unit.getPosition(), unit);
+        if (unit.getType().isStructure() && unit.getType().blocksSight) cover.block(unit.getPosition());
     }
 
     private void removeUnit(Unit unit) {
         units.remove(unit.getId());
         guards.remove(unit.getId());
         Map<Position, Unit> layer = layerOf(unit.getType());
-        if (layer.get(unit.getPosition()) == unit) layer.remove(unit.getPosition());
+        if (layer.get(unit.getPosition()) == unit) {
+            layer.remove(unit.getPosition());
+            if (layer == structures) cover.clear(unit.getPosition());
+        }
     }
 
-    /** The layer a unit of this type stands in: the air for a flyer, else the ground. */
+    /** The layer a unit of this type stands in: the structures' for a structure, the air for a flyer, else the ground. */
     private Map<Position, Unit> layerOf(UnitType type) {
+        if (type.isStructure()) return structures;
         return flies(type) ? air : occupancy;
+    }
+
+    /** Whether the tile is taken for a unit of this type: its layer holds someone, or, for a walker, a structure stands there. */
+    private boolean taken(UnitType type, Position p) {
+        Map<Position, Unit> layer = layerOf(type);
+        return layer.containsKey(p) || layer == occupancy && structures.containsKey(p);
     }
 
     private static boolean flies(UnitType type) {
@@ -1533,15 +1593,21 @@ public class GameEngine {
         return guards.get(unitId);
     }
 
+    /** The tiles standing structures hide from the ground. */
+    Cover cover() {
+        return cover;
+    }
+
     /** Whoever stands on the tile, or null. */
     Unit unitAt(Position p) {
         return occupancy.get(p);
     }
 
-    /** Whoever stands on the tile: the ground unit first, then the flyer over it. */
+    /** Whoever stands on the tile: a structure, then the ground unit, then the flyer over it. */
     List<Unit> unitsAt(Position p) {
         List<Unit> out = new ArrayList<>(2);
-        Unit ground = occupancy.get(p), flyer = air.get(p);
+        Unit standing = structures.get(p), ground = occupancy.get(p), flyer = air.get(p);
+        if (standing != null) out.add(standing);
         if (ground != null) out.add(ground);
         if (flyer != null) out.add(flyer);
         return out;
@@ -1560,7 +1626,7 @@ public class GameEngine {
         Map<Position, Unit> layer = layerOf(unit.getType());
         return pathfinder.findPath(unit.getPosition(), goal, p -> {
             Unit other = layer.get(p);
-            return other != null && other != unit;
+            return (other != null && other != unit) || layer == occupancy && structures.containsKey(p);
         }, unit.getType().movement, NO_EXTRA_COST);
     }
 
@@ -1649,9 +1715,8 @@ public class GameEngine {
      * searching ring by ring. Walkable even for a flyer: a summoned or raised flyer rises from the ground.
      */
     Position freeTileNear(Position centre, int radius, UnitType type) {
-        Map<Position, Unit> layer = layerOf(type);
         for (Position p : rings(centre, radius)) {
-            if (map.isWalkable(p) && !layer.containsKey(p)) return p;
+            if (map.isWalkable(p) && !taken(type, p)) return p;
         }
         return null;
     }
@@ -1693,6 +1758,7 @@ public class GameEngine {
         for (int attempt = 0; attempt < 500; attempt++) {
             Position p = new Position(random.nextInt(map.getWidth()), random.nextInt(map.getHeight()));
             if (!map.isWalkable(p) || layer.containsKey(p) || traps.containsKey(p)) continue;
+            if (layer == occupancy && structures.containsKey(p)) continue;
             if (clearanceFromNecromancers > 0 && nearACommander(p, clearanceFromNecromancers)) continue;
             return p;
         }
@@ -1795,7 +1861,7 @@ public class GameEngine {
         for (UnitState saved : state.units()) {
             Unit unit = Unit.restore(saved);
             engine.units.put(unit.getId(), unit);
-            engine.layerOf(unit.getType()).put(unit.getPosition(), unit);
+            engine.stand(unit);
         }
         // The charm's side isn't saved, only its source; nothing else about the unit changes.
         for (Unit unit : engine.units.values()) {
@@ -1844,7 +1910,7 @@ public class GameEngine {
 
     /** Whether a unit could be placed here: on the map, walkable, empty and not trapped. */
     public boolean isFree(Position p) {
-        return map.inBounds(p) && map.isWalkable(p) && !occupancy.containsKey(p) && !traps.containsKey(p);
+        return map.inBounds(p) && map.isWalkable(p) && !occupancy.containsKey(p) && !structures.containsKey(p) && !traps.containsKey(p);
     }
 
     /**
@@ -1874,7 +1940,7 @@ public class GameEngine {
      * for a flyer), with its layer empty. Traps aren't its business.
      */
     public boolean canStand(UnitType type, Position p) {
-        return map.inBounds(p) && type.movement.canStand(map.terrainAt(p)) && !layerOf(type).containsKey(p);
+        return map.inBounds(p) && type.movement.canStand(map.terrainAt(p)) && !taken(type, p);
     }
 
     /** Puts a unit down directly. For tests and scripted scenarios. */
