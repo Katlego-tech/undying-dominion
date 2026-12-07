@@ -24,6 +24,18 @@ public class Unit {
     /** Owner id of wild creatures. Player ids start at 1. */
     public static final int NEUTRAL = 0;
 
+    /** Owner id of the allies: one side for the whole party, friendly to every player (docs/design/allies.md §3). */
+    public static final int ALLY = -1;
+
+    /** Owner id of rival team {@code team}, an index into the chapter's rivals: −2, −3, … */
+    public static int rivalOwner(int team) { return -2 - team; }
+
+    /**
+     * How an AI-run unit of a side carries itself (allies.md §3 "The ally mind"): an ally's stance, or
+     * {@code RIVAL} for a rival team's unit. A wild unit's stance is null.
+     */
+    public enum Stance { FOLLOW, HOLD, ROAM, WAIT, SAFE, RIVAL }
+
     private final int id;
     private final UnitType type;
     private final int ownerId;
@@ -73,6 +85,10 @@ public class Unit {
      * {@code Long.MAX_VALUE} a {@code once} skill already used. Null until the first cast, as most units never cast.
      */
     private Map<String, Long> skillReadyAt;
+    /** The ally mind's stance, or a rival's; null for everyone else. */
+    private Stance stance;
+    /** A rival's goal: the unit type it marches on, or null. */
+    private String goal;
 
     public Unit(int id, UnitType type, int ownerId, Position position, boolean raised) {
         this.id = id;
@@ -349,7 +365,7 @@ public class Unit {
                 targetId, autoTarget, modeEndsTick, List.copyOf(path), pathGoal, pathComputedTick, blockedTicks,
                 moveReadyTick, attackReadyTick, nextWanderTick, lastHitByOwner, hasBeenHit, expiresAtTick,
                 List.copyOf(statuses.values()), shield, shieldUntilTick, skillReadyAt(),
-                shieldBreaks == null ? null : shieldBreaks.name());
+                shieldBreaks == null ? null : shieldBreaks.name(), stance, goal);
     }
 
     static Unit restore(UnitState state) {
@@ -377,6 +393,8 @@ public class Unit {
         unit.shieldUntilTick = state.shieldUntilTick();
         if (!state.skillReadyAt().isEmpty()) unit.skillReadyAt = new LinkedHashMap<>(state.skillReadyAt());
         unit.shieldBreaks = state.shieldBreaks() == null ? null : Element.valueOf(state.shieldBreaks());
+        unit.stance = state.stance();
+        unit.goal = state.goal();
         return unit;
     }
 
@@ -417,6 +435,12 @@ public class Unit {
     public long getExpiresAtTick()  { return expiresAtTick; }
     public void setExpiresAtTick(long t)  { expiresAtTick = t; }
     public void setNextWanderTick(long t)  { nextWanderTick = t; }
+    /** The ally mind's stance, or {@code RIVAL} for a rival's unit; null for a wild or player's unit. */
+    public Stance getStance()       { return stance; }
+    public void setStance(Stance s) { stance = s; }
+    /** A rival's goal, the unit type name it marches on; null for everyone else. */
+    public String getGoal()         { return goal; }
+    void setGoal(String goal)       { this.goal = goal; }
     /** Owner of whoever struck the killing blow, if the unit died in combat. */
     public int getLastHitByOwner()  { return hasBeenHit ? lastHitByOwner : NEUTRAL; }
 }

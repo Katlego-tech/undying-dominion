@@ -148,6 +148,9 @@ public final class SaveGameCodec {
             JSONObject unit = units.getJSONObject(units.length() - 1);
             if (!u.skillReadyAt().isEmpty()) unit.put("skillReadyAt", new JSONObject(u.skillReadyAt()));
             if (u.shieldBreaks() != null) unit.put("shieldBreaks", u.shieldBreaks());
+            // An ally's stance and a rival's goal (allies.md §6 Save format); absent for everyone else.
+            if (u.stance() != null) unit.put("stance", u.stance().name());
+            if (u.goal() != null) unit.put("goal", u.goal());
         }
         JSONArray corpses = new JSONArray();
         for (Corpse c : engine.corpses()) {
@@ -233,7 +236,10 @@ public final class SaveGameCodec {
                     // Saves from before statuses, shields and cooldowns were kept had none of them.
                     statuses(u.optJSONArray("statuses")), u.optInt("shield", 0), u.optLong("shieldUntilTick", 0),
                     // Saves from before creature skills were kept: nothing had cast, nothing wore a ring.
-                    cooldowns(u.optJSONObject("skillReadyAt")), u.has("shieldBreaks") ? u.getString("shieldBreaks") : null);
+                    cooldowns(u.optJSONObject("skillReadyAt")), u.has("shieldBreaks") ? u.getString("shieldBreaks") : null,
+                    // Saves from before allies, and every unit not on a side's mind, carry neither.
+                    u.has("stance") && !u.isNull("stance") ? Unit.Stance.valueOf(u.getString("stance")) : null,
+                    u.has("goal") && !u.isNull("goal") ? u.getString("goal") : null);
         });
         List<Corpse> corpses = list(json.getJSONArray("corpses"), c -> new Corpse(c.getInt("id"),
                 UnitType.valueOf(c.getString("type")), new Position(c.getInt("x"), c.getInt("y")), c.getLong("decaysAtTick")));

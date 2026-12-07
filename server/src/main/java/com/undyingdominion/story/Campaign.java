@@ -6,6 +6,7 @@ import com.undyingdominion.game.Element;
 import com.undyingdominion.game.Player;
 import com.undyingdominion.game.Roster;
 import com.undyingdominion.game.Skill;
+import com.undyingdominion.game.Unit;
 import com.undyingdominion.game.UnitType;
 import com.undyingdominion.world.GameMap;
 import com.undyingdominion.world.MapConfig;
@@ -100,8 +101,20 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
         public enum Kind { CLEAR_ALL, KILL_BOSS, KILL_COUNT, SURVIVE }
     }
 
-    /** Creatures placed at the start, or later by a trigger: at fixed tiles, or scattered across an area. */
-    public record Spawn(String unitType, int count, int[] area, List<int[]> at) {}
+    /**
+     * Creatures placed at the start, or later by a trigger: at fixed tiles, or scattered across an area.
+     * {@code side} says whose they are (docs/design/allies.md §6): the wild's, the allies' with the ally
+     * mind's {@code stance} (FOLLOW when none is given), or rival team {@code team}'s. The stance is null
+     * for anyone but an ally.
+     */
+    public record Spawn(String unitType, int count, int[] area, List<int[]> at, Side side, Unit.Stance stance, int team) {
+        public enum Side { WILD, ALLY, RIVAL }
+
+        /** A wild spawn, as every campaign wrote them before allies. */
+        public Spawn(String unitType, int count, int[] area, List<int[]> at) {
+            this(unitType, count, area, at, Side.WILD, null, 0);
+        }
+    }
 
     /**
      * Something that happens once during a chapter: after some seconds, when a boss is wounded below a
@@ -402,7 +415,7 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
         List<Trigger> triggers = new ArrayList<>();
         JSONArray t = c.optJSONArray("triggers", new JSONArray());
         for (int i = 0; i < t.length(); i++) {
-            Trigger trigger = trigger(t.getJSONObject(i));
+            Trigger trigger = trigger(t.getJSONObject(i), id + ": trigger " + i + ": ");
             if (trigger.when() == Trigger.When.PICKUP) checkPickupNamed(id, i, trigger.pickup(), pickups);
             triggers.add(trigger);
         }
@@ -414,7 +427,7 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
         return new Chapter(id, c.getString("title"), c.optString("source", ""),
                 c.getString("map"), ints(start.getJSONArray("area")), start.optInt("soul", 80),
                 strings(c.optJSONArray("briefing")), objective(c.getJSONObject("objective")),
-                spawns(c.optJSONArray("spawns")), List.copyOf(triggers), strings(c.optJSONArray("victory")),
+                spawns(c.optJSONArray("spawns"), id + ": "), List.copyOf(triggers), strings(c.optJSONArray("victory")),
                 c.optInt("timeLimitSeconds", 0), level, strings(start.optJSONArray("unlock")),
                 c.optBoolean("record", false), pickups);
     }
@@ -463,27 +476,55 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
                 o.has("unit") ? o.getString("unit") : null, o.optInt("count", 0), o.optInt("seconds", 0));
     }
 
-    private static Trigger trigger(JSONObject t) {
+    /** A trigger; its spawns' mistakes stop the load as {@code {chapter id}: trigger {t}: spawn {i}: {problem}}. */
+    private static Trigger trigger(JSONObject t, String where) {
         Trigger.When when = Trigger.When.valueOf(t.getString("when"));
         return new Trigger(when, t.optInt("seconds", 0), t.has("unit") ? t.getString("unit") : null,
-                t.optInt("percent", 0), spawns(t.optJSONArray("spawns")), strings(t.optJSONArray("say")),
+                t.optInt("percent", 0), spawns(t.optJSONArray("spawns"), where), strings(t.optJSONArray("say")),
                 strings(t.optJSONArray("unlock")), t.has("pickup") ? t.getString("pickup") : null);
     }
 
-    private static List<Spawn> spawns(JSONArray array) {
+    /**
+     * A list of spawns. {@code where} is {@code "{chapter id}: "}, or the trigger's prefix for a trigger's
+     * own; a wrong side or stance stops the load as {@code {where}spawn {i}: {problem}} (allies.md §6).
+     */
+    private static List<Spawn> spawns(JSONArray array, String where) {
         List<Spawn> spawns = new ArrayList<>();
         if (array == null) return spawns;
         for (int i = 0; i < array.length(); i++) {
             JSONObject s = array.getJSONObject(i);
-            List<int[]> at = new ArrayList<>();
+            String at = where + "spawn " + i + ": ";
+            List<int[]> tiles = new ArrayList<>();
             JSONArray points = s.optJSONArray("at");
             if (points != null) {
-                for (int j = 0; j < points.length(); j++) at.add(ints(points.getJSONArray(j)));
+                for (int j = 0; j < points.length(); j++) tiles.add(ints(points.getJSONArray(j)));
             }
-            spawns.add(new Spawn(s.getString("unit"), s.optInt("count", at.size()),
-                    s.has("area") ? ints(s.getJSONArray("area")) : null, List.copyOf(at)));
+            Spawn.Side side = side(s.optString("side", "WILD"), at);
+            Unit.Stance stance = stance(s, side, at);
+            spawns.add(new Spawn(s.getString("unit"), s.optInt("count", tiles.size()),
+                    s.has("area") ? ints(s.getJSONArray("area")) : null, List.copyOf(tiles), side, stance,
+                    s.optInt("team", 0)));
         }
         return List.copyOf(spawns);
+    }
+
+    private static Spawn.Side side(String name, String at) {
+        for (Spawn.Side side : Spawn.Side.values()) {
+            if (side.name().equals(name)) return side;
+        }
+        throw new IllegalArgumentException(at + "no side " + name);
+    }
+
+    /** An ally's stance, FOLLOW when none is given; null for any other side, which may not name one. */
+    private static Unit.Stance stance(JSONObject s, Spawn.Side side, String at) {
+        if (!s.has("stance")) return side == Spawn.Side.ALLY ? Unit.Stance.FOLLOW : null;
+        String name = s.getString("stance");
+        Unit.Stance stance = switch (name) {
+            case "FOLLOW", "HOLD", "ROAM", "WAIT" -> Unit.Stance.valueOf(name);
+            default -> throw new IllegalArgumentException(at + "no stance " + name);
+        };
+        if (side != Spawn.Side.ALLY) throw new IllegalArgumentException(at + "stance " + name + " is for allies");
+        return stance;
     }
 
     private static int[] ints(JSONArray array) {

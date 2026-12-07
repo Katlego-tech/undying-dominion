@@ -206,8 +206,10 @@ public final class MapRenderer {
         Map<String, Spawn> merged = new LinkedHashMap<>();
         int fixed = 0;
         for (Spawn spawn : spawns) {
-            String key = spawn.area() == null ? "at" + fixed++ : spawn.unitType() + java.util.Arrays.toString(spawn.area());
-            merged.merge(key, spawn, (a, b) -> new Spawn(a.unitType(), a.count() + b.count(), a.area(), a.at()));
+            String key = spawn.area() == null ? "at" + fixed++
+                    : spawn.side() + ":" + spawn.team() + ":" + spawn.unitType() + java.util.Arrays.toString(spawn.area());
+            merged.merge(key, spawn, (a, b) -> new Spawn(a.unitType(), a.count() + b.count(), a.area(), a.at(),
+                    a.side(), a.stance(), a.team()));
         }
         return List.copyOf(merged.values());
     }

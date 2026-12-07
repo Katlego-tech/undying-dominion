@@ -948,11 +948,14 @@ public class GameEngine {
             for (Unit unit : falling) {
                 removeUnit(unit);
                 Position at = unit.getPosition();
-                events.add(new GameEvent(GameEvent.Kind.DEATH, unit.getId(), creditedOwner(unit), at.x(), at.y(), 0, 0));
+                events.add(new GameEvent(GameEvent.Kind.DEATH, unit.getId(), killingBlowOwner(unit), at.x(), at.y(), 0, 0));
                 creditKill(unit);
 
                 if (unit.getType().isCommander()) {
                     commanderFell(unit);
+                } else if (unit.getOwnerId() == Unit.ALLY) {
+                    // An ally's death is final: no corpse to raise, and the whole party hears it (allies.md §3).
+                    for (Player player : players.values()) player.notice(unit.getType().label + " has fallen.");
                 } else if (unit.getType().isRaisable() && rules.corpses()) {
                     leaveCorpse(unit);
                 }
@@ -989,6 +992,16 @@ public class GameEngine {
             }
         }
         return felled;
+    }
+
+    /**
+     * DEATH's {@code b} (allies.md §3): the owner of the killing blow, a player, the allies, a rival team
+     * or the wild, so a chapter can tell a player's kill from a rival's. 0 for no blow, and for a blow
+     * from the victim's own side, which is nobody's kill.
+     */
+    private static int killingBlowOwner(Unit victim) {
+        int killer = victim.getLastHitByOwner();
+        return killer == victim.getOwnerId() ? Unit.NEUTRAL : killer;
     }
 
     /** The player a kill is credited to, by the victim's last hit: 0 for nobody, a wild creature, or the victim's own side. */
@@ -2019,9 +2032,32 @@ public class GameEngine {
 
     /** Puts a unit down directly. For tests and scripted scenarios. */
     public Unit spawn(UnitType type, int ownerId, Position position) {
+        return spawn(type, ownerId, position, null, null);
+    }
+
+    /**
+     * Puts a unit down directly with a side's stance and goal (docs/design/allies.md §6): an ally's
+     * stance, or a rival's {@code RIVAL} and the unit type it marches on. Null, null for anyone else.
+     */
+    public Unit spawn(UnitType type, int ownerId, Position position, Unit.Stance stance, String goal) {
         if (!canStand(type, position)) {
             throw new IllegalArgumentException("Cannot place a unit at " + position);
         }
-        return addUnit(type, ownerId, position, false);
+        Unit unit = addUnit(type, ownerId, position, false);
+        unit.setStance(stance);
+        unit.setGoal(goal);
+        return unit;
+    }
+
+    /**
+     * A trigger's buff (allies.md §6): the status on every living unit friendly to a player, so the
+     * players' own units and the allies beside them, for {@code ticks}. Nothing hostile gets it.
+     */
+    public void buffFriends(Status status, int magnitude, int ticks) {
+        for (Unit unit : units.values()) {
+            if (!unit.isAlive()) continue;
+            boolean friend = players.keySet().stream().anyMatch(id -> sides.friendly(id, unit.allegiance()));
+            if (friend) applyStatus(unit, status, magnitude, tick + ticks, null);
+        }
     }
 }
