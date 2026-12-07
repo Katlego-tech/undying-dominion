@@ -335,10 +335,10 @@ public final class Roster {
 
         /**
          * How a unit moves: {@code GROUND} unless it says (structures-and-flight.md §6 roster.json). A
-         * structure or a wall defender's {@code descend} is a campaign creature's alone.
+         * structure, its {@code blocksSight} and a wall defender's {@code descend} are a campaign creature's alone.
          */
         private Movement movement(JSONObject u) {
-            for (String field : List.of("structure", "descend")) {
+            for (String field : List.of("structure", "blocksSight", "descend")) {
                 if (u.has(field)) throw refuse(field + " is for campaign creatures");
             }
             return u.has("movement") ? enumValue(Movement.class, string(u, "movement"), "movement") : Movement.GROUND;
