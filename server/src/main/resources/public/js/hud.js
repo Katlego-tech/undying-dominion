@@ -650,6 +650,9 @@ let storyKind = null;
 
 /** Shows a story message from the server: a full card, or for "say" a banner over the battlefield. */
 export function showStory(message) {
+  // A kind with no card of its own (the chain's `objective`, until T065i draws its banner) is let pass:
+  // opening the card would stop a lone player's world.
+  if (!(message.kind in STORY_KICKERS) && message.kind !== 'say' && message.kind !== 'finale') return;
   if (message.kind !== 'say') record('story', { kind: message.kind, chapter: message.chapter });
   if (message.kind === 'say' && touch()) {
     announce(message.lines.join(' '));
