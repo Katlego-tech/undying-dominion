@@ -1,5 +1,7 @@
 package com.undyingdominion.game;
 
+import com.undyingdominion.world.Pathfinder;
+
 /**
  * Tunable numbers that are not tied to a single unit type. Built once before the engine starts,
  * with fluent setters, e.g. {@code GameRules.defaults().maxNeutrals(0)}.
@@ -80,6 +82,12 @@ public final class GameRules {
     private int guardLeash = 10;
     /** How many tiles longer a way round may be before a unit breaks through a hostile structure instead. */
     private int breachCost = 10;
+    /**
+     * Horde pathing (docs/design/sight-and-scale.md §3): the path nodes a tick's route searches and detours
+     * may start under (0, no limit), and how far one detour round other units looks (today's search cap).
+     */
+    private int pathNodesPerTick = 0;
+    private int detourSearchLimit = Pathfinder.DEFAULT_LIMIT;
 
     public static GameRules defaults() {
         return new GameRules();
@@ -123,6 +131,8 @@ public final class GameRules {
     public int guardTicks()                { return guardTicks; }
     public int guardLeash()                { return guardLeash; }
     public int breachCost()                { return breachCost; }
+    public int pathNodesPerTick()          { return pathNodesPerTick; }
+    public int detourSearchLimit()         { return detourSearchLimit; }
 
     public GameRules startingSoul(int value)       { startingSoul = value; return this; }
     public GameRules soulRegenPerSecond(int value) { soulRegenPerSecond = value; return this; }
@@ -149,4 +159,10 @@ public final class GameRules {
     public GameRules guardTicks(int value)         { guardTicks = value; return this; }
     public GameRules guardLeash(int value)         { guardLeash = value; return this; }
     public GameRules breachCost(int value)         { breachCost = value; return this; }
+    /** Horde pathing: 60,000 nodes a tick, detours of 300. */
+    public GameRules horde() {
+        pathNodesPerTick = 60_000;
+        detourSearchLimit = 300;
+        return this;
+    }
 }

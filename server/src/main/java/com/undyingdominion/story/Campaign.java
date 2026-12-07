@@ -51,13 +51,22 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
                           int startingSoul, List<String> briefing, Objective objective, List<Spawn> spawns,
                           List<Trigger> triggers, List<String> victory, int timeLimitSeconds,
                           int startLevel, List<String> unlocked, boolean record, List<Pickup> pickups,
-                          List<Objective> then, List<Rival> rivals) {
+                          List<Objective> then, List<Rival> rivals, boolean horde) {
 
         public Chapter {
             unlocked = List.copyOf(unlocked);
             pickups = List.copyOf(pickups);
             then = List.copyOf(then);
             rivals = List.copyOf(rivals);
+        }
+
+        /** A chapter without horde pathing (docs/design/sight-and-scale.md §3): every chapter's shape before it. */
+        public Chapter(String id, String title, String source, String mapFile, int[] startArea, int startingSoul,
+                       List<String> briefing, Objective objective, List<Spawn> spawns, List<Trigger> triggers,
+                       List<String> victory, int timeLimitSeconds, int startLevel, List<String> unlocked,
+                       boolean record, List<Pickup> pickups, List<Objective> then, List<Rival> rivals) {
+            this(id, title, source, mapFile, startArea, startingSoul, briefing, objective, spawns, triggers,
+                    victory, timeLimitSeconds, startLevel, unlocked, record, pickups, then, rivals, false);
         }
 
         /**
@@ -90,7 +99,7 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
 
         private Chapter resolved(int level, List<String> learned) {
             return new Chapter(id, title, source, mapFile, startArea, startingSoul, briefing, objective, spawns,
-                    triggers, victory, timeLimitSeconds, level, learned, record, pickups, then, rivals);
+                    triggers, victory, timeLimitSeconds, level, learned, record, pickups, then, rivals, horde);
         }
     }
 
@@ -517,7 +526,8 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
                 strings(c.optJSONArray("briefing")), objective,
                 spawns(c.optJSONArray("spawns"), id + ": ", rivals.size()), List.copyOf(triggers),
                 strings(c.optJSONArray("victory")), c.optInt("timeLimitSeconds", 0), level,
-                strings(start.optJSONArray("unlock")), c.optBoolean("record", false), pickups, then, rivals);
+                strings(start.optJSONArray("unlock")), c.optBoolean("record", false), pickups, then, rivals,
+                c.optBoolean("horde", false));
     }
 
     /** A chapter's {@code rivals}: each a {@code label} and an optional {@code goal}, a unit type name. */

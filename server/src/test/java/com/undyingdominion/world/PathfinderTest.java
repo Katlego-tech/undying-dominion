@@ -43,6 +43,37 @@ class PathfinderTest {
     }
 
     @Test
+    void expandedCountsNodes() {
+        GameMap map = new GameMap(10, 10, List.of(
+                new Obstacle(6, 3, 8, 3, Terrain.RUINS),
+                new Obstacle(6, 5, 8, 5, Terrain.RUINS),
+                new Obstacle(6, 4, 6, 4, Terrain.RUINS),
+                new Obstacle(8, 4, 8, 4, Terrain.RUINS)));
+        Pathfinder finder = new Pathfinder(map);
+        assertEquals(0, finder.expanded());
+
+        finder.findPath(new Position(1, 4), new Position(7, 4), p -> false);
+        assertEquals(100 - 8 - 1, finder.expanded(), "a walled-in goal: every reachable tile is looked at once");
+
+        finder.findPath(new Position(1, 4), new Position(7, 4), p -> false);
+        assertEquals(2 * (100 - 8 - 1), finder.expanded(), "counted since the finder was made");
+    }
+
+    @Test
+    void aLimitCapsOneSearchAndTheFindersOwnCapTheRest() {
+        GameMap map = new GameMap(100, 100, List.of(new Obstacle(50, 0, 50, 99, Terrain.RUINS)));
+        Pathfinder finder = new Pathfinder(map);
+        Position start = new Position(10, 50);
+        Position across = new Position(90, 50);
+
+        finder.findPath(start, across, p -> false, Movement.GROUND, p -> 0, p -> false, 300);
+        assertEquals(300, finder.expanded(), "a short detour looks 300 nodes");
+
+        finder.findPath(start, across, p -> false, Movement.GROUND, p -> 0, p -> false);
+        assertEquals(300 + 4000, finder.expanded(), "a full route search keeps its 4,000 cap");
+    }
+
+    @Test
     void walksAsCloseAsPossibleWhenTheGoalIsWalledIn() {
         GameMap map = new GameMap(10, 10, List.of(
                 new Obstacle(6, 3, 8, 3, Terrain.RUINS),

@@ -846,6 +846,16 @@ The folder holds a `campaign.json` and the map files it names:
   either. A structure can't be stealthed: the campaign stops loading with
   `campaign.json: creature {NAME}: a structure can't be stealthed`. e.g.
   `"VEIL_STALKER": {"label": "Veil Stalker", "hp": 180, "damage": 40, "aggro": 6, "stealthed": true, "look": "HUMANOID"}`.
+- **A horde.** `"horde": true` on a chapter (default `false`) is for hundreds of creatures on the
+  field at once: route searches share a budget of 60,000 path nodes a tick, and a unit that finds
+  it spent keeps its order, walks on along any route it already has, and asks again the next tick.
+  Units refused on an earlier tick are served first, the longest-waiting first (ties in the order
+  they came onto the field), so nobody waits for long; a save keeps who is waiting, and a replay or
+  a resumed save waits the same units on the same ticks. A unit blocked by others looks only a
+  short way round (300 nodes, against 4,000 otherwise) and, finding none, heads for the nearest tile
+  it found. A full route still looks as far as it does today. In a crowd a unit may wait or take a
+  short way round rather than a long one, and a big wave starts moving over a few ticks rather than
+  all at once. A chapter without `horde` paths exactly as before.
 
 ## Saving
 
