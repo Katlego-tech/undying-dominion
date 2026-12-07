@@ -24,7 +24,11 @@ final class CreatureMind {
 
     /** Casts the first skill that is ready, whose condition holds and that finds a target; true if one was cast. */
     boolean consider(Unit unit) {
-        if (unit.getType().skills.isEmpty() || unit.has(Status.STUNNED) || unit.has(Status.SILENCED)) return false;
+        // A structure never acts, whatever skills its data gives it (structures-and-flight.md §3).
+        if (unit.getType().skills.isEmpty() || unit.getType().isStructure()
+                || unit.has(Status.STUNNED) || unit.has(Status.SILENCED)) {
+            return false;
+        }
         long tick = engine.getTick();
         int combat = UNKNOWN;
         for (Skill skill : unit.getType().skills) {
@@ -58,7 +62,7 @@ final class CreatureMind {
     private boolean inCombat(Unit unit) {
         int aggro = unit.getType().aggroRange;
         for (Unit other : engine.getUnits()) {
-            if (other.isAlive() && unit.isHostileTo(other, engine.sides())
+            if (other.isAlive() && !other.getType().isStructure() && unit.isHostileTo(other, engine.sides())
                     && unit.getPosition().distanceTo(other.getPosition()) <= aggro && engine.senses(unit, other)) {
                 return true;
             }
@@ -100,6 +104,7 @@ final class CreatureMind {
         Unit preferred = null, targeted = null, nearest = null;
         for (Unit other : engine.getUnits()) {
             if (!reachable(unit, other, range) || !unit.isHostileTo(other, engine.sides())) continue;
+            if (!abilities.reaches(skill.ability(), unit, other)) continue;  // a blow at range 1: the melee rule
             if (commandersOnly && !other.getType().isCommander()) continue;
             if (prefers && skill.prefers(other.getType()) && nearer(unit, other, preferred)) preferred = other;
             if (current != null && other.getId() == current) targeted = other;
@@ -120,7 +125,7 @@ final class CreatureMind {
             if (!reachable(unit, centre, range) || !unit.isHostileTo(centre, engine.sides())) continue;
             int count = 0;
             for (Unit other : engine.getUnits()) {
-                if (!other.isAlive() || !unit.isHostileTo(other, engine.sides())
+                if (!other.isAlive() || other.getType().isStructure() || !unit.isHostileTo(other, engine.sides())
                         || other.getPosition().distanceTo(centre.getPosition()) > radius || !engine.senses(unit, other)) {
                     continue;
                 }
@@ -160,12 +165,15 @@ final class CreatureMind {
         return best;
     }
 
-    /** Alive, within range, sensed, and in sight (next to it always is), as {@link Abilities#castBy} checks. */
+    /**
+     * Alive, within range, sensed, and in sight (next to it always is), as {@link Abilities#castBy} checks.
+     * Never a structure: a skill aims only at creatures and commanders (structures-and-flight.md §3).
+     */
     private boolean reachable(Unit unit, Unit other, int range) {
-        if (!other.isAlive()) return false;
+        if (!other.isAlive() || other.getType().isStructure()) return false;
         Position from = unit.getPosition(), to = other.getPosition();
         int distance = from.distanceTo(to);
         if (distance > range || !engine.senses(unit, other)) return false;
-        return distance <= 1 || engine.getMap().hasLineOfSight(from, to);
+        return distance <= 1 || engine.lineOfSight(unit, other);
     }
 }

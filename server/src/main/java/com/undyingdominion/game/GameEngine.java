@@ -1,6 +1,7 @@
 package com.undyingdominion.game;
 
 import com.undyingdominion.game.Unit.Order;
+import com.undyingdominion.world.Cover;
 import com.undyingdominion.world.Elevation;
 import com.undyingdominion.world.GameMap;
 import com.undyingdominion.world.Movement;
@@ -67,6 +68,13 @@ public class GameEngine {
      * ground unit nor a ground unit a flyer. Empty in a world with no flyer, which then plays as before.
      */
     private final Map<Position, Unit> air = new HashMap<>();
+    /**
+     * The structures' layer: one per tile, apart from the ground layer (structures-and-flight.md §3). A
+     * structure is in {@link #units} like any unit; it's kept here instead of {@link #occupancy}.
+     */
+    private final Map<Position, Unit> structures = new HashMap<>();
+    /** Tiles whose ground sight a standing structure blocks: never saved, rebuilt from the structures (§3). */
+    private final Cover cover;
     private final Map<Integer, Corpse> corpses = new LinkedHashMap<>();
     /** Guard duty, by guard unit id (docs/design/bodyguards.md §3). Not saved: a resumed world starts with none. */
     private final Map<Integer, Guard> guards = new LinkedHashMap<>();
@@ -106,6 +114,7 @@ public class GameEngine {
         this.rules = rules;
         this.random = random;
         this.pathfinder = new Pathfinder(map);
+        this.cover = new Cover(map.getWidth(), map.getHeight());
     }
 
     /** Reserves an id for a player who is about to join. Safe from any thread. */
@@ -332,17 +341,28 @@ public class GameEngine {
         }
     }
 
+    /**
+     * An attack order. A melee unit that can't reach the target (another elevation) gets no order and keeps
+     * what it was doing; the player is told once (structures-and-flight.md §6 Messages).
+     */
     private void attack(Player player, Command.Attack attack) {
         Unit target = units.get(attack.targetId());
         if (target == null || !target.isAlive()) return;
+        boolean outOfReach = false;
         for (Unit unit : commandable(player, attack.unitIds())) {
+            boolean strikes = unit.isHostileTo(target, sides) && unit.getType().canAttack();
+            if (strikes && !canReach(unit, target)) {
+                outOfReach = true;
+                continue;
+            }
             guards.remove(unit.getId());
-            if (unit.isHostileTo(target, sides) && unit.getType().canAttack()) {
+            if (strikes) {
                 unit.orderAttack(target.getId());
             } else {
                 unit.orderMove(target.getPosition(), false);
             }
         }
+        if (outOfReach) player.notice("Your melee units can't reach the " + target.getType().label + ".");
     }
 
     private void raise(Player player, int corpseId) {
@@ -807,6 +827,7 @@ public class GameEngine {
      * and drops what it was doing (docs/design/creature-skills.md §3).
      */
     void applyStatus(Unit unit, Status status, int magnitude, long untilTick, Unit source) {
+        if (unit.getType().isStructure()) return;  // structures take no status, from any side
         int sourceId = source == null ? 0 : source.getId();
         if (status.isControl() && (unit.has(Status.UNSTOPPABLE) || unit.getType().controlImmune)
                 && fromAnotherSide(unit, sourceId)) {
@@ -903,7 +924,8 @@ public class GameEngine {
 
     /** What a player can see this tick, stealth and reveals included, shared with their team-mates. */
     public Visibility sightOf(Player player) {
-        return Visibility.of(map, units.values(), player.getId(), sides, this::seesStealthRadius, reveals);
+        return Visibility.of(map, units.values(), player.getId(),
+                new Visibility.Sight(sides, this::seesStealthRadius, reveals, cover));
     }
 
     /** How far an owner's commander sees through stealth: its SEES_STEALTH passive's radius, else 0. */
@@ -918,7 +940,12 @@ public class GameEngine {
     private void reapTheDead() {
         List<Unit> dead = units.values().stream().filter(u -> !u.isAlive()).toList();
         while (!dead.isEmpty()) {
+            // A structure that falls brings its whole run down in the same pass (§3).
+            List<Unit> falling = new ArrayList<>(dead);
             for (Unit unit : dead) {
+                if (unit.getType().isStructure()) falling.addAll(fallTogether(unit));
+            }
+            for (Unit unit : falling) {
                 removeUnit(unit);
                 Position at = unit.getPosition();
                 events.add(new GameEvent(GameEvent.Kind.DEATH, unit.getId(), creditedOwner(unit), at.x(), at.y(), 0, 0));
@@ -933,6 +960,35 @@ public class GameEngine {
             // A fallen necromancer takes its legion with it, so go round again.
             dead = units.values().stream().filter(u -> !u.isAlive()).toList();
         }
+    }
+
+    /**
+     * Fells every living structure of the fallen one's type and owner joined to it through 8-way adjacent
+     * tiles, credited to whoever felled it; returns them. Structures already down this tick join the run.
+     */
+    private List<Unit> fallTogether(Unit fallen) {
+        List<Unit> felled = new ArrayList<>();
+        Set<Position> seen = new HashSet<>(List.of(fallen.getPosition()));
+        java.util.ArrayDeque<Position> open = new java.util.ArrayDeque<>(List.of(fallen.getPosition()));
+        while (!open.isEmpty()) {
+            Position here = open.poll();
+            for (int dy = -1; dy <= 1; dy++) {
+                for (int dx = -1; dx <= 1; dx++) {
+                    Position next = here.offset(dx, dy);
+                    Unit joined = structures.get(next);
+                    if (joined == null || !seen.add(next) || joined.getType() != fallen.getType()
+                            || joined.getOwnerId() != fallen.getOwnerId()) {
+                        continue;
+                    }
+                    open.add(next);
+                    if (joined.isAlive()) {
+                        joined.fall(fallen.getLastHitByOwner());
+                        felled.add(joined);
+                    }
+                }
+            }
+        }
+        return felled;
     }
 
     /** The player a kill is credited to, by the victim's last hit: 0 for nobody, a wild creature, or the victim's own side. */
@@ -1074,7 +1130,8 @@ public class GameEngine {
             Unit taunter = units.get(taunt.sourceUnitId());
             if (taunter == null || !taunter.isAlive() || !unit.isHostileTo(taunter, sides) || !inVision(unit, taunter)) {
                 unit.remove(Status.TAUNTED);
-            } else if (unit.getOrder() != Order.MOVE && unit.getType().canAttack()) {
+            } else if (unit.getOrder() != Order.MOVE && unit.getType().canAttack() && canReach(unit, taunter)) {
+                // A taunter it can't reach (the melee rule) draws nothing: it can't be made to stand under a flyer.
                 engage(unit, taunter, true);
                 return;
             }
@@ -1082,7 +1139,11 @@ public class GameEngine {
 
         Unit target = unit.getTargetId() == null ? null : units.get(unit.getTargetId());
         // A charm beginning or ending can leave a unit aimed at its own side.
-        if (target != null && (!target.isAlive() || !unit.isHostileTo(target, sides) || !senses(unit, target))) target = null;
+        // A target that has gone out of its reach (onto a wall, into the air) is let go, as a lost one is.
+        if (target != null && (!target.isAlive() || !unit.isHostileTo(target, sides) || !senses(unit, target)
+                || !canReach(unit, target))) {
+            target = null;
+        }
         if (target != null && unit.isAutoTarget()
                 && unit.getPosition().distanceTo(target.getPosition()) > unit.getType().aggroRange + 3) {
             target = null;
@@ -1191,7 +1252,7 @@ public class GameEngine {
 
         Position at = commander.getPosition();
         List<Unit> called = units.values().stream()
-                .filter(unit -> !guards.containsKey(unit.getId()) && canGuard(unit, commander))
+                .filter(unit -> !guards.containsKey(unit.getId()) && canGuard(unit, commander, attacker))
                 .sorted(Comparator.<Unit>comparingInt(unit -> unit.getPosition().distanceTo(at)).thenComparingInt(Unit::getId))
                 .limit(free)
                 .toList();
@@ -1203,10 +1264,13 @@ public class GameEngine {
         }
     }
 
-    /** Whether a unit can be called to guard: its own side's fighter, free, idle or attack-moving, and near. */
-    private boolean canGuard(Unit unit, Unit commander) {
+    /**
+     * Whether a unit can be called to guard: its own side's fighter, free, idle or attack-moving, near, and
+     * able to reach the attacker (the melee rule), so a slot goes to a unit that can fight.
+     */
+    private boolean canGuard(Unit unit, Unit commander, Unit attacker) {
         return unit != commander && unit.isAlive() && unit.getOwnerId() == commander.getOwnerId()
-                && unit.getType().canAttack()
+                && unit.getType().canAttack() && canReach(unit, attacker)
                 && !unit.has(Status.CHARMED) && !unit.has(Status.STUNNED) && !unit.isRooted()
                 && (unit.getOrder() == Order.IDLE || unit.getOrder() == Order.ATTACK_MOVE)
                 && unit.getPosition().distanceTo(commander.getPosition()) <= rules.guardRange();
@@ -1214,14 +1278,14 @@ public class GameEngine {
 
     /**
      * A guard's tick: strike its attacker when it can, else get in front of the commander, else close in.
-     * Returns false, its duty ended, when the attacker is dead, no longer hostile or sensed, or past the
+     * Returns false, its duty ended, when the attacker is dead, no longer hostile or sensed, or out of its reach, or past the
      * leash, the commander is dead, or the commander has been left alone long enough.
      */
     private boolean guardTick(Unit unit, Guard duty) {
         Unit commander = units.get(duty.commanderId());
         Unit attacker = units.get(duty.attackerId());
         if (commander == null || !commander.isAlive() || attacker == null || !attacker.isAlive()
-                || !unit.isHostileTo(attacker, sides) || !senses(unit, attacker)
+                || !unit.isHostileTo(attacker, sides) || !senses(unit, attacker) || !canReach(unit, attacker)
                 || attacker.getPosition().distanceTo(commander.getPosition()) > rules.guardLeash()
                 || tick >= duty.untilTick()) {
             guards.remove(unit.getId());
@@ -1229,8 +1293,8 @@ public class GameEngine {
         }
         Position foe = attacker.getPosition();
         int distance = unit.getPosition().distanceTo(foe);
-        boolean inRange = distance <= unit.getType().range
-                && (distance <= 1 || map.hasLineOfSight(unit.getPosition(), foe));
+        boolean inRange = distance <= unit.getType().range && canReach(unit, attacker)
+                && (distance <= 1 || lineOfSight(unit, attacker));
         if (inRange && tick >= unit.getAttackReadyTick()) {
             unit.clearPath();
             strike(unit, attacker);
@@ -1322,11 +1386,12 @@ public class GameEngine {
         Unit best = null;
         int bestDistance = Integer.MAX_VALUE;
         for (Unit other : units.values()) {
-            if (!other.isAlive() || !unit.isHostileTo(other, sides)) continue;
+            // A structure is struck only on purpose: an order, a blocked way, an area (§3).
+            if (!other.isAlive() || other.getType().isStructure() || !unit.isHostileTo(other, sides)) continue;
             int distance = unit.getPosition().distanceTo(other.getPosition());
             if (distance > aggro || distance >= bestDistance) continue;
             if (post != null && post.distanceTo(other.getPosition()) > aggro) continue;
-            if (!map.hasLineOfSight(unit.getPosition(), other.getPosition())) continue;
+            if (!canReach(unit, other) || !lineOfSight(unit, other)) continue;
             if (!senses(unit, other)) continue;
             best = other;
             bestDistance = distance;
@@ -1337,8 +1402,8 @@ public class GameEngine {
 
     private void engage(Unit unit, Unit target, boolean chase) {
         int distance = unit.getPosition().distanceTo(target.getPosition());
-        boolean inRange = distance <= unit.getType().range
-                && (distance <= 1 || map.hasLineOfSight(unit.getPosition(), target.getPosition()));
+        boolean inRange = distance <= unit.getType().range && canReach(unit, target)
+                && (distance <= 1 || lineOfSight(unit, target));
         if (inRange) {
             unit.clearPath();
             if (tick >= unit.getAttackReadyTick()) strike(unit, target);
@@ -1349,7 +1414,8 @@ public class GameEngine {
 
     /**
      * One blow, of the attacker type's element. EMPOWERED changes it once, and striking ends stealth.
-     * Splash, and CLEAVING within a tile, hit the enemies around the target for half, of the same element.
+     * Splash, and CLEAVING within a tile, hit the enemies around the target for half, of the same element:
+     * those the attacker could reach (the melee rule).
      */
     private void strike(Unit attacker, Unit target) {
         UnitType type = attacker.getType();
@@ -1368,7 +1434,7 @@ public class GameEngine {
         int around = Math.max(type.splashRadius, attacker.has(Status.CLEAVING) ? 1 : 0);
         if (around > 0) {
             for (Unit other : units.values()) {
-                if (other == target || !other.isAlive() || !attacker.isHostileTo(other, sides)) continue;
+                if (other == target || !other.isAlive() || !attacker.isHostileTo(other, sides) || !canReach(attacker, other)) continue;
                 if (other.getPosition().distanceTo(target.getPosition()) <= around) {
                     other.takeDamage(damage / 2, element, side);
                     callGuards(other, attacker);
@@ -1380,7 +1446,7 @@ public class GameEngine {
 
     private boolean inVision(Unit unit, Unit other) {
         return unit.getPosition().distanceTo(other.getPosition()) <= unit.getType().visionRange
-                && map.hasLineOfSight(unit.getPosition(), other.getPosition());
+                && lineOfSight(unit, other);
     }
 
     private void followOrder(Unit unit) {
@@ -1400,7 +1466,7 @@ public class GameEngine {
         Position here = unit.getPosition();
         Position spot = here.offset(random.nextInt(9) - 4, random.nextInt(9) - 4);
         // On walkable ground only, a flyer too, so the wild never drift over the rift.
-        if (map.inBounds(spot) && map.isWalkable(spot) && !layerOf(unit.getType()).containsKey(spot)) {
+        if (map.inBounds(spot) && map.isWalkable(spot) && !taken(unit.getType(), spot)) {
             unit.orderMove(spot, true);
         }
     }
@@ -1427,12 +1493,13 @@ public class GameEngine {
         boolean goalMoved = !goal.equals(unit.getPathGoal());
         boolean due = tick - unit.getPathComputedTick() >= 3;
         if (unit.path().isEmpty() ? (goalMoved || due) : (goalMoved && due)) {
-            unit.setPath(pathfinder.findPath(unit.getPosition(), goal, ownTrap, type.movement, NO_EXTRA_COST), goal, tick);
+            unit.setPath(pathfinder.findPath(unit.getPosition(), goal, ownTrap, type.movement, NO_EXTRA_COST, wallsFor(type)), goal, tick);
         }
         Position next = unit.path().peekFirst();
         if (next == null) return false;
 
         Unit blocker = layer.get(next);
+        if (blocker == null && layer != air) blocker = structures.get(next);
         if (blocker != null && blocker != unit) {
             unit.incrementBlocked();
             if (unit.getBlockedTicks() < 3) return true;
@@ -1441,7 +1508,7 @@ public class GameEngine {
             List<Position> detour = pathfinder.findPath(unit.getPosition(), goal, p -> {
                 Unit other = layer.get(p);
                 return (other != null && other != unit) || ownTrap.test(p);
-            }, type.movement, NO_EXTRA_COST);
+            }, type.movement, NO_EXTRA_COST, wallsFor(type));
             unit.setPath(detour, goal, tick);
             return !detour.isEmpty() || chasing;
         }
@@ -1485,20 +1552,36 @@ public class GameEngine {
     private Unit addUnit(UnitType type, int ownerId, Position position, boolean raised) {
         Unit unit = new Unit(nextUnitId++, type, ownerId, position, raised);
         units.put(unit.getId(), unit);
-        layerOf(type).put(position, unit);
+        stand(unit);
         return unit;
+    }
+
+    /** Puts a unit in its layer, and a structure that blocks sight in the cover. */
+    private void stand(Unit unit) {
+        layerOf(unit.getType()).put(unit.getPosition(), unit);
+        if (unit.getType().isStructure() && unit.getType().blocksSight) cover.block(unit.getPosition());
     }
 
     private void removeUnit(Unit unit) {
         units.remove(unit.getId());
         guards.remove(unit.getId());
         Map<Position, Unit> layer = layerOf(unit.getType());
-        if (layer.get(unit.getPosition()) == unit) layer.remove(unit.getPosition());
+        if (layer.get(unit.getPosition()) == unit) {
+            layer.remove(unit.getPosition());
+            if (layer == structures) cover.clear(unit.getPosition());
+        }
     }
 
-    /** The layer a unit of this type stands in: the air for a flyer, else the ground. */
+    /** The layer a unit of this type stands in: the structures' for a structure, the air for a flyer, else the ground. */
     private Map<Position, Unit> layerOf(UnitType type) {
+        if (type.isStructure()) return structures;
         return flies(type) ? air : occupancy;
+    }
+
+    /** Whether the tile is taken for a unit of this type: its layer holds someone, or, for a walker, a structure stands there. */
+    private boolean taken(UnitType type, Position p) {
+        Map<Position, Unit> layer = layerOf(type);
+        return layer.containsKey(p) || layer == occupancy && structures.containsKey(p);
     }
 
     private static boolean flies(UnitType type) {
@@ -1508,6 +1591,23 @@ public class GameEngine {
     /** How high the unit stands: from how it moves and the tile under it, never stored. */
     Elevation elevation(Unit unit) {
         return Elevation.of(unit.getType().movement, map.terrainAt(unit.getPosition()));
+    }
+
+    /**
+     * The melee rule (structures-and-flight.md §3): a melee unit reaches only a target at its own
+     * elevation, unless it flies; a ranged unit reaches every elevation, subject to line of sight.
+     */
+    boolean canReach(Unit attacker, Unit target) {
+        if (!attacker.getType().isMelee()) return true;
+        Elevation from = elevation(attacker);
+        return from == Elevation.AIR || from == elevation(target);
+    }
+
+    /** Line of sight between two units, at the higher of their elevations, through the world's cover. */
+    boolean lineOfSight(Unit a, Unit b) {
+        Elevation ea = elevation(a), eb = elevation(b);
+        Elevation higher = ea.compareTo(eb) >= 0 ? ea : eb;
+        return map.hasLineOfSight(a.getPosition(), b.getPosition(), higher, cover);
     }
 
     /** The player's commander unit, alive, or null while they're down. */
@@ -1523,9 +1623,24 @@ public class GameEngine {
         return guards.get(unitId);
     }
 
+    /** The tiles standing structures hide from the ground. */
+    Cover cover() {
+        return cover;
+    }
+
     /** Whoever stands on the tile, or null. */
     Unit unitAt(Position p) {
         return occupancy.get(p);
+    }
+
+    /** Whoever stands on the tile: a structure, then the ground unit, then the flyer over it. */
+    List<Unit> unitsAt(Position p) {
+        List<Unit> out = new ArrayList<>(2);
+        Unit standing = structures.get(p), ground = occupancy.get(p), flyer = air.get(p);
+        if (standing != null) out.add(standing);
+        if (ground != null) out.add(ground);
+        if (flyer != null) out.add(flyer);
+        return out;
     }
 
     void event(GameEvent event) {
@@ -1542,7 +1657,12 @@ public class GameEngine {
         return pathfinder.findPath(unit.getPosition(), goal, p -> {
             Unit other = layer.get(p);
             return other != null && other != unit;
-        }, unit.getType().movement, NO_EXTRA_COST);
+        }, unit.getType().movement, NO_EXTRA_COST, wallsFor(unit.getType()));
+    }
+
+    /** The tiles closed to a type's routes as walls are: every standing structure, for a walker; none for a flyer. */
+    private Predicate<Position> wallsFor(UnitType type) {
+        return layerOf(type) == occupancy ? structures::containsKey : p -> false;
     }
 
     /** A unit an ability places for no energy: in the legion, and crumbling after {@code ticks} if that's not 0. */
@@ -1630,9 +1750,8 @@ public class GameEngine {
      * searching ring by ring. Walkable even for a flyer: a summoned or raised flyer rises from the ground.
      */
     Position freeTileNear(Position centre, int radius, UnitType type) {
-        Map<Position, Unit> layer = layerOf(type);
         for (Position p : rings(centre, radius)) {
-            if (map.isWalkable(p) && !layer.containsKey(p)) return p;
+            if (map.isWalkable(p) && !taken(type, p)) return p;
         }
         return null;
     }
@@ -1674,6 +1793,7 @@ public class GameEngine {
         for (int attempt = 0; attempt < 500; attempt++) {
             Position p = new Position(random.nextInt(map.getWidth()), random.nextInt(map.getHeight()));
             if (!map.isWalkable(p) || layer.containsKey(p) || traps.containsKey(p)) continue;
+            if (layer == occupancy && structures.containsKey(p)) continue;
             if (clearanceFromNecromancers > 0 && nearAHostileCommander(p, clearanceFromNecromancers, ownerId)) continue;
             return p;
         }
@@ -1777,7 +1897,7 @@ public class GameEngine {
         for (UnitState saved : state.units()) {
             Unit unit = Unit.restore(saved);
             engine.units.put(unit.getId(), unit);
-            engine.layerOf(unit.getType()).put(unit.getPosition(), unit);
+            engine.stand(unit);
         }
         // The charm's side isn't saved, only its source; nothing else about the unit changes.
         for (Unit unit : engine.units.values()) {
@@ -1826,7 +1946,7 @@ public class GameEngine {
 
     /** Whether a unit could be placed here: on the map, walkable, empty and not trapped. */
     public boolean isFree(Position p) {
-        return map.inBounds(p) && map.isWalkable(p) && !occupancy.containsKey(p) && !traps.containsKey(p);
+        return map.inBounds(p) && map.isWalkable(p) && !occupancy.containsKey(p) && !structures.containsKey(p) && !traps.containsKey(p);
     }
 
     /**
@@ -1856,7 +1976,7 @@ public class GameEngine {
      * for a flyer), with its layer empty. Traps aren't its business.
      */
     public boolean canStand(UnitType type, Position p) {
-        return map.inBounds(p) && type.movement.canStand(map.terrainAt(p)) && !layerOf(type).containsKey(p);
+        return map.inBounds(p) && type.movement.canStand(map.terrainAt(p)) && !taken(type, p);
     }
 
     /** Puts a unit down directly. For tests and scripted scenarios. */

@@ -52,6 +52,15 @@ public class Pathfinder {
      */
     public List<Position> findPath(Position start, Position goal, Predicate<Position> occupied,
                                    Movement movement, ToIntFunction<Position> extraCost) {
+        return findPath(start, goal, occupied, movement, extraCost, p -> false);
+    }
+
+    /**
+     * As above, with tiles {@code walls} closes as a wall is closed: never stepped on, the goal included,
+     * and never cut past at a corner (a standing structure, for a walker).
+     */
+    public List<Position> findPath(Position start, Position goal, Predicate<Position> occupied,
+                                   Movement movement, ToIntFunction<Position> extraCost, Predicate<Position> walls) {
         if (start.equals(goal)) return List.of();
 
         int w = map.getWidth(), h = map.getHeight();
@@ -90,9 +99,11 @@ public class Pathfinder {
 
             for (int[] step : STEPS) {
                 Position next = here.offset(step[0], step[1]);
-                if (!passable(next, goal, occupied, movement)) continue;
+                if (!passable(next, goal, occupied, movement) || walls.test(next)) continue;
                 if (movement != Movement.FLIES && step[0] != 0 && step[1] != 0
-                        && (!stands(here.x() + step[0], here.y(), movement) || !stands(here.x(), here.y() + step[1], movement))) {
+                        && (!stands(here.x() + step[0], here.y(), movement) || !stands(here.x(), here.y() + step[1], movement)
+                            || walls.test(new Position(here.x() + step[0], here.y()))
+                            || walls.test(new Position(here.x(), here.y() + step[1])))) {
                     continue;
                 }
                 int nextIdx = index(next);
