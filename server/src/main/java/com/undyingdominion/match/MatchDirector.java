@@ -121,6 +121,8 @@ public final class MatchDirector {
     private final Map<Integer, Line> starting = new HashMap<>();
     /** Each seated player's team, 1 to {@code teamCount}, with teams on (docs/design/teams.md §4); empty without. */
     private final Map<Integer, Integer> teams = new HashMap<>();
+    /** The teams told out this match, so each is told once. */
+    private final Set<Integer> teamsOut = new HashSet<>();
 
     /** {@code host} names this Dominion in the results: its {@code --map} file's name. */
     public MatchDirector(GameMap homeMap, MatchRules rules, MatchDao results, String host, Random random) {
@@ -463,24 +465,32 @@ public final class MatchDirector {
         Player by = byPlayerId == 0 ? null : engine.getPlayer(byPlayerId);
         log.info("{} is out of the match{}", name, by == null ? "" : ", felled by " + by.getName());
         // With teams, only the fall that puts a whole team out can be the final blow.
-        if (rules.teams() && !teamOut(playerId)) return null;
+        if (rules.teams()) {
+            String teamLine = teamOut(playerId);
+            if (teamLine == null) return null;
+            announce(teamLine);
+        }
         return new FinalBlow(name, by == null ? null : by.getName(), x, y, engine.getTick());
     }
 
-    /** With teams, whether the player's going out just put their team out, told if so. */
-    private boolean teamOut(int playerId) {
+    /**
+     * With teams, the line telling that the player's going out just put their team out: {@code Team Moss is out.},
+     * once per team per match; null when the team is still in, was already told out, or there are no teams.
+     */
+    private String teamOut(int playerId) {
         int team = teamOf(playerId);
-        if (team == 0 || teamIn(team)) return false;
-        announce("Team " + Team.of(team).name() + " is out.");
+        if (team == 0 || teamIn(team) || !teamsOut.add(team)) return null;
         log.info("Team {} is out of the match", Team.of(team).name());
-        return true;
+        return "Team " + Team.of(team).name() + " is out.";
     }
 
     /** Whether any member of the team is still in this match. False for team 0 (no teams). Loop thread. */
     private boolean teamIn(int team) {
         if (team == 0) return false;
-        for (Player player : server.engine().getPlayers()) {
-            if (teamOf(player.getId()) == team && !out.contains(player.getId())) return true;
+        // Every member the match began with, by the director's own record, so a join into the match world
+        // that hasn't landed yet still counts; a leaver stays in it, out.
+        for (Map.Entry<Integer, Integer> member : teams.entrySet()) {
+            if (member.getValue() == team && !out.contains(member.getKey())) return true;
         }
         return false;
     }
@@ -647,22 +657,29 @@ public final class MatchDirector {
             // so they're kept as they started and this step's tick decides what their going means.
             Line started = starting.get(playerId);
             if (started == null || phase == Phase.OVER) return;
-            out.add(playerId);
+            boolean newlyOut = out.add(playerId);
             leavers.put(playerId, started);
+            String teamLine = newlyOut ? teamOut(playerId) : null;
+            // Told once the joins have landed, so the players are there to hear it, ahead of this tick's verdict.
+            if (teamLine != null) server.runAfterStep(() -> announce(teamLine));
             return;
         }
         if (phase == Phase.OVER) {
             leavers.put(playerId, lineOf(player));
             return;
         }
-        out.add(playerId);
+        // Only a player still in can put their team out by going: one already out, or swept out by sudden
+        // death (which tells no team line, teams.md §5), leaves without a word.
+        boolean newlyOut = out.add(playerId);
         leavers.put(playerId, lineOf(player));
-        teamOut(playerId);
+        String teamLine = newlyOut ? teamOut(playerId) : null;
+        if (teamLine != null) announce(teamLine);
         decide(server.engine(), null);
     }
 
     private void clearMatch() {
         out.clear();
+        teamsOut.clear();
         contenders.clear();
         leavers.clear();
         starting.clear();
