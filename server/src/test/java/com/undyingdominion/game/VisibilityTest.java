@@ -1,13 +1,18 @@
 package com.undyingdominion.game;
 
+import com.undyingdominion.net.SnapshotWriter;
 import com.undyingdominion.world.GameMap;
 import com.undyingdominion.world.Movement;
 import com.undyingdominion.world.Obstacle;
 import com.undyingdominion.world.Position;
 import com.undyingdominion.world.Terrain;
+import org.json.JSONArray;
+import org.json.JSONObject;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Random;
+import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -22,6 +27,10 @@ class VisibilityTest {
     /** A climber that sees 6 tiles. */
     private static final UnitType CLIMBER = UnitType.register(UnitType.builder("VISIBILITY_TEST_CLIMBER", "Climber")
             .stats(50, 0, 0, 10, 4).senses(0, 6).movement(Movement.CLIMBS).build());
+
+    /** A wild creature created stealthed (docs/design/sight-and-scale.md §3), with a light blow so its victim lives. */
+    private static final UnitType STALKER = UnitType.register(UnitType.builder("VISIBILITY_TEST_STALKER", "Veil Stalker")
+            .stats(180, 5, 1, 10, 4).senses(6, 6).startsStealthed(true).build());
 
     /** A wall of ruins at x = 10 across the whole height. */
     private final GameMap map = new GameMap(20, 10, List.of(new Obstacle(10, 0, 10, 9, Terrain.RUINS)));
@@ -116,5 +125,75 @@ class VisibilityTest {
         Visibility fromTheWall = Visibility.of(walled, List.of(unit(4, CLIMBER, 1, 10, 5)), 1);
         assertTrue(fromTheWall.sees(14, 5), "a defender sees out over the wall");
         assertFalse(Visibility.of(walled, List.of(unit(5, UnitType.SKELETON_WARRIOR, 1, 9, 5)), 1).sees(14, 5));
+    }
+
+    // ------------------------------------------------------------------ stealthed creatures (sight-and-scale.md §10)
+
+    /** #1 */
+    @Test
+    void aStealthedCreatureIsHiddenUntilDetected() {
+        GameEngine engine = new GameEngine(new GameMap(30, 20, List.of()), GameRules.defaults().maxNeutrals(0), new Random(3));
+        Player vesper = joinAt(engine, "Vesper", new Position(2, 2));
+        Player corvin = joinAt(engine, "Corvin", new Position(27, 17));
+        Unit stalker = engine.spawn(STALKER, Unit.NEUTRAL, new Position(15, 10));
+        Unit eye = engine.spawn(UnitType.SKELETON_WARRIOR, vesper.getId(), new Position(11, 10));
+        engine.spawn(UnitType.SKELETON_WARRIOR, corvin.getId(), new Position(18, 10));
+
+        assertEquals(new StatusEffect(Status.STEALTHED, 0, Long.MAX_VALUE, stalker.getId()), stalker.status(Status.STEALTHED),
+                "created stealthed, for good, by itself");
+        for (Player player : List.of(vesper, corvin)) {
+            assertTrue(engine.sightOf(player).sees(stalker.getPosition()), "its tile is in " + player.getName() + "'s sight");
+            assertFalse(unitIds(engine, player).contains(stalker.getId()), "but it isn't in " + player.getName() + "'s units");
+        }
+
+        engine.place(eye, new Position(14, 10));
+        assertTrue(unitIds(engine, vesper).contains(stalker.getId()), "a skeleton beside it finds it");
+        assertFalse(unitIds(engine, corvin).contains(stalker.getId()), "for its own player only");
+
+        Unit corvinsCommander = engine.getUnit(corvin.getNecromancerId());
+        engine.place(corvinsCommander, new Position(18, 12));
+        assertTrue(Visibility.of(engine.getMap(), engine.getUnits(), corvin.getId(), 3, List.of()).shows(stalker),
+                "a commander that sees through stealth finds it within its radius");
+        assertFalse(Visibility.of(engine.getMap(), engine.getUnits(), corvin.getId(), 2, List.of()).shows(stalker),
+                "and not beyond");
+        Visibility.Reveal reveal = new Visibility.Reveal(corvin.getId(), new Position(16, 10), 1, Long.MAX_VALUE);
+        assertTrue(Visibility.of(engine.getMap(), engine.getUnits(), corvin.getId(), 0, List.of(reveal)).shows(stalker),
+                "a reveal over it finds it");
+        assertTrue(stalker.has(Status.STEALTHED), "being found doesn't end its stealth");
+    }
+
+    /** #2 */
+    @Test
+    void aStealthedCreatureShowsOnceItStrikes() {
+        GameEngine engine = new GameEngine(new GameMap(30, 20, List.of()), GameRules.defaults().maxNeutrals(0), new Random(3));
+        Player vesper = joinAt(engine, "Vesper", new Position(2, 2));
+        Player corvin = joinAt(engine, "Corvin", new Position(27, 17));
+        Unit stalker = engine.spawn(STALKER, Unit.NEUTRAL, new Position(15, 10));
+        Unit victim = engine.spawn(UnitType.SKELETON_WARRIOR, vesper.getId(), new Position(14, 10));
+        engine.spawn(UnitType.SKELETON_WARRIOR, corvin.getId(), new Position(18, 10));
+        assertFalse(unitIds(engine, corvin).contains(stalker.getId()));
+
+        for (int i = 0; i < 40 && victim.getHp() == victim.getType().maxHp; i++) engine.tick();
+        assertTrue(victim.getHp() < victim.getType().maxHp, "it struck");
+        assertFalse(stalker.has(Status.STEALTHED), "and striking ended its stealth");
+        assertTrue(unitIds(engine, corvin).contains(stalker.getId()), "so a player with no unit beside it sees it");
+
+        for (int i = 0; i < 30; i++) engine.tick();
+        assertFalse(stalker.has(Status.STEALTHED), "it doesn't come back on its own");
+    }
+
+    private static Player joinAt(GameEngine engine, String name, Position at) {
+        int id = engine.allocatePlayerId();
+        engine.submit(new Command.Join(id, name));
+        engine.tick();
+        Player player = engine.getPlayer(id);
+        engine.place(engine.getUnit(player.getNecromancerId()), at);
+        return player;
+    }
+
+    /** The ids in a player's {@code state.units}. */
+    private static List<Integer> unitIds(GameEngine engine, Player player) {
+        JSONArray units = new JSONObject(SnapshotWriter.state(engine, player, SnapshotWriter.scoreboard(engine))).getJSONArray("units");
+        return IntStream.range(0, units.length()).mapToObj(i -> units.getJSONObject(i).getInt("id")).toList();
     }
 }

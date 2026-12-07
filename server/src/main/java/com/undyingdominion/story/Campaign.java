@@ -391,6 +391,7 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
                 .skills(skills)
                 .movement(movement)
                 .descendRange(descend)
+                .startsStealthed(c.optBoolean("stealthed", false))
                 .build();
     }
 

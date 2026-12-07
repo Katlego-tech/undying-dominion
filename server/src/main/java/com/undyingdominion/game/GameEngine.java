@@ -1682,6 +1682,9 @@ public class GameEngine {
 
     private Unit addUnit(UnitType type, int ownerId, Position position, boolean raised) {
         Unit unit = new Unit(nextUnitId++, type, ownerId, position, raised);
+        // A stealthed type is created hidden, however it comes to stand (sight-and-scale.md §3); rebuild
+        // doesn't come through here, so a resumed unit keeps exactly the status it was saved with.
+        if (type.startsStealthed) unit.apply(new StatusEffect(Status.STEALTHED, 0, Long.MAX_VALUE, unit.getId()));
         units.put(unit.getId(), unit);
         stand(unit);
         return unit;
