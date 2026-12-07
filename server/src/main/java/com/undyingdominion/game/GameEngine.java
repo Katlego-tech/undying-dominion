@@ -1066,7 +1066,8 @@ public class GameEngine {
             Unit taunter = units.get(taunt.sourceUnitId());
             if (taunter == null || !taunter.isAlive() || !unit.isHostileTo(taunter, sides) || !inVision(unit, taunter)) {
                 unit.remove(Status.TAUNTED);
-            } else if (unit.getOrder() != Order.MOVE && unit.getType().canAttack()) {
+            } else if (unit.getOrder() != Order.MOVE && unit.getType().canAttack() && canReach(unit, taunter)) {
+                // A taunter it can't reach (the melee rule) draws nothing: it can't be made to stand under a flyer.
                 engage(unit, taunter, true);
                 return;
             }
@@ -1074,7 +1075,11 @@ public class GameEngine {
 
         Unit target = unit.getTargetId() == null ? null : units.get(unit.getTargetId());
         // A charm beginning or ending can leave a unit aimed at its own side.
-        if (target != null && (!target.isAlive() || !unit.isHostileTo(target, sides) || !senses(unit, target))) target = null;
+        // A target that has gone out of its reach (onto a wall, into the air) is let go, as a lost one is.
+        if (target != null && (!target.isAlive() || !unit.isHostileTo(target, sides) || !senses(unit, target)
+                || !canReach(unit, target))) {
+            target = null;
+        }
         if (target != null && unit.isAutoTarget()
                 && unit.getPosition().distanceTo(target.getPosition()) > unit.getType().aggroRange + 3) {
             target = null;
@@ -1183,7 +1188,7 @@ public class GameEngine {
 
         Position at = commander.getPosition();
         List<Unit> called = units.values().stream()
-                .filter(unit -> !guards.containsKey(unit.getId()) && canGuard(unit, commander))
+                .filter(unit -> !guards.containsKey(unit.getId()) && canGuard(unit, commander, attacker))
                 .sorted(Comparator.<Unit>comparingInt(unit -> unit.getPosition().distanceTo(at)).thenComparingInt(Unit::getId))
                 .limit(free)
                 .toList();
@@ -1195,10 +1200,13 @@ public class GameEngine {
         }
     }
 
-    /** Whether a unit can be called to guard: its own side's fighter, free, idle or attack-moving, and near. */
-    private boolean canGuard(Unit unit, Unit commander) {
+    /**
+     * Whether a unit can be called to guard: its own side's fighter, free, idle or attack-moving, near, and
+     * able to reach the attacker (the melee rule), so a slot goes to a unit that can fight.
+     */
+    private boolean canGuard(Unit unit, Unit commander, Unit attacker) {
         return unit != commander && unit.isAlive() && unit.getOwnerId() == commander.getOwnerId()
-                && unit.getType().canAttack()
+                && unit.getType().canAttack() && canReach(unit, attacker)
                 && !unit.has(Status.CHARMED) && !unit.has(Status.STUNNED) && !unit.isRooted()
                 && (unit.getOrder() == Order.IDLE || unit.getOrder() == Order.ATTACK_MOVE)
                 && unit.getPosition().distanceTo(commander.getPosition()) <= rules.guardRange();
@@ -1206,14 +1214,14 @@ public class GameEngine {
 
     /**
      * A guard's tick: strike its attacker when it can, else get in front of the commander, else close in.
-     * Returns false, its duty ended, when the attacker is dead, no longer hostile or sensed, or past the
+     * Returns false, its duty ended, when the attacker is dead, no longer hostile or sensed, or out of its reach, or past the
      * leash, the commander is dead, or the commander has been left alone long enough.
      */
     private boolean guardTick(Unit unit, Guard duty) {
         Unit commander = units.get(duty.commanderId());
         Unit attacker = units.get(duty.attackerId());
         if (commander == null || !commander.isAlive() || attacker == null || !attacker.isAlive()
-                || !unit.isHostileTo(attacker, sides) || !senses(unit, attacker)
+                || !unit.isHostileTo(attacker, sides) || !senses(unit, attacker) || !canReach(unit, attacker)
                 || attacker.getPosition().distanceTo(commander.getPosition()) > rules.guardLeash()
                 || tick >= duty.untilTick()) {
             guards.remove(unit.getId());
