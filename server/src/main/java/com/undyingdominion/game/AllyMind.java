@@ -15,6 +15,8 @@ final class AllyMind {
     static final int FOLLOW_DISTANCE = 4;
     /** A waiting ally joins a player commander this close. */
     static final int JOIN_DISTANCE = 3;
+    /** How long a follower with no way to its leader waits before it searches again. */
+    static final int RETRY_TICKS = 20;
 
     private final GameEngine engine;
 
@@ -35,20 +37,33 @@ final class AllyMind {
     }
 
     /**
-     * Fights as a guard does with the leader's tile as its post, else steps toward the leader when more
-     * than {@link #FOLLOW_DISTANCE} tiles off. With no leader alive it holds where it stands.
+     * Fights as a guard does with the leader's tile as the anchor, else steps toward the leader when more
+     * than {@link #FOLLOW_DISTANCE} tiles off. Its own post is kept on its own tile while it follows, so
+     * that when it stops following (no leader alive, made SAFE) it holds where it stands, and stays there.
+     * With no way to the leader it guards its own tile for the tick, so it still answers what attacks it,
+     * and tries the way again only every {@link #RETRY_TICKS}.
      */
     private void follow(Unit unit, Unit target) {
         Unit leader = leader(unit);
         if (leader == null) {
-            if (target == null) unit.setPost(unit.getPosition());
-            engine.guard(unit, target);
+            engine.guard(unit, target);  // HOLD at the post it had when the last leader fell
             return;
         }
-        Position post = leader.getPosition();
-        unit.setPost(post);
-        if (engine.defend(unit, target, post)) return;
-        if (unit.getPosition().distanceTo(post) > FOLLOW_DISTANCE) engine.stepToward(unit, post, false);
+        unit.setPost(unit.getPosition());
+        Position at = leader.getPosition();
+        if (engine.defend(unit, target, at)) return;
+        if (unit.getPosition().distanceTo(at) <= FOLLOW_DISTANCE) return;
+        if (stuck(unit, at) || !engine.stepToward(unit, at, false)) engine.guard(unit, target);
+    }
+
+    /**
+     * Whether the last search for a way to {@code goal} came back short (its path is used up and the leader
+     * hasn't moved) less than {@link #RETRY_TICKS} ago. Read from the unit's saved path fields, so a save
+     * replays it alike.
+     */
+    private boolean stuck(Unit unit, Position goal) {
+        return unit.path().isEmpty() && goal.equals(unit.getPathGoal())
+                && engine.getTick() - unit.getPathComputedTick() < RETRY_TICKS;
     }
 
     /** The nearest living player commander; ties to the lowest player id. Null when none lives. */

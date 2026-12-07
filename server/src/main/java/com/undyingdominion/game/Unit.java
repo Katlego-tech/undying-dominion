@@ -437,7 +437,11 @@ public class Unit {
     public void setNextWanderTick(long t)  { nextWanderTick = t; }
     /** The ally mind's stance, or {@code RIVAL} for a rival's unit; null for a wild or player's unit. */
     public Stance getStance()       { return stance; }
-    public void setStance(Stance s) { stance = s; }
+    /** Sets the stance. Becoming SAFE posts the unit where it stands, so it stays there (allies.md §3). */
+    public void setStance(Stance s) {
+        if (s == Stance.SAFE && stance != Stance.SAFE) setPost(position);
+        stance = s;
+    }
     /** A rival's goal, the unit type name it marches on; null for everyone else. */
     public String getGoal()         { return goal; }
     void setGoal(String goal)       { this.goal = goal; }

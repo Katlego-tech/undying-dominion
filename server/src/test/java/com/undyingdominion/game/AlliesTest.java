@@ -4,7 +4,9 @@ import com.undyingdominion.story.Campaign;
 import com.undyingdominion.story.Campaign.Chapter;
 import com.undyingdominion.story.ChapterRun;
 import com.undyingdominion.world.GameMap;
+import com.undyingdominion.world.Obstacle;
 import com.undyingdominion.world.Position;
+import com.undyingdominion.world.Terrain;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -317,6 +319,111 @@ class AlliesTest {
         pass(100);
         assertFalse(quarry.isAlive(), "the roamer hunts");
         assertTrue(roamer.isAlive());
+
+        setUp();
+        aFollowerFightsByItsLeadersTile();
+        setUp();
+        theLowestPlayerIdLeadsATie();
+        setUp();
+        aRoamerWanders();
+        setUp();
+        aSafeAllyStaysWhereItWasMadeSafe();
+        setUp();
+        withNoLeaderItHoldsAsAHolderDoes();
+        engine = new GameEngine(new GameMap(30, 30, List.of(new Obstacle(10, 0, 10, 29, Terrain.RUINS))),
+                GameRules.defaults().maxNeutrals(0).soulRegenPerSecond(0).corpses(true), new Random(7));
+        aFollowerThatCantReachItsLeaderGuardsWhereItIs();
+    }
+
+    /** It fights what is within its aggro of the leader's tile, not of its own: a foe past the leader's reach is left. */
+    private void aFollowerFightsByItsLeadersTile() {
+        Player vesper = join("Vesper", "NECROMANCER", 3, 15);
+        Unit ally = engine.spawn(knight, Unit.ALLY, new Position(7, 15), Unit.Stance.FOLLOW, null);
+        Unit beyond = engine.spawn(PREY, Unit.NEUTRAL, new Position(11, 15));  // 4 from the ally, 8 from the leader
+        pass(60);
+        assertEquals(PREY.maxHp, beyond.getHp(), "a foe within its own aggro but not the leader's is left alone");
+        assertEquals(new Position(7, 15), ally.getPosition(), "and it stays by its leader");
+        Unit beside = engine.spawn(PREY, Unit.NEUTRAL, new Position(5, 16));
+        pass(60);
+        assertFalse(beside.isAlive(), "a foe by the leader is slain");
+        assertTrue(engine.commanderOf(vesper).isAlive());
+    }
+
+    /** Two commanders at one distance: the lower player id leads. */
+    private void theLowestPlayerIdLeadsATie() {
+        join("Vesper", "NECROMANCER", 3, 10);
+        join("Maren", "ELEMENTALIST", 23, 10);
+        Unit ally = engine.spawn(knight, Unit.ALLY, new Position(13, 10), Unit.Stance.FOLLOW, null);
+        pass(60);
+        assertTrue(ally.getPosition().x() <= 7, "it follows player 1, the lower id: " + ally.getPosition());
+    }
+
+    /** ROAM is the wild's rule: with nothing to fight it wanders off where it stood. */
+    private void aRoamerWanders() {
+        join("Vesper", "NECROMANCER", 3, 3);
+        Unit ally = engine.spawn(knight, Unit.ALLY, new Position(20, 20), Unit.Stance.ROAM, null);
+        boolean moved = false;
+        for (int i = 0; i < 300 && !moved; i++) {
+            engine.tick();
+            moved = !ally.getPosition().equals(new Position(20, 20));
+        }
+        assertTrue(moved, "a roamer wanders");
+    }
+
+    /** Made SAFE beside a leader who then walks on, it stays on its own tile. */
+    private void aSafeAllyStaysWhereItWasMadeSafe() {
+        Player vesper = join("Vesper", "NECROMANCER", 3, 3);
+        Unit necromancer = engine.commanderOf(vesper);
+        Unit ally = engine.spawn(knight, Unit.ALLY, new Position(7, 3), Unit.Stance.FOLLOW, null);
+        pass(10);
+        assertEquals(new Position(7, 3), ally.getPosition(), "4 tiles off, it follows from where it is");
+        ally.setStance(Unit.Stance.SAFE);
+        engine.place(necromancer, new Position(3, 25));
+        pass(80);
+        assertEquals(new Position(7, 3), ally.getPosition(), "a SAFE ally stays there");
+    }
+
+    /** No commander anywhere: a follower holds where it stands, as a holder does, and doesn't hunt from kill to kill. */
+    private void withNoLeaderItHoldsAsAHolderDoes() {
+        Unit follower = engine.spawn(knight, Unit.ALLY, new Position(2, 5), Unit.Stance.FOLLOW, null);
+        Unit holder = engine.spawn(knight, Unit.ALLY, new Position(2, 20), Unit.Stance.HOLD, null);
+        List<Unit> prey = new ArrayList<>();
+        for (int i = 1; i <= 6; i++) {
+            prey.add(engine.spawn(PREY, Unit.NEUTRAL, new Position(2 + 4 * i, 5)));
+            prey.add(engine.spawn(PREY, Unit.NEUTRAL, new Position(2 + 4 * i, 20)));
+        }
+        pass(400);
+        long followerKills = prey.stream().filter(p -> p.getPosition().y() == 5 && !p.isAlive()).count();
+        long holderKills = prey.stream().filter(p -> p.getPosition().y() == 20 && !p.isAlive()).count();
+        assertEquals(1, holderKills, "a holder fights only what comes near its post");
+        assertEquals(holderKills, followerKills, "a leaderless follower fights exactly as much");
+        assertTrue(follower.getPosition().distanceTo(new Position(2, 5)) <= 1, "and stays where it stood: " + follower.getPosition());
+        assertTrue(holder.isAlive());
+    }
+
+    /**
+     * A follower walled off from its leader guards its own tile instead: it strikes back at what attacks it,
+     * and while stuck it doesn't search for a way every few ticks.
+     */
+    private void aFollowerThatCantReachItsLeaderGuardsWhereItIs() {
+        join("Vesper", "NECROMANCER", 3, 15);
+        Unit ally = engine.spawn(knight, Unit.ALLY, new Position(16, 15), Unit.Stance.FOLLOW, null);
+        pass(20);
+        java.util.Set<Long> searches = new java.util.HashSet<>();
+        for (int i = 0; i < 60; i++) {
+            engine.tick();
+            searches.add(ally.getPathComputedTick());
+        }
+        assertTrue(searches.size() <= 4, "stuck, it searches seldom: " + searches.size() + " times in 60 ticks");
+
+        Unit biter = engine.spawn(gnawer, Unit.NEUTRAL, new Position(ally.getPosition().x() + 1, ally.getPosition().y()));
+        boolean struck = false;
+        for (int i = 0; i < 100 && !struck; i++) {
+            engine.tick();
+            struck = engine.getEvents().stream()
+                    .anyMatch(e -> e.kind() == GameEvent.Kind.ATTACK && e.a() == ally.getId() && e.b() == biter.getId());
+        }
+        assertTrue(struck, "it strikes back at what attacks it");
     }
 
     // #8
@@ -325,7 +432,15 @@ class AlliesTest {
         Player vesper = join("Vesper", "NECROMANCER", 3, 3);
         Player maren = join("Maren", "ELEMENTALIST", 3, 27);
         Unit necromancer = engine.commanderOf(vesper);
+        // A fallen commander beside it is no one to join.
+        Player fallen = join("Corvin", "NECROMANCER", 13, 5);
+        engine.commanderOf(fallen).takeDamage(10_000, Unit.NEUTRAL);
+        engine.tick();
         Unit kestrel = engine.spawn(knight, Unit.ALLY, new Position(12, 3), Unit.Stance.WAIT, null);
+        pass(20);
+        assertEquals(Unit.Stance.WAIT, kestrel.getStance(), "a dead commander is no one to join");
+        vesper.takeNotices();
+        maren.takeNotices();
 
         engine.place(necromancer, new Position(8, 3));
         necromancer.orderIdle();
