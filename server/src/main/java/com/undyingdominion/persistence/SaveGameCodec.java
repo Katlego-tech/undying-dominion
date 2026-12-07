@@ -76,6 +76,11 @@ public final class SaveGameCodec {
                 .put("outcome", run.outcome().name());
         // Absent means none taken, as in every save from before pickups.
         if (!run.takenPickups().isEmpty()) runJson.put("takenPickups", new JSONArray(run.takenPickups()));
+        // The stage of a chain (allies.md §6 Save format); absent in a save from before chains.
+        runJson.put("objectiveIndex", run.objectiveIndex())
+                .put("stageStartTick", run.stageStartTick())
+                .put("stageKills", run.stageKills())
+                .put("stageTarget", run.stageTarget());
         return new JSONObject()
                 .put("chapterIndex", story.chapterIndex())
                 .put("moveOnAtTick", story.moveOnAtTick())
@@ -90,7 +95,10 @@ public final class SaveGameCodec {
                         ints(run.getJSONArray("firedTriggers")), strings(run.getJSONArray("seenTypes")),
                         strings(run.getJSONArray("pendingLines")), run.getInt("kills"), run.getBoolean("bossSeen"),
                         ChapterRun.Outcome.valueOf(run.getString("outcome")),
-                        ints(run.optJSONArray("takenPickups", new JSONArray()))));
+                        ints(run.optJSONArray("takenPickups", new JSONArray())),
+                        // Absent: a one-objective chapter from today, its target resolved again at the next update.
+                        run.optInt("objectiveIndex", 0), run.optLong("stageStartTick", run.getLong("startTick")),
+                        run.optInt("stageKills", run.getInt("kills")), run.optInt("stageTarget", -1)));
     }
 
     // ------------------------------------------------------------------ engine

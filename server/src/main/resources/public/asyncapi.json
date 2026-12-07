@@ -1648,6 +1648,14 @@
                 "objective": {
                   "type": "string"
                 },
+                "step": {
+                  "type": "integer",
+                  "description": "The current stage of the chapter's objectives, from 1 (docs/design/allies.md §6 Protocol); 1 for a chapter of one objective."
+                },
+                "steps": {
+                  "type": "integer",
+                  "description": "How many stages the chapter has: its objective and its then; 1 for a chapter of one objective."
+                },
                 "progress": {
                   "type": "string"
                 },
@@ -2081,7 +2089,8 @@
                 "say",
                 "victory",
                 "defeat",
-                "finale"
+                "finale",
+                "objective"
               ]
             },
             "campaign": {

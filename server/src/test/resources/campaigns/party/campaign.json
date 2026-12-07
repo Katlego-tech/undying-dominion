@@ -16,7 +16,9 @@
     "PARTY_HOUND":  {"label": "Red Hound", "level": 5, "hp": 200, "damage": 9, "aggro": 5, "vision": 7,
                      "look": "BEAST"},
     "PARTY_LORD":   {"label": "Barrow Lord", "level": 9, "hp": 5000, "damage": 2, "aggro": 2, "vision": 4,
-                     "look": "HUMANOID", "boss": true, "stationary": true}
+                     "look": "HUMANOID", "boss": true, "stationary": true},
+    "PARTY_STUMP":  {"label": "Thorn Stump", "level": 1, "hp": 40, "damage": 0, "aggro": 1, "vision": 2,
+                     "look": "BEAST", "stationary": true}
   },
   "chapters": [
     {
@@ -45,6 +47,26 @@
                     "spawns": [{"unit": "PARTY_LORD", "at": [[16, 7]]},
                                {"unit": "PARTY_GNAWER", "at": [[10, 11], [11, 10]]}]}],
       "victory": ["The lord is taken."]
+    },
+    {
+      "id": "chain", "title": "The Chain", "source": "A test", "map": "maps/party.properties",
+      "start": {"area": [1, 1, 3, 3], "soul": 40},
+      "objective": {"kind": "KILL_COUNT", "count": 2, "text": "Fell two stumps", "say": ["Two are down."]},
+      "then": [
+        {"kind": "SURVIVE", "seconds": 5, "text": "Hold the field", "say": ["The field is held.", "One more."]},
+        {"kind": "KILL_COUNT", "count": 1, "timeLimitSeconds": 20, "text": "Fell one more"}
+      ],
+      "spawns": [
+        {"unit": "PARTY_KNIGHT", "side": "ALLY", "stance": "HOLD", "at": [[5, 2]]},
+        {"unit": "PARTY_STUMP", "at": [[20, 10], [22, 10], [24, 10]]}
+      ],
+      "triggers": [
+        {"when": "OBJECTIVE_DONE", "objective": 1, "say": ["More stumps rise."],
+         "buff": {"status": "MIGHT", "magnitude": 30, "seconds": 60},
+         "spawns": [{"unit": "PARTY_STUMP", "at": [[26, 10]]}]},
+        {"when": "OBJECTIVE_DONE", "objective": 2, "say": ["The last of them."]}
+      ],
+      "victory": ["The chain is done."]
     }
   ]
 }
