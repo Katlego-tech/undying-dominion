@@ -401,8 +401,12 @@ public class ChapterRun {
             }
             case DEFEND -> {
                 List<Unit> living = alliesOf(objective.unitType());
-                int hp = living.stream().mapToInt(Unit::getHp).sum();
-                int max = living.stream().mapToInt(u -> u.getType().maxHp).sum();
+                UnitType first = UnitType.valueOf(objective.unitType().split(",")[0]);
+                // A structure's tiles fall together, so a sum would never reach 0: the weakest tile, of one
+                // tile's max, is how near the breach is (structures-and-flight.md §6). Units keep the sum.
+                int hp = first.isStructure() ? living.stream().mapToInt(Unit::getHp).min().orElse(0)
+                        : living.stream().mapToInt(Unit::getHp).sum();
+                int max = first.isStructure() ? first.maxHp : living.stream().mapToInt(u -> u.getType().maxHp).sum();
                 yield firstLabel(objective.unitType()) + " " + hp + " / " + max + " · "
                         + Math.max(0, objective.seconds() - stageSeconds()) + "s to hold";
             }

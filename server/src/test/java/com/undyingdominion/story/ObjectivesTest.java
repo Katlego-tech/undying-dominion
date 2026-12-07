@@ -629,6 +629,41 @@ class ObjectivesTest {
         assertEquals("Kestrel has fallen. The chapter begins again.", run.lossReason());
     }
 
+    // #18 (structures-and-flight.md)
+    @Test
+    void aGateDefenceHoldsOrFalls() throws Exception {
+        Campaign campaign = Campaign.load(folder());
+        Chapter breach = campaign.chapters().get(5);
+
+        // Held: the line shows the weakest tile of the type's max, not a sum; five seconds standing win it.
+        GameEngine engine = new GameEngine(campaign.loadMap(breach), GameRules.defaults().maxNeutrals(0), new Random(2));
+        ChapterRun run = new ChapterRun(breach, engine, new Random(2));
+        join(engine);
+        List<Unit> tiles = gate(engine);
+        assertEquals(3, tiles.size());
+        play(engine, run, 1);
+        assertEquals("Gatehouse 400 / 400 · 5s to hold", run.progress());
+        tiles.get(1).takeDamage(150, Unit.NEUTRAL);
+        tiles.get(2).takeDamage(40, Unit.NEUTRAL);
+        play(engine, run, 10);
+        assertEquals("Gatehouse 250 / 400 · 4s to hold", run.progress(), "the lowest standing tile, of one tile's max");
+        while (run.elapsedSeconds() < 4) play(engine, run, 1);
+        assertEquals(ChapterRun.Outcome.PLAYING, run.outcome());
+        while (run.elapsedSeconds() < 5) play(engine, run, 1);
+        assertEquals(ChapterRun.Outcome.WON, run.outcome(), "five seconds with the gate standing");
+
+        // Fallen: one tile breaks, the gate falls whole, and the chapter is lost that tick.
+        engine = new GameEngine(campaign.loadMap(breach), GameRules.defaults().maxNeutrals(0), new Random(2));
+        run = new ChapterRun(breach, engine, new Random(2));
+        join(engine);
+        play(engine, run, 20);
+        gate(engine).get(2).takeDamage(10_000, Unit.NEUTRAL);
+        play(engine, run, 1);
+        assertTrue(gate(engine).isEmpty(), "a gate falls whole");
+        assertEquals(ChapterRun.Outcome.LOST, run.outcome(), "none of it stands");
+        assertEquals("Gatehouse has fallen. The chapter begins again.", run.lossReason());
+    }
+
     // #14
     @Test
     void aRivalThatTakesTheBossLosesTheChapter() throws Exception {
@@ -801,6 +836,12 @@ class ObjectivesTest {
     /** The allies on the field, lowest id first. */
     private static List<Unit> knights(GameEngine engine) {
         return engine.getUnits().stream().filter(u -> u.getOwnerId() == Unit.ALLY)
+                .sorted(java.util.Comparator.comparingInt(Unit::getId)).toList();
+    }
+
+    /** The standing tiles of the breach chapter's allied gate, lowest id first. */
+    private static List<Unit> gate(GameEngine engine) {
+        return engine.getUnits().stream().filter(u -> u.isAlive() && u.getType().name().equals("PARTY_GATE"))
                 .sorted(java.util.Comparator.comparingInt(Unit::getId)).toList();
     }
 
