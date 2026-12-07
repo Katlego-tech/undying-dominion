@@ -49,11 +49,22 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
     public record Chapter(String id, String title, String source, String mapFile, int[] startArea,
                           int startingSoul, List<String> briefing, Objective objective, List<Spawn> spawns,
                           List<Trigger> triggers, List<String> victory, int timeLimitSeconds,
-                          int startLevel, List<String> unlocked, boolean record, List<Pickup> pickups) {
+                          int startLevel, List<String> unlocked, boolean record, List<Pickup> pickups,
+                          List<Rival> rivals) {
 
         public Chapter {
             unlocked = List.copyOf(unlocked);
             pickups = List.copyOf(pickups);
+            rivals = List.copyOf(rivals);
+        }
+
+        /** A chapter with no rival teams (docs/design/allies.md §6): every chapter's shape before them. */
+        public Chapter(String id, String title, String source, String mapFile, int[] startArea, int startingSoul,
+                       List<String> briefing, Objective objective, List<Spawn> spawns, List<Trigger> triggers,
+                       List<String> victory, int timeLimitSeconds, int startLevel, List<String> unlocked,
+                       boolean record, List<Pickup> pickups) {
+            this(id, title, source, mapFile, startArea, startingSoul, briefing, objective, spawns, triggers,
+                    victory, timeLimitSeconds, startLevel, unlocked, record, pickups, List.of());
         }
 
         /** A chapter that keeps no best time and has no pickups. */
@@ -74,9 +85,16 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
 
         private Chapter resolved(int level, List<String> learned) {
             return new Chapter(id, title, source, mapFile, startArea, startingSoul, briefing, objective, spawns,
-                    triggers, victory, timeLimitSeconds, level, learned, record, pickups);
+                    triggers, victory, timeLimitSeconds, level, learned, record, pickups, rivals);
         }
     }
+
+    /**
+     * A rival team (docs/design/allies.md §3): its {@code label}, as the defeat line names it, and the unit
+     * type it marches on, or null for a team that only roams. Its units are owned by {@code Unit.rivalOwner(i)},
+     * {@code i} its index in the chapter's {@code rivals}.
+     */
+    public record Rival(String label, String goal) {}
 
     /**
      * Map items of one kind, one on each tile of {@code at}, taken by a commander that stands on one: the
@@ -218,6 +236,9 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
                                 + " placed on an unwalkable tile " + p[0] + "," + p[1]);
                     }
                 }
+            }
+            for (Rival rival : chapter.rivals()) {
+                if (rival.goal() != null) UnitType.valueOf(rival.goal());
             }
             if (chapter.objective().unitType() != null) {
                 for (String name : chapter.objective().unitType().split(",")) UnitType.valueOf(name);
@@ -419,10 +440,11 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
     private static Chapter chapter(JSONObject c) {
         String id = c.getString("id");
         List<Pickup> pickups = pickups(id, c.optJSONArray("pickups", new JSONArray()));
+        List<Rival> rivals = rivals(c.optJSONArray("rivals", new JSONArray()));
         List<Trigger> triggers = new ArrayList<>();
         JSONArray t = c.optJSONArray("triggers", new JSONArray());
         for (int i = 0; i < t.length(); i++) {
-            Trigger trigger = trigger(t.getJSONObject(i), id + ": trigger " + i + ": ");
+            Trigger trigger = trigger(t.getJSONObject(i), id + ": trigger " + i + ": ", rivals.size());
             if (trigger.when() == Trigger.When.PICKUP) checkPickupNamed(id, i, trigger.pickup(), pickups);
             triggers.add(trigger);
         }
@@ -434,9 +456,19 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
         return new Chapter(id, c.getString("title"), c.optString("source", ""),
                 c.getString("map"), ints(start.getJSONArray("area")), start.optInt("soul", 80),
                 strings(c.optJSONArray("briefing")), objective(c.getJSONObject("objective")),
-                spawns(c.optJSONArray("spawns"), id + ": "), List.copyOf(triggers), strings(c.optJSONArray("victory")),
-                c.optInt("timeLimitSeconds", 0), level, strings(start.optJSONArray("unlock")),
-                c.optBoolean("record", false), pickups);
+                spawns(c.optJSONArray("spawns"), id + ": ", rivals.size()), List.copyOf(triggers),
+                strings(c.optJSONArray("victory")), c.optInt("timeLimitSeconds", 0), level,
+                strings(start.optJSONArray("unlock")), c.optBoolean("record", false), pickups, rivals);
+    }
+
+    /** A chapter's {@code rivals}: each a {@code label} and an optional {@code goal}, a unit type name. */
+    private static List<Rival> rivals(JSONArray list) {
+        List<Rival> rivals = new ArrayList<>();
+        for (int i = 0; i < list.length(); i++) {
+            JSONObject r = list.getJSONObject(i);
+            rivals.add(new Rival(r.getString("label"), r.has("goal") ? r.getString("goal") : null));
+        }
+        return List.copyOf(rivals);
     }
 
     /** A chapter's {@code pickups}; a mistake stops the load as {@code {chapter id}: pickup {i}: {problem}}. */
@@ -484,18 +516,19 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
     }
 
     /** A trigger; its spawns' mistakes stop the load as {@code {chapter id}: trigger {t}: spawn {i}: {problem}}. */
-    private static Trigger trigger(JSONObject t, String where) {
+    private static Trigger trigger(JSONObject t, String where, int rivals) {
         Trigger.When when = Trigger.When.valueOf(t.getString("when"));
         return new Trigger(when, t.optInt("seconds", 0), t.has("unit") ? t.getString("unit") : null,
-                t.optInt("percent", 0), spawns(t.optJSONArray("spawns"), where), strings(t.optJSONArray("say")),
+                t.optInt("percent", 0), spawns(t.optJSONArray("spawns"), where, rivals), strings(t.optJSONArray("say")),
                 strings(t.optJSONArray("unlock")), t.has("pickup") ? t.getString("pickup") : null);
     }
 
     /**
      * A list of spawns. {@code where} is {@code "{chapter id}: "}, or the trigger's prefix for a trigger's
-     * own; a wrong side or stance stops the load as {@code {where}spawn {i}: {problem}} (allies.md §6).
+     * own; a wrong side or stance, or a rival {@code team} that isn't one of the chapter's {@code rivals}
+     * (of which there are {@code rivals}), stops the load as {@code {where}spawn {i}: {problem}} (allies.md §6).
      */
-    private static List<Spawn> spawns(JSONArray array, String where) {
+    private static List<Spawn> spawns(JSONArray array, String where, int rivals) {
         List<Spawn> spawns = new ArrayList<>();
         if (array == null) return spawns;
         for (int i = 0; i < array.length(); i++) {
@@ -508,9 +541,13 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
             }
             Spawn.Side side = side(s.optString("side", "WILD"), at);
             Unit.Stance stance = stance(s, side, at);
+            int team = s.optInt("team", 0);
+            // A negative team would land on another side's owner: team -1 on the allies', -2 on the wild's.
+            if (side == Spawn.Side.RIVAL && (team < 0 || team >= rivals)) {
+                throw new IllegalArgumentException(at + "no rival team " + team);
+            }
             spawns.add(new Spawn(s.getString("unit"), s.optInt("count", tiles.size()),
-                    s.has("area") ? ints(s.getJSONArray("area")) : null, List.copyOf(tiles), side, stance,
-                    s.optInt("team", 0)));
+                    s.has("area") ? ints(s.getJSONArray("area")) : null, List.copyOf(tiles), side, stance, team));
         }
         return List.copyOf(spawns);
     }
