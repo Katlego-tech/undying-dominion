@@ -1377,15 +1377,19 @@ public class GameEngine {
     }
 
     private void engage(Unit unit, Unit target, boolean chase) {
-        int distance = unit.getPosition().distanceTo(target.getPosition());
-        boolean inRange = distance <= unit.getType().range && canReach(unit, target)
-                && (distance <= 1 || lineOfSight(unit, target));
-        if (inRange) {
+        if (inRange(unit, target)) {
             unit.clearPath();
             if (tick >= unit.getAttackReadyTick()) strike(unit, target);
             return;
         }
         if (chase) stepToward(unit, target.getPosition(), true);
+    }
+
+    /** Whether the target is within the unit's range, reachable (the melee rule), and in sight unless beside it. */
+    private boolean inRange(Unit unit, Unit target) {
+        int distance = unit.getPosition().distanceTo(target.getPosition());
+        return distance <= unit.getType().range && canReach(unit, target)
+                && (distance <= 1 || lineOfSight(unit, target));
     }
 
     /**
@@ -1474,11 +1478,12 @@ public class GameEngine {
         Position next = unit.path().peekFirst();
         if (next == null) return false;
 
-        // The way runs through a structure it breaks: it strikes that instead of moving, and keeps its order.
+        // The way runs through a structure it breaks: it strikes that instead of moving, and keeps its order
+        // and its route, so the route isn't searched again each tick while it strikes.
         Unit standing = structures.get(next);
         if (standing != null && breaks(unit, next)) {
             unit.resetBlocked();
-            engage(unit, standing, false);
+            if (inRange(unit, standing) && tick >= unit.getAttackReadyTick()) strike(unit, standing);
             return true;
         }
         Unit blocker = layer.get(next);
@@ -1653,10 +1658,14 @@ public class GameEngine {
         return s.getType().structure == UnitType.Structure.GATE && !unit.isHostileTo(s, sides);
     }
 
-    /** Whether the unit breaks its way through the structure tile: it's hostile, the unit can strike, and it walks. */
+    /**
+     * Whether the unit breaks its way through the structure tile: it's hostile, the unit can strike it and
+     * reach it (the melee rule, so a melee climber on a rampart breaks no gate below), and it walks.
+     */
     private boolean breaks(Unit unit, Position p) {
         Unit s = structures.get(p);
-        return s != null && unit.isHostileTo(s, sides) && unit.getType().canAttack() && !flies(unit.getType());
+        return s != null && unit.isHostileTo(s, sides) && unit.getType().canAttack() && !flies(unit.getType())
+                && canReach(unit, s);
     }
 
     /** A route's extra cost: {@link GameRules#breachCost()} on each tile the unit breaks, else none. */

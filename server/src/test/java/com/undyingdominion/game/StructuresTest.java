@@ -32,6 +32,10 @@ class StructuresTest {
     private static final UnitType QUIET = UnitType.register(UnitType.builder("STRUCTURES_TEST_QUIET", "Quiet Walker")
             .stats(500, 0, 0, 10, 4).senses(0, 4).build());
 
+    /** A melee unit that climbs ramparts. */
+    private static final UnitType CLIMBER = UnitType.register(UnitType.builder("STRUCTURES_TEST_CLIMBER", "Wall Brawler")
+            .stats(500, 9, 1, 10, 4).senses(0, 4).movement(com.undyingdominion.world.Movement.CLIMBS).build());
+
     private static GameMap keep;
     private static UnitType gate;
     private static UnitType bramble;
@@ -178,8 +182,8 @@ class StructuresTest {
         int id = joinId();
         Position from = new Position(32, 10), goal = new Position(37, 10);
 
-        // Round through a gap three tiles longer: it walks round and never strikes the gate.
-        List<Unit> gapped = wall(gate, Unit.NEUTRAL, 34, 14);
+        // Round through a gap 9 tiles longer (under the breach cost of 10): it walks round and never strikes the gate.
+        List<Unit> gapped = wall(gate, Unit.NEUTRAL, 34, 16);
         Unit walker = engine.spawn(UnitType.SKELETON_WARRIOR, id, from);
         engine.submit(new Command.Move(id, List.of(walker.getId()), goal, false));
         List<GameEvent> blows = marchUntil(walker, goal, 80);
@@ -187,10 +191,10 @@ class StructuresTest {
         assertTrue(blows.isEmpty(), "round, not through: " + blows);
         assertTrue(gapped.stream().allMatch(t -> t.getHp() == gate.maxHp));
 
-        // Round is 13 tiles longer: it walks to the gate, strikes it and keeps its order.
+        // Round through a gap 11 tiles longer: it walks to the gate, strikes it and keeps its order.
         setUp();
         id = joinId();
-        List<Unit> whole = wall(gate, Unit.NEUTRAL, 34, -1);
+        List<Unit> whole = wall(gate, Unit.NEUTRAL, 34, 17);
         Unit breaker = engine.spawn(UnitType.SKELETON_WARRIOR, id, from);
         engine.submit(new Command.Move(id, List.of(breaker.getId()), goal, false));
         blows = marchUntil(breaker, goal, 40);
@@ -199,11 +203,18 @@ class StructuresTest {
         assertEquals(33, breaker.getPosition().x(), "from beside it");
         assertEquals(Unit.Order.MOVE, breaker.getOrder(), "and keeps its order");
 
+        // While it strikes it keeps its route: no new search each tick.
+        long planned = breaker.getPathComputedTick();
+        List<GameEvent> more = marchUntil(breaker, goal, 30);
+        assertTrue(more.size() >= 2, "it goes on striking: " + more);
+        assertEquals(planned, breaker.getPathComputedTick(), "the route isn't searched again while it strikes");
+
         // Once the gate falls, the gap is plain ground and it walks on to its goal.
         Unit struck = engine.getUnit(blows.get(0).b());
         struck.takeDamage(struck.getHp() - 1, Unit.NEUTRAL);
         marchUntil(breaker, goal, 80);
-        assertTrue(whole.stream().noneMatch(Unit::isAlive), "the run fell");
+        assertTrue(whole.stream().filter(t -> t.getPosition().y() < 17).noneMatch(Unit::isAlive), "the run it struck fell");
+        assertTrue(whole.stream().filter(t -> t.getPosition().y() > 17).allMatch(Unit::isAlive), "the run past the gap stands");
         assertEquals(goal, breaker.getPosition());
     }
 
@@ -218,6 +229,19 @@ class StructuresTest {
         engine.submit(new Command.Move(id, List.of(walker.getId()), new Position(37, 10), false));
         assertFalse(marchUntil(walker, new Position(37, 10), 40).isEmpty(), "it breaks through");
         assertEquals(10, GameRules.defaults().breachCost());
+    }
+
+    @Test
+    void aUnitBreaksOnlyWhatItCanReach() {
+        // A melee climber on the rampart can't reach a gate on the ground, so the gate is closed to its route.
+        int id = joinId();
+        List<Unit> tiles = wall(gate, Unit.NEUTRAL, 34, -1);
+        Unit climber = engine.spawn(CLIMBER, id, new Position(33, 3));
+        engine.submit(new Command.Move(id, List.of(climber.getId()), new Position(37, 3), false));
+        List<GameEvent> blows = marchUntil(climber, new Position(37, 3), 100);
+        assertTrue(blows.isEmpty(), "it never strikes: " + blows);
+        assertEquals(Unit.Order.IDLE, climber.getOrder(), "it gives up, as at a wall, instead of hanging on the order");
+        assertTrue(tiles.stream().allMatch(t -> t.getHp() == gate.maxHp));
     }
 
     // #13
