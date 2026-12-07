@@ -1775,7 +1775,7 @@
                       "type": "integer"
                     }
                   },
-                  "description": "The objective as numbers, for the phone's tracker (`progress` stays the words). Of the current stage (step), counted from the stage's start; a chapter of one objective has one stage, its whole length. CLEAR_ALL: creatures slain this stage, of slain plus still alive, so `of` grows when a timed wave lands. KILL_COUNT: kills this stage up to the count, of the count. KILL_BOSS: 1 once the boss is slain, else 0, of 1. SURVIVE and DEFEND: seconds held this stage, of the seconds to hold. RESCUE: allies brought to safety, of how many it needs (docs/design/allies.md §6)."
+                  "description": "The objective as numbers, for the phone's tracker (`progress` stays the words). Of the current stage (step), counted from the stage's start; a chapter of one objective has one stage, its whole length. CLEAR_ALL: creatures slain this stage, of slain plus still alive, so `of` grows when a timed wave lands. KILL_COUNT: kills this stage up to the count, of the count. KILL_BOSS: 1 once the boss is slain, else 0, of 1. SURVIVE: seconds held this stage, of the seconds to hold. DEFEND: seconds held since its allies first stood on the field (0 until then), of the seconds to hold. RESCUE: allies brought to safety, of how many it needs (docs/design/allies.md §6)."
                 },
                 "timeLeft": {
                   "type": "integer",

@@ -712,7 +712,8 @@ The folder holds a `campaign.json` and the map files it names:
     boss's killing blow.
 - **A chain of objectives:** a chapter's optional `then` (default `[]`) lists the objectives that
   follow its `objective`, in order. Each is a stage: when one is met the next begins, with its own
-  clock (`SURVIVE`, `DEFEND` and `timeLimitSeconds` count from the stage's start) and its own count
+  clock (`SURVIVE` and `timeLimitSeconds` count from the stage's start, a `DEFEND`'s from when its
+  allies first stand on the field) and its own count
   (`KILL_COUNT` counts the kills since). The chapter is won when the last is met. A
   chain's progress line starts with `Step {i} of {n} · `; a chapter without `then` is a chain of one,
   and reads as before. Objectives are numbered from 1: the chapter's `objective`, then each of `then`.
@@ -740,10 +741,11 @@ The folder holds a `campaign.json` and the map files it names:
     safe (default: as many as live when the stage starts), and lost with
     `{label} has fallen. The chapter begins again.` once fewer than that many live. Progress reads
     `{n} / {m} brought to safety`.
-  - `DEFEND` needs `unit` (allied types) and `seconds`. It's met once `seconds` pass from the
-    stage's start with at least one of them alive, and lost with
+  - `DEFEND` needs `unit` (allied types) and `seconds`. It's met once `seconds` pass from when its
+    allies first stand on the field, with at least one of them alive, and lost with
     `{label} has fallen. The chapter begins again.` when the last falls. Progress reads
-    `{label} {hp} / {max} · {s}s to hold`, the hp summed over the living.
+    `{label} {hp} / {max} · {s}s to hold`, the hp summed over the living; for a gate or barrier, the
+    weakest tile's hp of one tile's max, since its tiles fall together.
 
   Until one of its allies has been on the field (a trigger may bring them), a `RESCUE` or `DEFEND`
   is neither met nor lost.
@@ -852,7 +854,8 @@ campaign with more than one player in it.
   (-1 for an ally, -2 - team for a rival team), and an ally's or rival's `stance` (`FOLLOW`, `HOLD`,
   `ROAM`, `WAIT`, `SAFE` for one brought to safety, `RIVAL` for a rival) and a rival's `goal`; a unit
   without them saves neither. The chapter's progress keeps its stage: `objectiveIndex` (0 for the
-  chapter's `objective`, 1 for the first of `then`), `stageStartTick`, `stageKills` and `stageTarget`
+  chapter's `objective`, 1 for the first of `then`), `stageStartTick` (for a `DEFEND`, the tick its
+  allies first stood), `stageKills` and `stageTarget`
   (how many the stage needs; -1 while a `RESCUE` or `DEFEND` waits for its allies). A save from
   before these fields loads as a chapter of one objective begun at the chapter's start, with every
   kill its own, and plays on as it did. Rival labels and goals and the objectives come from
