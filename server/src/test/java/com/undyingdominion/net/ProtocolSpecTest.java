@@ -237,6 +237,26 @@ class ProtocolSpecTest {
     }
 
     @Test
+    void rescueAndDefendGoalsAreDocumented() throws Exception {
+        Path party = Path.of(getClass().getResource("/campaigns/party/campaign.json").toURI()).getParent();
+        dominion = Dominion.raise(ServerOptions.parse(new String[] {
+                "-p", "0", "--db", db(), "--seed", "4", "--campaign", party.toString()}));
+        TestSocket player = socket(example("join"));
+        player.awaitState(m -> m.has("story") && !m.getJSONObject("you").isNull("necromancerId"));
+        for (String kind : List.of("RESCUE", "DEFEND")) {
+            int chapter = kind.equals("RESCUE") ? 4 : 5;
+            runOnLoop(() -> dominion.story().jumpTo(chapter));
+            JSONObject story = player.awaitState(m -> m.getJSONObject("story").getInt("chapter") == chapter
+                    && m.getJSONObject("story").getJSONObject("goal").getString("kind").equals(kind)).getJSONObject("story");
+            assertEquals(1, story.getInt("steps"));
+        }
+        player.collect(300);
+
+        checkAll(player.history());
+        assertTrue(undocumented.isEmpty(), "sent by the server but not in asyncapi.json: " + undocumented);
+    }
+
+    @Test
     void theFinaleAndTheNextArcAreDocumented() throws Exception {
         Path first = Path.of(getClass().getResource("/campaigns/arcs/first/campaign.json").toURI()).getParent();
         dominion = Dominion.raise(ServerOptions.parse(new String[] {

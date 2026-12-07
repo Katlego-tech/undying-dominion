@@ -184,7 +184,7 @@ public class StoryDirector {
             }
         } else if (before == ChapterRun.Outcome.PLAYING && now == ChapterRun.Outcome.LOST) {
             log.info("Chapter {} lost; starting it again", chapterNumber());
-            server.broadcast(message("defeat", List.of("Time has run out. The chapter begins again.")));
+            server.broadcast(message("defeat", List.of(run.lossReason())));
             moveOnTo = index;
             moveOnAtTick = engine.getTick() + (long) SECONDS_BEFORE_RETRY * engine.getRules().ticksPerSecond();
         }
