@@ -229,6 +229,16 @@ class TeamMatchAcceptanceTest {
         Four four = beginTwoAgainstTwo();
         int vesperId = four.vesper.playerId();
         int ilseId = four.ilse.playerId();
+        // Ilse waits in a corner, so a rise that landed anywhere would only rarely land beside her by chance.
+        wardEveryCommander();
+        int ilseCommander = onLoop(() -> commanderOf(ilseId).getId());
+        four.ilse.send(new JSONObject().put("command", "move").put("units", new JSONArray().put(ilseCommander))
+                .put("x", 1).put("y", 1).put("attackMove", false));
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+        while (onLoop(() -> commanderOf(ilseId).getPosition().distanceTo(new Position(1, 1))) > 1) {
+            if (System.nanoTime() > deadline) fail("Ilse never reached the corner");
+            sleep(100);
+        }
         Position ilseAt = onLoop(() -> {
             Unit ilse = commanderOf(ilseId);
             ilse.apply(new StatusEffect(Status.ROOTED, 100, Long.MAX_VALUE, 0));
@@ -242,6 +252,39 @@ class TeamMatchAcceptanceTest {
         awaitRisen(risenAt, List.of(vesperId));
         assertTrue(risenAt.get(vesperId).distanceTo(ilseAt) <= 3,
                 "Vesper rises beside Ilse at " + ilseAt + ", not at " + risenAt.get(vesperId));
+    }
+
+    /**
+     * #14, a seat whose join hasn't landed in the lobby world when the host starts: it is put on the smallest
+     * team at once, and the match world plays it on that team, in that colour, as the director shows it.
+     */
+    @Test
+    void aSeatStillJoiningAsTheMatchBeginsPlaysOnItsTeam() throws Exception {
+        dominion = raise("--match", "1", "--teams", "2");
+        TestSocket vesper = seat("Vesper", "HEXER");
+        TestSocket corvin = seat("Corvin", "BULWARK");
+        awaitMatch(corvin, "both seated", m -> seated(m) == 2 && everyoneOnATeam(m));
+
+        // Hold the loop: Ilse's seat is taken and her join queued, but no tick lands it, before the host starts.
+        CompletableFuture<String> started = new CompletableFuture<>();
+        dominion.server().runOnLoop(() -> {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (dominion.server().joinedCount() < 3 && System.nanoTime() < deadline) Thread.onSpinWait();
+            started.complete(dominion.match().start());
+        });
+        TestSocket ilse = joinAs("Ilse", "SEER");
+        assertEquals("The match begins: 1 minute, 3 teams. Each commander rises once.", started.get(8, TimeUnit.SECONDS),
+                "Ilse counted on Blood, the smallest team");
+        int ilseId = ilse.awaitType("welcome").getInt("playerId");
+
+        awaitMatch(ilse, "the match, Ilse on the field", m -> m.getString("phase").equals("running"));
+        ilse.awaitState(m -> !m.getJSONObject("you").isNull("necromancerId"));
+        int[] sides = onLoop(() -> new int[] {dominion.engine().sides().teamOf(ilseId), dominion.match().teamOf(ilseId)});
+        assertEquals(3, sides[0], "the match world plays Ilse on Blood");
+        assertEquals(3, sides[1], "as the director shows her");
+        assertEquals(Team.of(3).color(), onLoop(() -> dominion.engine().getPlayer(ilseId).getColor()));
+        JSONObject later = awaitMatch(vesper, "three in the match", m -> seated(m) == 3);
+        assertEquals(3, standing(later.getJSONObject("match"), "Ilse").getInt("team"), "still Blood, not assigned again");
     }
 
     /** #21: after the results the lobby opens with the teams as they were, nobody ready. */
