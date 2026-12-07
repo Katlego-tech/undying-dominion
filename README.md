@@ -842,7 +842,9 @@ The folder holds a `campaign.json` and the map files it names:
   within its radius, or their reveal covers it, and it ends at the creature's first strike or cast.
   It doesn't come back by itself; a creature that hides again does so with a skill whose effect is
   `{"kind": "status", "status": "STEALTHED", "seconds": 8}`. A save keeps each creature's stealth as
-  it was. e.g.
+  it was. A player who can't see it isn't told when one is raised, summoned or returns to the dead
+  either. A structure can't be stealthed: the campaign stops loading with
+  `campaign.json: creature {NAME}: a structure can't be stealthed`. e.g.
   `"VEIL_STALKER": {"label": "Veil Stalker", "hp": 180, "damage": 40, "aggro": 6, "stealthed": true, "look": "HUMANOID"}`.
 
 ## Saving
