@@ -1675,6 +1675,14 @@
                 "objective": {
                   "type": "string"
                 },
+                "step": {
+                  "type": "integer",
+                  "description": "The current stage of the chapter's objectives, from 1 (docs/design/allies.md §6 Protocol); 1 for a chapter of one objective."
+                },
+                "steps": {
+                  "type": "integer",
+                  "description": "How many stages the chapter has: its objective and its then; 1 for a chapter of one objective."
+                },
                 "progress": {
                   "type": "string"
                 },
@@ -1743,7 +1751,7 @@
                       "type": "integer"
                     }
                   },
-                  "description": "The objective as numbers, for the phone's tracker (`progress` stays the words). CLEAR_ALL: creatures slain this chapter, of slain plus still alive, so `of` grows when a timed wave lands. KILL_COUNT: kills up to the count, of the count. KILL_BOSS: 1 once the boss is slain, else 0, of 1. SURVIVE: seconds held, of the seconds to hold."
+                  "description": "The objective as numbers, for the phone's tracker (`progress` stays the words). Of the current stage (step), counted from the stage's start; a chapter of one objective has one stage, its whole length. CLEAR_ALL: creatures slain this stage, of slain plus still alive, so `of` grows when a timed wave lands. KILL_COUNT: kills this stage up to the count, of the count. KILL_BOSS: 1 once the boss is slain, else 0, of 1. SURVIVE: seconds held this stage, of the seconds to hold."
                 },
                 "timeLeft": {
                   "type": "integer",
@@ -2108,7 +2116,8 @@
                 "say",
                 "victory",
                 "defeat",
-                "finale"
+                "finale",
+                "objective"
               ]
             },
             "campaign": {
@@ -2134,6 +2143,14 @@
               "items": {
                 "type": "string"
               }
+            },
+            "step": {
+              "type": "integer",
+              "description": "Only on kind objective: the stage of the chapter's objectives now current, from 1 (docs/design/allies.md §6 Protocol)."
+            },
+            "steps": {
+              "type": "integer",
+              "description": "Only on kind objective: how many stages the chapter has."
             },
             "time": {
               "type": ["integer", "number"],

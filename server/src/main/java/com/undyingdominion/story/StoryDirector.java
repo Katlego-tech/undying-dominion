@@ -157,7 +157,14 @@ public class StoryDirector {
         }
 
         ChapterRun.Outcome before = run.outcome();
+        int stepBefore = run.step();
         ChapterRun.Outcome now = run.update();
+        if (run.step() > stepBefore) {
+            // A stage of the chain is done (allies.md §6 Protocol): its say, and the next one's text.
+            Campaign.Objective finished = Campaign.objectives(current()).get(stepBefore - 1);
+            server.broadcast(messageJson("objective", finished.say())
+                    .put("step", run.step()).put("steps", run.steps()).toString());
+        }
         List<String> lines = run.takeLines();
         if (!lines.isEmpty()) server.broadcast(message("say", lines));
 
@@ -252,7 +259,9 @@ public class StoryDirector {
                 .put("chapters", campaign.chapters().size())
                 .put("title", current().title())
                 .put("source", current().source())
-                .put("objective", current().objective().text())
+                .put("objective", run.current().text())
+                .put("step", run.step())
+                .put("steps", run.steps())
                 .put("progress", run.progress())
                 .put("outcome", run.outcome().name())
                 .put("stragglers", stragglers())
@@ -382,7 +391,7 @@ public class StoryDirector {
                 .put("chapters", campaign.chapters().size())
                 .put("title", chapter.title())
                 .put("source", chapter.source())
-                .put("objective", chapter.objective().text())
+                .put("objective", (run == null ? chapter.objective() : run.current()).text())
                 .put("lines", new JSONArray(lines));
         JSONObject next = nextArcJson(campaign);
         if (kind.equals("finale") && next != null) message.put("next", next);
@@ -412,6 +421,7 @@ public class StoryDirector {
     public String headline() {
         ChapterRun current = run;
         return "Chapter " + chapterNumber() + "/" + campaign.chapters().size() + " · " + current().title()
-                + " · " + current().objective().text() + " · " + (current == null ? "" : current.progress());
+                + " · " + (current == null ? current().objective() : current.current()).text()
+                + " · " + (current == null ? "" : current.progress());
     }
 }

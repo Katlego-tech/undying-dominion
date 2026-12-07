@@ -53,6 +53,9 @@ public class GameEngine {
 
     private final Queue<Command> inbox = new ConcurrentLinkedQueue<>();
     private final AtomicInteger nextPlayerId = new AtomicInteger(1);
+    /** How often an idle rival with nothing to fight re-aims at its goal (allies.md §3). */
+    static final int MARCH_TICKS = 20;
+
     private int nextUnitId = 1;
     private int nextCorpseId = 1;
     private int nextTrapId = 1;
@@ -1183,23 +1186,37 @@ public class GameEngine {
         if (duty != null && guardTick(unit, duty)) return;
 
         switch (unit.getOrder()) {
-            // Idle, four ways (allies.md §6): a player's unit guards, an ally follows its stance, and a
-            // rival team's unit and the wild roam. A rival has no march yet, so it roams as one with no goal.
+            // Idle, four ways (allies.md §6): a player's unit guards, an ally follows its stance, a rival
+            // team's unit marches on its goal, and the wild roam.
             case IDLE -> {
                 int owner = unit.getOwnerId();
                 if (owner > 0) {
                     guard(unit, target);
                 } else if (owner == Unit.ALLY) {
                     allies.act(unit);
+                } else if (isRival(unit)) {
+                    march(unit, target);
                 } else {
                     roam(unit, target);
                 }
             }
-            case MOVE -> followOrder(unit);
+            case MOVE -> {
+                // A rival's only plain move is the way round a foe it couldn't reach: on its beat it marches again.
+                if (isRival(unit) && onBeat(unit)) {
+                    unit.orderIdle();
+                    march(unit, null);
+                } else {
+                    followOrder(unit);
+                }
+            }
             case ATTACK_MOVE -> {
                 if (target == null) target = acquire(unit);
                 if (target != null) {
-                    engage(unit, target, true);
+                    if (isRival(unit)) {
+                        rivalEngage(unit, target, true);
+                    } else {
+                        engage(unit, target, true);
+                    }
                 } else {
                     followOrder(unit);
                 }
@@ -1254,6 +1271,64 @@ public class GameEngine {
         } else {
             wander(unit);
         }
+    }
+
+    /**
+     * A rival team's idle tick (allies.md §3 "Rival teams"): it fights what is in its aggro, as the wild do;
+     * with nothing there, every {@link #MARCH_TICKS} ticks it attack-moves to the tile of the nearest living
+     * unit of its goal type, so it cuts through whatever it meets on the way. With no goal named, or none in
+     * the world yet, it roams. Read from the tick and the world alone, so a save replays it alike.
+     */
+    private void march(Unit unit, Unit target) {
+        if (target == null) target = acquire(unit);
+        if (target != null) {
+            rivalEngage(unit, target, unit.getType().chasesWhenIdle);
+            return;
+        }
+        Unit goal = unit.getGoal() == null ? null : nearestOfType(unit, unit.getGoal());
+        if (goal == null) {
+            wander(unit);
+        } else if (onBeat(unit)) {
+            unit.orderMove(goal.getPosition(), true);
+        }
+    }
+
+    /** A rival team's unit: an owner of −2 or below. */
+    private static boolean isRival(Unit unit) {
+        return unit.getOwnerId() <= Unit.rivalOwner(0);
+    }
+
+    /** A rival's beat, every {@link #MARCH_TICKS} ticks, staggered by id so rivals don't all search on one tick. */
+    private boolean onBeat(Unit unit) {
+        return (tick + unit.getId()) % MARCH_TICKS == 0;
+    }
+
+    /**
+     * {@link #engage} for a rival, which lets go of a foe it has no way to: when the chase gives up, it drops
+     * the foe and walks on toward its goal with a plain move, which takes no new target, until its next beat
+     * (allies.md §3: it marches on, rather than stand forever before a foe across the rift). A rival with no
+     * goal keeps the wild's rule.
+     */
+    private void rivalEngage(Unit unit, Unit target, boolean chase) {
+        if (inRange(unit, target) || !chase) {
+            engage(unit, target, chase);
+            return;
+        }
+        if (stepToward(unit, target.getPosition(), true)) return;
+        Unit goal = unit.getGoal() == null ? null : nearestOfType(unit, unit.getGoal());
+        if (goal == null) return;
+        unit.clearTarget();
+        unit.clearPath();
+        unit.orderMove(goal.getPosition(), false);
+    }
+
+    /** The living unit of type {@code typeName} nearest to {@code unit}, ties to the lowest id; null when none lives. */
+    private Unit nearestOfType(Unit unit, String typeName) {
+        Position from = unit.getPosition();
+        return units.values().stream()
+                .filter(u -> u != unit && u.isAlive() && u.getType().name().equals(typeName))
+                .min(Comparator.<Unit>comparingInt(u -> u.getPosition().distanceTo(from)).thenComparingInt(Unit::getId))
+                .orElse(null);
     }
 
     // ------------------------------------------------------------------ bodyguards (docs/design/bodyguards.md)
