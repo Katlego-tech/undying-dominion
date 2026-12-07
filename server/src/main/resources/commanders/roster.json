@@ -8,7 +8,7 @@
   "energy": "Radiance",
   "verb": "Summon",
   "campaignOnly": false,
-  "unit": {"name": "DAWN_RIDER", "label": "Aurelle", "look": "HUMANOID", "hp": 90, "damage": 9, "range": 3, "attackCooldown": 12, "moveCooldown": 3, "aggro": 3, "vision": 8, "movement": "FLIES"},
+  "unit": {"name": "DAWN_RIDER", "label": "Aurelle", "look": "HUMANOID", "hp": 225, "damage": 9, "range": 3, "attackCooldown": 12, "moveCooldown": 3, "aggro": 3, "vision": 8},
   "retinue": [
     {"name": "HALO_SPRITE", "label": "Halo Sprite", "archetype": "SHOT"},
     {"name": "DAWN_HOUND", "label": "Dawn Hound", "archetype": "GRUNT", "look": "BEAST", "moveCooldown": 3, "hp": 51},
