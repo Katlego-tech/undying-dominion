@@ -19,7 +19,9 @@
                      "look": "HUMANOID", "boss": true, "stationary": true},
     "PARTY_STUMP":  {"label": "Thorn Stump", "level": 1, "hp": 40, "damage": 0, "aggro": 1, "vision": 2,
                      "look": "BEAST", "stationary": true},
-    "PARTY_GATE":   {"label": "Gatehouse", "hp": 400, "structure": "GATE"}
+    "PARTY_GATE":   {"label": "Gatehouse", "hp": 400, "structure": "GATE"},
+    "VEIL_STALKER": {"label": "Veil Stalker", "level": 7, "hp": 180, "damage": 40, "aggro": 6,
+                     "stealthed": true, "look": "HUMANOID"}
   },
   "chapters": [
     {

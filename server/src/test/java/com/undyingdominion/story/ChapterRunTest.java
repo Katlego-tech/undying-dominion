@@ -327,6 +327,13 @@ class ChapterRunTest {
         }
     }
 
+    /** Review of #85, item 2: a structure that can never be seen would block tiles and sight unseen. */
+    @Test
+    void aStealthedStructureIsRefusedWhenLoading(@org.junit.jupiter.api.io.TempDir Path dir) throws Exception {
+        assertRefusedCreature(dir, "\"structure\": \"GATE\", \"stealthed\": true",
+                "campaign.json: creature BAD_MOTE: a structure can't be stealthed");
+    }
+
     private static void assertRefusedCreature(Path dir, String fields, String message) throws Exception {
         Files.createDirectories(dir.resolve("maps"));
         Files.copy(folder().resolve("maps/yard.properties"), dir.resolve("maps/yard.properties"),

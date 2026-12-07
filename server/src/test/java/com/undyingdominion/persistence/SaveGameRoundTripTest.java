@@ -452,6 +452,35 @@ class SaveGameRoundTripTest {
         played.playOnBesides(resumed, 100);
     }
 
+    /**
+     * sight-and-scale.md §10 #4: a stealthed creature resumes exactly as saved. {@code rebuild} doesn't
+     * create units afresh, so the stalker still hidden stays hidden and the one that struck stays seen.
+     */
+    @Test
+    void stealthRoundTrips() throws Exception {
+        Campaign party = partyWith(c -> c.getJSONArray("spawns")
+                .put(new JSONObject().put("unit", "VEIL_STALKER").put("at", new JSONArray().put(new JSONArray().put(23).put(15))))
+                .put(new JSONObject().put("unit", "VEIL_STALKER").put("at", new JSONArray().put(new JSONArray().put(28).put(2)))));
+        Played played = play(party, 80);
+        List<Unit> stalkers = played.world.getUnits().stream().filter(u -> u.getType().name().equals("VEIL_STALKER")).toList();
+        assertEquals(2, stalkers.size());
+        Unit seen = stalkers.get(0).getId() < stalkers.get(1).getId() ? stalkers.get(0) : stalkers.get(1);  // placed first
+        Unit hidden = seen == stalkers.get(0) ? stalkers.get(1) : stalkers.get(0);
+        assertFalse(seen.has(Status.STEALTHED), "the stalker beside Wren has struck: " + seen.capture());
+        assertEquals(new StatusEffect(Status.STEALTHED, 0, Long.MAX_VALUE, hidden.getId()), hidden.status(Status.STEALTHED));
+        Player vesper = played.world.getPlayers().iterator().next();
+
+        Played resumed = played.resume(SaveGameCodec.toJson(played.save()));
+        Unit seenBack = resumed.world.getUnit(seen.getId());
+        Unit hiddenBack = resumed.world.getUnit(hidden.getId());
+        assertFalse(seenBack.has(Status.STEALTHED), "still seen");
+        assertEquals(hidden.status(Status.STEALTHED), hiddenBack.status(Status.STEALTHED), "still hidden, as saved");
+        assertFalse(played.world.sightOf(vesper).shows(hidden), "hidden from the player before the save");
+        assertFalse(resumed.world.sightOf(resumed.world.getPlayer(vesper.getId())).shows(hiddenBack), "and after");
+        assertEquals(played.world.capture(), resumed.world.capture());
+        played.playOnBesides(resumed, 60);
+    }
+
     /** A world and its chapter run, played from a seed; {@code resume} rebuilds both from a save's JSON. */
     private record Played(Campaign campaign, Chapter chapter, GameEngine world, ChapterRun run, Random random) {
         void tick() {

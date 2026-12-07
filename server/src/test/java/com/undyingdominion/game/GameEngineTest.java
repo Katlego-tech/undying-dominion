@@ -18,6 +18,10 @@ class GameEngineTest {
 
     private static final int SIZE = 30;
 
+    /** A wild creature created stealthed (docs/design/sight-and-scale.md §3) whose corpse can be raised. */
+    private static final UnitType STALKER = UnitType.register(UnitType.builder("GAME_ENGINE_TEST_STALKER", "Veil Stalker")
+            .stats(180, 5, 1, 10, 4).senses(6, 6).costs(-1, 15).startsStealthed(true).build());
+
     private GameEngine engine;
     private Player vesper;
 
@@ -221,6 +225,26 @@ class GameEngineTest {
         assertTrue(wolves.get(0).isRaised());
         assertEquals(50 - UnitType.WOLF.raiseCost, vesper.getSoul());
         assertTrue(engine.getCorpses().isEmpty());
+    }
+
+    /** sight-and-scale.md §10 #3: raising goes through the same creation, so a stalker rises stealthed. */
+    @Test
+    void aRaisedStalkerRisesHidden() {
+        Player corvin = join("Corvin");
+        Corpse corpse = corpseOf(STALKER, 2, 0);
+        vesper.setSoul(50);
+
+        engine.submit(new Command.Raise(vesper.getId(), corpse.id()));
+        engine.tick();
+
+        Unit stalker = owned(vesper, STALKER).get(0);
+        assertTrue(stalker.isRaised());
+        assertEquals(new StatusEffect(Status.STEALTHED, 0, Long.MAX_VALUE, stalker.getId()), stalker.status(Status.STEALTHED));
+        Position watch = stalker.getPosition().offset(stalker.getPosition().x() < SIZE / 2 ? 3 : -3, 0);
+        engine.spawn(UnitType.SKELETON_WARRIOR, corvin.getId(), watch);
+        assertTrue(engine.sightOf(corvin).sees(stalker.getPosition()), "Corvin's skeleton sees its tile");
+        assertFalse(engine.sightOf(corvin).shows(stalker), "but not the risen stalker");
+        assertTrue(engine.sightOf(vesper).shows(stalker), "which its own player always sees");
     }
 
     @Test

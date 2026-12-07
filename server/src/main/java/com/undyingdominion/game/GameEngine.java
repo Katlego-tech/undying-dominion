@@ -98,6 +98,11 @@ public class GameEngine {
     /** Insertion order is age order, so the oldest trap of a player is found first. */
     private final Map<Position, Trap> traps = new LinkedHashMap<>();
     private final List<GameEvent> events = new ArrayList<>();
+    /**
+     * Each unit that died STEALTHED this tick, by id: the players it was shown to as it died, so its DEATH
+     * reaches no one it was hidden from (SnapshotWriter, {@link #hiddenFrom}). Cleared with the events.
+     */
+    private final Map<Integer, Set<Integer>> stealthedDeaths = new HashMap<>();
     /** Areas a player's ability lets them see for a while. */
     private final List<Visibility.Reveal> reveals = new ArrayList<>();
     /** Statuses an ability applies some time after it's cast, such as Berserk's weakness. */
@@ -167,6 +172,7 @@ public class GameEngine {
     /** Advances the world by one step. */
     public void tick() {
         events.clear();
+        stealthedDeaths.clear();
         sightThisTick.clear();
         nodesThisTick = 0;
 
@@ -711,6 +717,7 @@ public class GameEngine {
         int dismissed = 0;
         for (Unit unit : loyalUnits(player, unitIds)) {
             if (unit.getType().isCommander()) continue;
+            noteStealthedDeath(unit);
             events.add(GameEvent.at(GameEvent.Kind.DEATH, unit));
             removeUnit(unit);
             dismissed++;
@@ -948,6 +955,28 @@ public class GameEngine {
         return owner != null && sightThisTick.computeIfAbsent(owner.getId(), id -> sightOf(owner)).shows(other);
     }
 
+    /** Remembers who a unit dying STEALTHED is shown to right now, before it leaves the field. */
+    private void noteStealthedDeath(Unit unit) {
+        if (!unit.has(Status.STEALTHED)) return;
+        Set<Integer> shownTo = new HashSet<>();
+        for (Player player : players.values()) {
+            if (sightOf(player).shows(unit)) shownTo.add(player.getId());
+        }
+        stealthedDeaths.put(unit.getId(), shownTo);
+    }
+
+    /**
+     * Whether stealth hides the unit {@code unitId} from {@code player}, whose {@code sight} this is: a
+     * STEALTHED unit on the field it isn't shown, or one that died STEALTHED this tick while not shown to
+     * them. False for every other unit, so an event about it is judged by its tile alone, as before.
+     */
+    public boolean hiddenFrom(Player player, int unitId, Visibility sight) {
+        Unit unit = units.get(unitId);
+        if (unit != null) return unit.has(Status.STEALTHED) && !sight.shows(unit);
+        Set<Integer> shownTo = stealthedDeaths.get(unitId);
+        return shownTo != null && !shownTo.contains(player.getId());
+    }
+
     /** What a player can see this tick, stealth and reveals included, shared with their team-mates. */
     public Visibility sightOf(Player player) {
         return Visibility.of(map, units.values(), player.getId(),
@@ -973,6 +1002,7 @@ public class GameEngine {
             }
             for (Unit unit : falling) {
                 removeUnit(unit);
+                noteStealthedDeath(unit);
                 Position at = unit.getPosition();
                 events.add(new GameEvent(GameEvent.Kind.DEATH, unit.getId(), killingBlowOwner(unit), at.x(), at.y(), 0, 0));
                 creditKill(unit);
@@ -1094,6 +1124,7 @@ public class GameEngine {
                 continue;
             }
             if (tick < unit.getExpiresAtTick()) continue;
+            noteStealthedDeath(unit);
             events.add(GameEvent.at(GameEvent.Kind.DEATH, unit));
             removeUnit(unit);
             if (owner != null) owner.notice("Your raised " + unit.getType().label + " returns to the dead.");
@@ -1105,6 +1136,7 @@ public class GameEngine {
         for (Unit unit : new ArrayList<>(units.values())) {
             if (unit.isRaised() || !unit.isAlive() || unit.getExpiresAtTick() == Unit.NO_EXPIRY) continue;
             if (tick < unit.getExpiresAtTick()) continue;
+            noteStealthedDeath(unit);
             events.add(GameEvent.at(GameEvent.Kind.DEATH, unit));
             removeUnit(unit);
         }
@@ -1756,6 +1788,9 @@ public class GameEngine {
 
     private Unit addUnit(UnitType type, int ownerId, Position position, boolean raised) {
         Unit unit = new Unit(nextUnitId++, type, ownerId, position, raised);
+        // A stealthed type is created hidden, however it comes to stand (sight-and-scale.md §3); rebuild
+        // doesn't come through here, so a resumed unit keeps exactly the status it was saved with.
+        if (type.startsStealthed) unit.apply(new StatusEffect(Status.STEALTHED, 0, Long.MAX_VALUE, unit.getId()));
         units.put(unit.getId(), unit);
         stand(unit);
         return unit;
