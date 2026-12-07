@@ -1461,9 +1461,7 @@ public class GameEngine {
         UnitType type = unit.getType();
         Map<Position, Unit> layer = layerOf(type);
         // A flyer springs no trap, so it routes round none.
-        // A walker's way is closed by a structure, as by a wall.
         Predicate<Position> ownTrap = layer == air ? p -> false : p -> {
-            if (structures.containsKey(p)) return true;
             Trap trap = traps.get(p);
             return trap != null && (trap.ownerId() == unit.getOwnerId() || sides.friendly(trap.ownerId(), unit.allegiance()));
         };
@@ -1471,7 +1469,7 @@ public class GameEngine {
         boolean goalMoved = !goal.equals(unit.getPathGoal());
         boolean due = tick - unit.getPathComputedTick() >= 3;
         if (unit.path().isEmpty() ? (goalMoved || due) : (goalMoved && due)) {
-            unit.setPath(pathfinder.findPath(unit.getPosition(), goal, ownTrap, type.movement, NO_EXTRA_COST), goal, tick);
+            unit.setPath(pathfinder.findPath(unit.getPosition(), goal, ownTrap, type.movement, NO_EXTRA_COST, wallsFor(type)), goal, tick);
         }
         Position next = unit.path().peekFirst();
         if (next == null) return false;
@@ -1486,7 +1484,7 @@ public class GameEngine {
             List<Position> detour = pathfinder.findPath(unit.getPosition(), goal, p -> {
                 Unit other = layer.get(p);
                 return (other != null && other != unit) || ownTrap.test(p);
-            }, type.movement, NO_EXTRA_COST);
+            }, type.movement, NO_EXTRA_COST, wallsFor(type));
             unit.setPath(detour, goal, tick);
             return !detour.isEmpty() || chasing;
         }
@@ -1634,8 +1632,13 @@ public class GameEngine {
         Map<Position, Unit> layer = layerOf(unit.getType());
         return pathfinder.findPath(unit.getPosition(), goal, p -> {
             Unit other = layer.get(p);
-            return (other != null && other != unit) || layer == occupancy && structures.containsKey(p);
-        }, unit.getType().movement, NO_EXTRA_COST);
+            return other != null && other != unit;
+        }, unit.getType().movement, NO_EXTRA_COST, wallsFor(unit.getType()));
+    }
+
+    /** The tiles closed to a type's routes as walls are: every standing structure, for a walker; none for a flyer. */
+    private Predicate<Position> wallsFor(UnitType type) {
+        return layerOf(type) == occupancy ? structures::containsKey : p -> false;
     }
 
     /** A unit an ability places for no energy: in the legion, and crumbling after {@code ticks} if that's not 0. */

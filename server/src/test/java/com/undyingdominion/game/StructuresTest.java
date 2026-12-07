@@ -24,6 +24,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class StructuresTest {
 
+    /** A ground unit that never moves or strikes. */
+    private static final UnitType POST = UnitType.register(UnitType.builder("STRUCTURES_TEST_POST", "Training Post")
+            .stats(500, 0, 0, 10, 4).senses(0, 4).stationary(true).build());
+
     private static GameMap keep;
     private static UnitType gate;
     private static UnitType bramble;
@@ -162,6 +166,117 @@ class StructuresTest {
         assertTrue(attacks.stream().anyMatch(e -> e.a() == archer.getId()));
         assertTrue(wild.getHp() < gate.maxHp);
         assertTrue(player.takeNotices().stream().noneMatch(n -> n.contains("can't reach")));
+    }
+
+    @Test
+    void aStructureWithSkillsNeverCasts() {
+        int id = joinId();
+        Unit ward = engine.spawn(UnitType.valueOf("KEEP_WARD_GATE"), Unit.NEUTRAL, new Position(30, 9));
+        Unit near = engine.spawn(POST, id, new Position(31, 10));
+        for (int i = 0; i < 40; i++) {
+            engine.tick();
+            assertTrue(engine.getEvents().stream().noneMatch(e -> e.a() == ward.getId()), "a structure's skills never fire");
+        }
+        assertEquals(POST.maxHp, near.getHp());
+    }
+
+    @Test
+    void creatureSkillsNeverAimAtStructures() {
+        int id = joinId();
+        // A wounded wild gate beside a wild healer: never the most wounded ally.
+        Unit mender = engine.spawn(UnitType.valueOf("KEEP_MENDER"), Unit.NEUTRAL, new Position(34, 10));
+        Unit wild = engine.spawn(gate, Unit.NEUTRAL, new Position(30, 10));
+        wild.takeDamage(200, Unit.NEUTRAL);
+        Unit foe = engine.spawn(POST, id, new Position(36, 12));  // puts the healer in combat
+        for (int i = 0; i < 30; i++) {
+            engine.tick();
+            assertTrue(engine.getEvents().stream().noneMatch(e -> e.kind() == GameEvent.Kind.CAST && e.b() == wild.getId()),
+                    "the healer never picks the gate");
+        }
+        assertEquals(gate.maxHp - 200, wild.getHp(), "the healer leaves the gate alone");
+        Unit hound = engine.spawn(UnitType.valueOf("KEEP_HOUND"), Unit.NEUTRAL, new Position(34, 12));
+        hound.takeDamage(40, id);
+        int hp = hound.getHp();
+        for (int i = 0; i < 40 && hound.getHp() == hp; i++) engine.tick();
+        assertTrue(hound.getHp() > hp, "and mends a wounded creature");
+        assertTrue(mender.isAlive());
+
+        // A wild beam with only a player's gate in range: no combat, nothing aimed at.
+        foe.takeDamage(10_000, Unit.NEUTRAL);
+        engine.tick();
+        Unit beacon = engine.spawn(UnitType.valueOf("KEEP_BEACON"), Unit.NEUTRAL, new Position(38, 2));
+        Unit own = engine.spawn(gate, id, new Position(38, 5));
+        for (int i = 0; i < 20; i++) {
+            engine.tick();
+            assertTrue(engine.getEvents().stream().noneMatch(e -> e.kind() == GameEvent.Kind.CAST && e.a() == beacon.getId()),
+                    "a structure is never a skill's target");
+        }
+        assertEquals(gate.maxHp, own.getHp());
+    }
+
+    @Test
+    void aWalkerCannotSlipBetweenADiagonalRun() {
+        int id = joinId();
+        engine.spawn(gate, Unit.NEUTRAL, new Position(30, 8));
+        engine.spawn(gate, Unit.NEUTRAL, new Position(31, 9));
+        Unit walker = engine.spawn(UnitType.SKELETON_WARRIOR, id, new Position(31, 8));
+        Position goal = new Position(30, 9);
+        engine.submit(new Command.Move(id, List.of(walker.getId()), goal, false));
+        Position first = null;
+        for (int i = 0; i < 60 && !walker.getPosition().equals(goal); i++) {
+            engine.tick();
+            if (first == null && !walker.getPosition().equals(new Position(31, 8))) first = walker.getPosition();
+        }
+        assertEquals(goal, walker.getPosition(), "it gets there");
+        assertTrue(first != null && !first.equals(goal), "the long way round, not through the joined corner: " + first);
+    }
+
+    @Test
+    void theRunsFallIsCreditedToWhoeverFelledIt() {
+        int id = joinId();
+        List<Unit> run = new ArrayList<>();
+        for (int y = 8; y <= 11; y++) run.add(engine.spawn(gate, Unit.NEUTRAL, new Position(30, y)));
+        run.get(3).takeDamage(10_000, id);
+        engine.tick();
+        List<GameEvent> deaths = engine.getEvents().stream().filter(e -> e.kind() == GameEvent.Kind.DEATH).toList();
+        assertEquals(4, deaths.size());
+        assertTrue(deaths.stream().allMatch(e -> e.b() == id), "every tile is credited to the player: " + deaths);
+    }
+
+    @Test
+    void coverIsRestoredOnResume() {
+        for (int y = 8; y <= 11; y++) engine.spawn(gate, Unit.NEUTRAL, new Position(30, y));
+        Unit west = engine.spawn(POST, Unit.NEUTRAL, new Position(28, 9));
+        Unit east = engine.spawn(POST, Unit.NEUTRAL, new Position(32, 9));
+        GameEngine resumed = GameEngine.rebuild(keep, engine.getRules(), new Random(3), engine.capture());
+        assertFalse(resumed.lineOfSight(resumed.getUnit(west.getId()), resumed.getUnit(east.getId())),
+                "the gate blocks sight after a resume");
+        assertFalse(resumed.canStand(UnitType.SKELETON_WARRIOR, new Position(30, 9)), "and its tile is taken");
+    }
+
+    @Test
+    void aBeamStopsAtAStandingGate() {
+        int id = joinId();
+        for (int y = 8; y <= 11; y++) engine.spawn(gate, Unit.NEUTRAL, new Position(30, y));
+        engine.spawn(UnitType.valueOf("KEEP_BEACON"), Unit.NEUTRAL, new Position(36, 10));
+        Unit front = engine.spawn(POST, id, new Position(33, 10));
+        Unit behind = engine.spawn(POST, id, new Position(28, 10));
+        for (int i = 0; i < 5 && front.getHp() == POST.maxHp; i++) engine.tick();
+        assertTrue(front.getHp() < POST.maxHp, "the beam hits what's before the gate");
+        assertEquals(POST.maxHp, behind.getHp(), "and stops at the gate");
+    }
+
+    @Test
+    void aPushLeavesAStructureWhereItStands() {
+        Player pyre = join("Pyre", "WARD_MAGE");
+        Unit mage = engine.commanderOf(pyre);
+        engine.place(mage, new Position(30, 12));
+        Unit wild = engine.spawn(gate, Unit.NEUTRAL, new Position(30, 11));
+        pyre.setSoul(100);
+        engine.submit(new Command.Cast(pyre.getId(), "fire-ring", null, null));
+        engine.tick();
+        assertTrue(wild.getHp() < gate.maxHp, "the ring's blast reaches it");
+        assertEquals(new Position(30, 11), wild.getPosition(), "the push doesn't move it");
     }
 
     /** Joins a player as a roster commander in the start corner, far from the structures. */

@@ -807,6 +807,24 @@ class ChapterRunTest {
         return run.stragglers();
     }
 
+    @Test
+    void aCreatureMarkedStructureNoneIsAnOrdinaryCreature(@org.junit.jupiter.api.io.TempDir Path dir) throws Exception {
+        Files.createDirectories(dir.resolve("maps"));
+        Files.copy(folder().resolve("maps/yard.properties"), dir.resolve("maps/yard.properties"));
+        Files.writeString(dir.resolve("campaign.json"), """
+                {"title": "Plain", "creatures": {"PLAIN_MOTE": {"label": "Plain Mote", "hp": 10, "structure": "NONE"}},
+                 "chapters": [{"id": "x", "title": "X", "map": "maps/yard.properties",
+                  "start": {"area": [1, 1, 2, 2]}, "objective": {"kind": "SURVIVE", "seconds": 5, "text": "t"}}]}
+                """);
+        Campaign.load(dir);
+        UnitType mote = UnitType.valueOf("PLAIN_MOTE");
+        assertFalse(mote.isStructure());
+        assertEquals(8, mote.damage, "a creature's defaults");
+        assertEquals(15, mote.raiseCost);
+        assertEquals(UnitType.Look.BEAST, mote.look);
+        assertFalse(mote.blocksSight);
+    }
+
     private static void assertRefusedKeep(Path dir, String message,
                                           java.util.function.Consumer<org.json.JSONObject> breakChapter) throws Exception {
         Path copy = Files.createTempDirectory(dir, "keep");
