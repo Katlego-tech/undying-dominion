@@ -177,7 +177,7 @@ public final class SaveGameCodec {
                     .put("x", t.position().x())
                     .put("y", t.position().y()));
         }
-        return new JSONObject()
+        JSONObject world = new JSONObject()
                 .put("tick", engine.tick())
                 .put("nextPlayerId", engine.nextPlayerId())
                 .put("nextUnitId", engine.nextUnitId())
@@ -188,6 +188,9 @@ public final class SaveGameCodec {
                 .put("units", units)
                 .put("corpses", corpses)
                 .put("traps", traps);
+        // A horde's waiting units (sight-and-scale.md §3), only while any wait: a world without horde writes none.
+        if (!engine.pathWaits().isEmpty()) world.put("pathWaits", new JSONObject(new TreeMap<>(engine.pathWaits())));
+        return world;
     }
 
     /** A save from before the ossuary has none: the player carried no corpses. */
@@ -256,7 +259,15 @@ public final class SaveGameCodec {
         return new EngineState(json.getLong("tick"), json.getInt("nextPlayerId"), json.getInt("nextUnitId"),
                 json.getInt("nextCorpseId"), json.getInt("nextTrapId"),
                 json.isNull("startArea") ? null : ints(json.getJSONArray("startArea")),
-                players, units, corpses, traps);
+                players, units, corpses, traps, pathWaits(json.optJSONObject("pathWaits")));
+    }
+
+    /** A horde's waiting units, id to the tick each was first refused; a save from before them has none. */
+    private static Map<Integer, Long> pathWaits(JSONObject json) {
+        Map<Integer, Long> waits = new TreeMap<>();
+        if (json == null) return waits;
+        for (String id : json.keySet()) waits.put(Integer.parseInt(id), json.getLong(id));
+        return waits;
     }
 
     // ------------------------------------------------------------------ helpers

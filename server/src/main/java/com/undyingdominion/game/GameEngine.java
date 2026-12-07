@@ -11,6 +11,7 @@ import com.undyingdominion.world.Terrain;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -55,6 +56,13 @@ public class GameEngine {
      * starts (docs/design/sight-and-scale.md §3); with {@code pathNodesPerTick} set, no search starts at or past it.
      */
     private long nodesThisTick;
+    /**
+     * Horde pathing: each unit refused a route search or a detour, by id, with the tick it was first refused.
+     * They are updated before everyone else, longest-waiting first, so the budget can't starve anyone.
+     */
+    private final Map<Integer, Long> pathWaits = new HashMap<>();
+    /** Whether the unit being updated was refused a search during its update. */
+    private boolean refusedThisUpdate;
 
     private final Queue<Command> inbox = new ConcurrentLinkedQueue<>();
     private final AtomicInteger nextPlayerId = new AtomicInteger(1);
@@ -172,8 +180,15 @@ public class GameEngine {
         regenerateSoul();
         tickStatuses();
 
-        for (Unit unit : new ArrayList<>(units.values())) {
-            if (unit.isAlive()) update(unit);
+        for (Unit unit : visitOrder()) {
+            if (!unit.isAlive()) {
+                pathWaits.remove(unit.getId());
+                continue;
+            }
+            refusedThisUpdate = false;
+            update(unit);
+            // A unit that asked for no search, or got one, waits no longer.
+            if (!refusedThisUpdate) pathWaits.remove(unit.getId());
         }
 
         returnTheRaised();
@@ -1622,11 +1637,15 @@ public class GameEngine {
         boolean goalMoved = !goal.equals(unit.getPathGoal());
         boolean due = tick - unit.getPathComputedTick() >= 3;
         if (unit.path().isEmpty() ? (goalMoved || due) : (goalMoved && due)) {
-            // Over a horde's budget the unit keeps its order and asks again next tick, in insertion order.
-            if (!searchesLeft()) return true;
-            long before = pathfinder.expanded();
-            unit.setPath(pathfinder.findPath(unit.getPosition(), goal, ownTrap, type.movement, breach(unit), closed), goal, tick);
-            nodesThisTick += pathfinder.expanded() - before;
+            if (searchesLeft()) {
+                long before = pathfinder.expanded();
+                unit.setPath(pathfinder.findPath(unit.getPosition(), goal, ownTrap, type.movement, breach(unit), closed), goal, tick);
+                nodesThisTick += pathfinder.expanded() - before;
+            } else {
+                // Over a horde's budget the unit keeps its order, walks on along any route it has, and asks again next tick.
+                refused(unit);
+                if (unit.path().isEmpty()) return true;
+            }
         }
         Position next = unit.path().peekFirst();
         if (next == null) return false;
@@ -1645,7 +1664,10 @@ public class GameEngine {
             unit.incrementBlocked();
             if (unit.getBlockedTicks() < 3) return true;
             if (!chasing && next.equals(goal)) return false;
-            if (!searchesLeft()) return true;
+            if (!searchesLeft()) {
+                refused(unit);
+                return true;
+            }
 
             long before = pathfinder.expanded();
             List<Position> detour = pathfinder.findPath(unit.getPosition(), goal, p -> {
@@ -1666,6 +1688,35 @@ public class GameEngine {
     /** Whether a route search or a detour may start this tick: always, unless a horde's node budget is spent. */
     private boolean searchesLeft() {
         return rules.pathNodesPerTick() == 0 || nodesThisTick < rules.pathNodesPerTick();
+    }
+
+    /**
+     * The order units are updated in this tick: insertion order, except that in a horde world the units refused a
+     * search on an earlier tick go first, longest-waiting first, ties in insertion order (sight-and-scale.md §3).
+     * With nobody waiting, as always without horde, it is insertion order.
+     */
+    private List<Unit> visitOrder() {
+        List<Unit> order = new ArrayList<>(units.values());
+        if (pathWaits.isEmpty()) return order;
+        pathWaits.keySet().retainAll(units.keySet());
+        List<Unit> waiting = new ArrayList<>();
+        List<Unit> rest = new ArrayList<>();
+        for (Unit unit : order) (pathWaits.containsKey(unit.getId()) ? waiting : rest).add(unit);
+        // A stable sort, so equal waits keep insertion order.
+        waiting.sort(Comparator.comparingLong(unit -> pathWaits.get(unit.getId())));
+        waiting.addAll(rest);
+        return waiting;
+    }
+
+    /** Notes that a unit was refused a search: it waits from this tick, unless it was already waiting. */
+    private void refused(Unit unit) {
+        refusedThisUpdate = true;
+        pathWaits.putIfAbsent(unit.getId(), tick);
+    }
+
+    /** The units waiting for a search, by id, with the tick each was first refused. */
+    Map<Integer, Long> pathWaits() {
+        return Collections.unmodifiableMap(pathWaits);
     }
 
     /** Path nodes this tick's route searches and detours have expanded so far (the whole last tick, between ticks). */
@@ -2072,7 +2123,8 @@ public class GameEngine {
                 players.values().stream().map(Player::capture).toList(),
                 units.values().stream().map(Unit::capture).toList(),
                 List.copyOf(corpses.values()),
-                List.copyOf(traps.values()));
+                List.copyOf(traps.values()),
+                pathWaits);
     }
 
     /** A world carrying on from a capture, on the map and rules it was captured with. */
@@ -2104,6 +2156,7 @@ public class GameEngine {
         }
         for (Corpse corpse : state.corpses()) engine.corpses.put(corpse.id(), corpse);
         for (Trap trap : state.traps()) engine.traps.put(trap.position(), trap);
+        engine.pathWaits.putAll(state.pathWaits());
         return engine;
     }
 

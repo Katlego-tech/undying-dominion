@@ -22,13 +22,16 @@ public class Pathfinder {
             {1, 1}, {1, -1}, {-1, 1}, {-1, -1}
     };
 
+    /** How many nodes a search looks at unless told otherwise: a full route's cap, and a detour's outside a horde. */
+    public static final int DEFAULT_LIMIT = 4000;
+
     private final GameMap map;
     private final int maxExpanded;
     /** Nodes expanded by every search since this finder was made (docs/design/sight-and-scale.md §3). */
     private long expanded;
 
     public Pathfinder(GameMap map) {
-        this(map, 4000);
+        this(map, DEFAULT_LIMIT);
     }
 
     public Pathfinder(GameMap map, int maxExpanded) {

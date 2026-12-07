@@ -135,6 +135,27 @@ class SaveGameRoundTripTest {
     }
 
     @Test
+    void hordeWaitsRoundTripAndASaveWithoutThemHasNone() {
+        EngineState captured = engine.capture();
+        assertTrue(captured.pathWaits().isEmpty(), "a world without horde never waits");
+        assertFalse(SaveGameCodec.toJson(save(captured)).contains("pathWaits"), "and its save says nothing of it");
+
+        int id = captured.units().getFirst().id();
+        EngineState waiting = new EngineState(captured.tick(), captured.nextPlayerId(), captured.nextUnitId(),
+                captured.nextCorpseId(), captured.nextTrapId(), captured.startArea(), captured.players(),
+                captured.units(), captured.corpses(), captured.traps(), Map.of(id, captured.tick() - 4));
+        SaveGame save = save(waiting);
+        String json = SaveGameCodec.toJson(save);
+        assertEquals(save, SaveGameCodec.fromJson(json));
+        assertEquals(waiting, GameEngine.rebuild(engine.getMap(), engine.getRules(), new Random(), waiting).capture());
+
+        JSONObject before = new JSONObject(json);
+        before.getJSONObject("engine").remove("pathWaits");
+        assertEquals(Map.of(), SaveGameCodec.fromJson(before.toString()).engine().pathWaits(),
+                "a save from before horde pathing has nobody waiting");
+    }
+
+    @Test
     void statusesShieldAndCooldownsRoundTrip() {
         Player vesper = engine.getPlayer(1);
         Unit necromancer = engine.getUnit(vesper.getNecromancerId());

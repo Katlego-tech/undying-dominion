@@ -1194,6 +1194,9 @@ class GameEngineTest {
         assertTrue(most >= 60_000, "the budget was reached, so some hounds waited: " + most);
         assertEquals(nodes, crowdAtAGap(GameRules.defaults().maxNeutrals(0).horde(), 7),
                 "who waits is the same from one seed");
+        // 100 hounds ask, and at least 15 searches of at most 4,000 nodes start in every tick, the longest-waiting
+        // first: no hound is refused more than ceil(100 / 15) + 1 = 8 ticks in a row.
+        assertTrue(longestCrowdWait <= 8, "a hound waited " + longestCrowdWait + " ticks in a row");
     }
 
     @Test
@@ -1229,11 +1232,26 @@ class GameEngineTest {
             world.spawn(UnitType.WOLF, Unit.NEUTRAL, new Position(25 + i % 50, 20 + i / 50 * 2)).orderMove(walledIn, true);
         }
         List<Long> nodes = new java.util.ArrayList<>();
+        longestCrowdWait = 0;
         for (int t = 0; t < 60; t++) {
             world.tick();
             nodes.add(world.nodesThisTick());
+            longestCrowdWait = Math.max(longestCrowdWait, longestWait(world));
+            for (int id : world.pathWaits().keySet()) {
+                Unit waiting = world.getUnit(id);
+                assertEquals(Unit.Order.ATTACK_MOVE, waiting.getOrder(), "a refused hound keeps its order");
+                assertEquals(walledIn, waiting.getDestination());
+            }
         }
         return nodes;
+    }
+
+    /** The most ticks in a row the last {@link #crowdAtAGap} run refused one hound a search. */
+    private static long longestCrowdWait;
+
+    /** How many ticks in a row the unit refused longest has been refused, as the tick ends. */
+    private static long longestWait(GameEngine world) {
+        return world.pathWaits().values().stream().mapToLong(since -> world.getTick() - since).max().orElse(0);
     }
 
     /**
@@ -1250,5 +1268,148 @@ class GameEngineTest {
             most = Math.max(most, world.nodesThisTick());
         }
         return most;
+    }
+
+    @Test
+    void anOverBudgetUnitFollowsTheRouteItHas() {
+        GameEngine world = spentHordeWorld();
+        Unit walker = world.spawn(UnitType.WOLF, Unit.NEUTRAL, new Position(10, 20));
+        walker.setPath(List.of(new Position(11, 20), new Position(12, 20)), new Position(12, 20), -10);
+        long nodes = world.nodesThisTick();
+
+        assertTrue(world.stepToward(walker, new Position(30, 20), false), "its goal moved and its route is due a search");
+
+        assertEquals(new Position(11, 20), walker.getPosition(), "refused, it walks on along the route it has");
+        assertEquals(nodes, world.nodesThisTick(), "and searches nothing");
+        assertTrue(world.pathWaits().containsKey(walker.getId()), "it asks again next tick");
+    }
+
+    @Test
+    void anOverBudgetBlockedUnitWaitsForItsDetour() {
+        GameEngine world = spentHordeWorld();
+        world.spawn(HORDE_POST, Unit.NEUTRAL, new Position(11, 20));
+        Unit walker = world.spawn(UnitType.WOLF, Unit.NEUTRAL, new Position(10, 20));
+        Position goal = new Position(30, 20);
+        walker.orderMove(goal, false);
+        walker.setPath(List.of(new Position(11, 20), new Position(12, 20)), goal, world.getTick());
+        for (int i = 0; i < 3; i++) walker.incrementBlocked();
+        long nodes = world.nodesThisTick();
+
+        assertTrue(world.stepToward(walker, goal, false));
+
+        assertEquals(nodes, world.nodesThisTick(), "no detour starts once the budget is spent");
+        assertEquals(new Position(11, 20), walker.path().peekFirst(), "it keeps its route");
+        assertEquals(new Position(10, 20), walker.getPosition());
+        assertEquals(Unit.Order.MOVE, walker.getOrder(), "and its order");
+        assertTrue(world.pathWaits().containsKey(walker.getId()));
+    }
+
+    /** A horde world whose last tick spent the whole budget: 20 hounds each searched for a walled-in tile. */
+    private static GameEngine spentHordeWorld() {
+        GameEngine world = new GameEngine(boxedField(), GameRules.defaults().maxNeutrals(0).horde(), new Random(7));
+        for (int i = 0; i < 20; i++) {
+            world.spawn(UnitType.WOLF, Unit.NEUTRAL, new Position(10 + i, 5)).orderMove(new Position(50, 50), true);
+        }
+        world.tick();
+        assertTrue(world.nodesThisTick() >= 60_000, "the budget is spent: " + world.nodesThisTick());
+        return world;
+    }
+
+    /** A 100 x 60 field with a ruins box round [50, 50]: a tile no ground unit reaches. */
+    private static GameMap boxedField() {
+        return new GameMap(100, 60, List.of(
+                new com.undyingdominion.world.Obstacle(48, 48, 52, 48, com.undyingdominion.world.Terrain.RUINS),
+                new com.undyingdominion.world.Obstacle(48, 52, 52, 52, com.undyingdominion.world.Terrain.RUINS),
+                new com.undyingdominion.world.Obstacle(48, 49, 48, 51, com.undyingdominion.world.Terrain.RUINS),
+                new com.undyingdominion.world.Obstacle(52, 49, 52, 51, com.undyingdominion.world.Terrain.RUINS)));
+    }
+
+    /**
+     * Units that can never reach what they chase ask for a search every 3 ticks, far more than the budget: 346
+     * units, at most 4,000 nodes a search, so at least 15 searches start in every tick. Served the
+     * longest-waiting first, no unit is refused more than ceil(346 / 15) + 1 = 25 ticks in a row.
+     */
+    @Test
+    void aSaturatedHordeServesTheLongestWaitingFirst() {
+        Saturation s = saturation(new Random(11));
+        List<Long> nodes = new java.util.ArrayList<>();
+
+        long longest = play(s.world(), 150, nodes);
+
+        assertTrue(nodes.stream().allMatch(n -> n <= 64_000), "a tick passed 64,000 nodes: " + nodes);
+        assertTrue(nodes.stream().filter(n -> n >= 60_000).count() >= 140, "the budget is saturated: " + nodes);
+        assertTrue(longest <= 25, "a unit waited " + longest + " ticks in a row");
+
+        // A skeleton raised now is the last unit in the world, and its player sends it across open ground.
+        Unit late = s.world().spawn(UnitType.SKELETON_WARRIOR, s.player().getId(), new Position(5, 50));
+        s.world().submit(new Command.Move(s.player().getId(), List.of(late.getId()), new Position(15, 50), false));
+        int ticks = 0;
+        while (late.getPosition().equals(new Position(5, 50)) && ticks < 100) {
+            s.world().tick();
+            ticks++;
+        }
+        assertTrue(ticks <= LATE_STEP_TICKS, "the late skeleton took its first step after " + ticks + " ticks");
+    }
+
+    @Test
+    void aSaturatedHordeReplaysFromASeedAndFromASave() {
+        Saturation first = saturation(new Random(11));
+        List<Long> firstNodes = new java.util.ArrayList<>();
+        play(first.world(), 150, firstNodes);
+
+        Saturation again = saturation(new Random(11));
+        List<Long> againNodes = new java.util.ArrayList<>();
+        play(again.world(), 150, againNodes);
+        assertEquals(firstNodes, againNodes, "the same searches, tick by tick, from one seed");
+        assertEquals(first.world().capture(), again.world().capture());
+
+        Saturation saved = saturation(new Random(11));
+        List<Long> resumedNodes = new java.util.ArrayList<>();
+        play(saved.world(), 75, resumedNodes);
+        EngineState state = saved.world().capture();
+        assertFalse(state.pathWaits().isEmpty(), "saved with units waiting");
+        Random random = com.undyingdominion.persistence.RandomState.restore(
+                com.undyingdominion.persistence.RandomState.of(saved.random()));
+        GameEngine resumed = GameEngine.rebuild(saved.world().getMap(), saved.world().getRules(), random, state);
+        play(resumed, 75, resumedNodes);
+        assertEquals(firstNodes, resumedNodes, "the same searches, tick by tick, after a resume");
+        assertEquals(first.world().capture(), resumed.capture());
+    }
+
+    /**
+     * About a second: the late skeleton's first step under the saturated budget (11 ticks as built). It queues
+     * behind everyone already waiting, so its worst case is the same 25 ticks as anyone's.
+     */
+    private static final int LATE_STEP_TICKS = 12;
+
+    private record Saturation(GameEngine world, Random random, Player player) {}
+
+    /**
+     * The review's saturation: on a 100 x 60 field, 300 wild wolves above an abyss line at y = 40 and 45 of a
+     * player's skeletons below it, each in the other's aggro across it, so every one of them chases a foe it
+     * can't reach; the player's necromancer rises far off in a corner.
+     */
+    private static Saturation saturation(Random random) {
+        GameMap map = new GameMap(100, 60, List.of(
+                new com.undyingdominion.world.Obstacle(0, 40, 99, 40, com.undyingdominion.world.Terrain.ABYSS)));
+        GameEngine world = new GameEngine(map, GameRules.defaults().maxNeutrals(0).soulRegenPerSecond(0).horde(), random);
+        world.setStartArea(90, 55, 95, 58);
+        int id = world.allocatePlayerId();
+        world.submit(new Command.Join(id, "Vesper"));
+        world.tick();
+        for (int i = 0; i < 300; i++) world.spawn(UnitType.WOLF, Unit.NEUTRAL, new Position(i % 100, 39 - i / 100));
+        for (int i = 0; i < 45; i++) world.spawn(UnitType.SKELETON_WARRIOR, id, new Position(5 + 2 * i, 42));
+        return new Saturation(world, random, world.getPlayer(id));
+    }
+
+    /** Plays some ticks, adding each tick's nodes; the most ticks in a row any unit was refused. */
+    private static long play(GameEngine world, int ticks, List<Long> nodes) {
+        long longest = 0;
+        for (int t = 0; t < ticks; t++) {
+            world.tick();
+            nodes.add(world.nodesThisTick());
+            longest = Math.max(longest, longestWait(world));
+        }
+        return longest;
     }
 }

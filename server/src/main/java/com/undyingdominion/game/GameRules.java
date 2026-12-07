@@ -1,5 +1,7 @@
 package com.undyingdominion.game;
 
+import com.undyingdominion.world.Pathfinder;
+
 /**
  * Tunable numbers that are not tied to a single unit type. Built once before the engine starts,
  * with fluent setters, e.g. {@code GameRules.defaults().maxNeutrals(0)}.
@@ -85,7 +87,7 @@ public final class GameRules {
      * may start under (0, no limit), and how far one detour round other units looks (today's search cap).
      */
     private int pathNodesPerTick = 0;
-    private int detourSearchLimit = 4000;
+    private int detourSearchLimit = Pathfinder.DEFAULT_LIMIT;
 
     public static GameRules defaults() {
         return new GameRules();
