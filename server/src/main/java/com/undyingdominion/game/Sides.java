@@ -11,8 +11,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * player's team is a fact about this world: an owner id alone can't say that players 1 and 3 are
  * team-mates.
  *
- * <p>With no {@link #assign} call every owner is alone and {@link #friendly} is {@code a == b}, so
- * the free-for-all and the campaign play exactly as they did before teams.
+ * <p>With no {@link #assign} call and no {@link Unit#ALLY} units every owner is alone and
+ * {@link #friendly} is {@code a == b}, so the free-for-all and a campaign without allies play exactly
+ * as they did before teams.
  */
 public final class Sides {
 
@@ -34,11 +35,13 @@ public final class Sides {
     }
 
     /**
-     * Whether two owners are on one side: the same owner (rule 1), or two players on one team
-     * (rule 2). Not transitive in general, so it's a relation, not a side number.
+     * Whether two owners are on one side: the same owner (rule 1), two players on one team (rule 2),
+     * or the allies and any player (rule 3, docs/design/allies.md §3). Not transitive: two players can
+     * both be friends with the allies and still be enemies, so it's a relation, not a side number.
      */
     public boolean friendly(int ownerA, int ownerB) {
         if (ownerA == ownerB) return true;
+        if (ownerA == Unit.ALLY && ownerB > 0 || ownerA > 0 && ownerB == Unit.ALLY) return true;
         return ownerA > 0 && ownerB > 0 && teamOf(ownerA) != 0 && teamOf(ownerA) == teamOf(ownerB);
     }
 

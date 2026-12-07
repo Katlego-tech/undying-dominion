@@ -297,7 +297,7 @@ public class ChapterRun {
         for (int[] p : spawn.at()) {
             Position position = new Position(p[0], p[1]);
             if (engine.isFree(position, type)) {
-                count(engine.spawn(type, Unit.NEUTRAL, position));
+                count(place(spawn, type, position));
                 seenTypes.add(type.name());
             }
         }
@@ -311,16 +311,31 @@ public class ChapterRun {
         for (int attempt = 0; attempt < spawn.count() * 40 && placed < spawn.count(); attempt++) {
             Position position = new Position(a[0] + random.nextInt(a[2] - a[0] + 1), a[1] + random.nextInt(a[3] - a[1] + 1));
             if (engine.isFree(position, type) && !nearStart(position)) {
-                count(engine.spawn(type, Unit.NEUTRAL, position));
+                count(place(spawn, type, position));
                 seenTypes.add(type.name());
                 placed++;
             }
         }
     }
 
-    /** A creature counts toward kills and clearing; a structure doesn't (structures-and-flight.md §3). */
+    /**
+     * Puts one of the spawn's units down on its side (allies.md §6): a wild creature, an ally with its
+     * stance, or a unit of rival team {@code team}.
+     */
+    private Unit place(Spawn spawn, UnitType type, Position position) {
+        return switch (spawn.side()) {
+            case WILD -> engine.spawn(type, Unit.NEUTRAL, position);
+            case ALLY -> engine.spawn(type, Unit.ALLY, position, spawn.stance(), null);
+            case RIVAL -> engine.spawn(type, Unit.rivalOwner(spawn.team()), position, Unit.Stance.RIVAL, null);
+        };
+    }
+
+    /**
+     * A creature counts toward kills and clearing; a structure doesn't (structures-and-flight.md §3),
+     * and nor does an ally: its death is the party's loss, not a kill.
+     */
     private void count(Unit unit) {
-        if (!unit.getType().isStructure()) creatures.add(unit.getId());
+        if (!unit.getType().isStructure() && unit.getOwnerId() != Unit.ALLY) creatures.add(unit.getId());
     }
 
     /** Scattered creatures keep their distance from where the necromancers rise. */
