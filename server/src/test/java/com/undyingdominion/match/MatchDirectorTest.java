@@ -177,6 +177,20 @@ class MatchDirectorTest {
     }
 
     @Test
+    void teamsAreJudgedAsOneInTheirOwnOrder() {
+        List<Standing> teams = List.of(new Standing("Team Blood", 6, 0, 0, true, 3),
+                new Standing("Team Dusk", 6, 0, 0, true, 1), new Standing("Team Moss", 2, 0, 0, true, 2));
+        Verdict tied = MatchDirector.judge(Phase.RUNNING, teams, Set.of(), true, MatchDirector.TEAMS_ORDER);
+        assertEquals(Ending.SUDDEN_DEATH, tied.ending());
+        assertEquals(List.of("Team Dusk", "Team Blood"), tied.players(), "level teams by number, not by name");
+
+        Verdict standing = MatchDirector.judge(Phase.SUDDEN_DEATH,
+                List.of(new Standing("Team Dusk", 6, 0, 0, false, 1), new Standing("Team Blood", 6, 0, 0, true, 3)),
+                Set.of("Team Dusk", "Team Blood"), false, MatchDirector.TEAMS_ORDER);
+        assertEquals(new Verdict(Ending.LAST_STANDING, "Team Blood", List.of()), standing);
+    }
+
+    @Test
     void theWinnerIsDecidedInTheOrderOfTheDoc() {
         List<Moment> table = List.of(
                 new Moment("two in, the clock running", Phase.RUNNING,

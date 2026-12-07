@@ -1920,7 +1920,14 @@
                     "string",
                     "null"
                   ],
-                  "description": "In `over`, the winner's name; null for a draw and in every other phase."
+                  "description": "In `over`, the winner's name, or with teams the team's (`Team Dusk`); null for a draw and in every other phase."
+                },
+                "winnerTeam": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "description": "In `over` with teams, the winning team's number, 1 to 4; null without teams, for a draw, and in every other phase."
                 },
                 "draw": {
                   "type": "boolean",
@@ -1976,6 +1983,7 @@
                 "standings",
                 "contenders",
                 "winner",
+                "winnerTeam",
                 "draw",
                 "finalBlow",
                 "highlightFor"
