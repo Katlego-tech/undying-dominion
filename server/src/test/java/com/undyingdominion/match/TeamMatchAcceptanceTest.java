@@ -23,7 +23,12 @@ import java.io.InputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -34,6 +39,8 @@ import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -244,6 +251,156 @@ class TeamMatchAcceptanceTest {
                 "Vesper rises beside Ilse at " + ilseAt + ", not at " + risenAt.get(vesperId));
     }
 
+    /** #16: an out player whose team-mate fights on sees with the team; once the team is out, the whole map. */
+    @Test
+    void anOutPlayerSeesWithTheTeam() {
+        dominion = raise("--match", "1", "--teams", "2");
+        List<TestSocket> fifth = new ArrayList<>();
+        Four four = beginTwoAgainstTwo(fifth);
+        wardEveryCommander();
+
+        putOut(four.vesper, "Vesper", four.corvin.playerId());
+        JSONObject watching = awaitMatch(four.vesper, "Vesper out", m -> m.getJSONObject("you").getBoolean("out"));
+        assertTrue(team(watching.getJSONObject("match"), 1).getBoolean("in"), "Dusk is in while Ilse is");
+        assertEquals("running", watching.getJSONObject("match").getString("phase"));
+        JSONObject sharing = four.vesper.awaitState(m -> m.getLong("tick") > watching.getLong("tick") + 3);
+        assertFalse(everyTileVisible(sharing), "an out player whose team is in sees only what the team sees");
+        Integer ilseCommander = onLoop(() -> dominion.engine().getPlayer(four.ilse.playerId()).getNecromancerId());
+        assertNotNull(unit(sharing, ilseCommander), "the team's sight: Ilse's commander and what it sees");
+
+        putOut(four.ilse, "Ilse", four.corvin.playerId());
+        JSONObject teamOut = four.vesper.awaitNotice("Team Dusk is out.");
+        assertEquals("running", teamOut.getJSONObject("match").getString("phase"), "Moss and Blood fight on");
+        JSONObject later = four.vesper.awaitState(m -> m.getLong("tick") > teamOut.getLong("tick") + 3);
+        assertTrue(everyTileVisible(later), "once the team is out, the whole map");
+    }
+
+    /** #17: the second Moss fall puts Moss out and ends the match for Dusk, with a final blow, and it's recorded. */
+    @Test
+    void theLastTeamStandingWins() throws SQLException {
+        dominion = raise("--match", "1", "--teams", "2");
+        Four four = beginTwoAgainstTwo();
+        wardEveryCommander();
+        int vesperId = four.vesper.playerId();
+
+        putOut(four.corvin, "Corvin", vesperId);
+        JSONObject oneOut = awaitMatch(four.vesper, "Corvin out", m -> !standing(m, "Corvin").getBoolean("in"));
+        assertTrue(team(oneOut.getJSONObject("match"), 2).getBoolean("in"), "Moss is in while Brann is");
+        assertEquals("running", oneOut.getJSONObject("match").getString("phase"));
+
+        Position tile = putOut(four.brann, "Brann", vesperId);
+        JSONObject moss = four.vesper.awaitNotice("Team Moss is out.");
+        assertTrue(moss.getJSONObject("you").getJSONArray("notices").toList().indexOf("Brann has fallen and is out.")
+                < moss.getJSONObject("you").getJSONArray("notices").toList().indexOf("Team Moss is out."),
+                "the player's line, then the team's");
+        JSONObject over = awaitMatch(four.ilse, "the match to end", m -> m.getString("phase").equals("over"));
+        JSONObject result = over.getJSONObject("match");
+        assertEquals("Team Dusk", result.getString("winner"));
+        assertEquals(1, result.getInt("winnerTeam"));
+        assertFalse(result.getBoolean("draw"));
+        JSONObject blow = result.getJSONObject("finalBlow");
+        assertEquals("Brann", blow.getString("victim"));
+        assertEquals("Vesper", blow.getString("by"));
+        assertEquals(tile.x(), blow.getInt("x"));
+        assertEquals(tile.y(), blow.getInt("y"));
+        assertFalse(team(result, 2).getBoolean("in"));
+        assertTrue(team(result, 1).getBoolean("in"));
+        awaitLongNotice(four.ilse, "Team Dusk is the last team standing.", 10);
+
+        List<String[]> rows = recorded();
+        assertEquals(1, rows.size());
+        assertEquals("Team Dusk", rows.getFirst()[0]);
+    }
+
+    /** #18: a team scores its members' sum; at time the higher team wins on score, with no final blow. */
+    @Test
+    void teamScoresAreSummed() {
+        dominion = raise("--match", "1", "--teams", "2");
+        Four four = beginTwoAgainstTwo();
+        wardEveryCommander();
+        int vesperId = four.vesper.playerId();
+        int ilseId = four.ilse.playerId();
+        int corvinId = four.corvin.playerId();
+
+        destroySummons(four.brann.playerId(), vesperId, 5);
+        destroySummons(four.brann.playerId(), ilseId, 3);
+        destroySummons(four.vesper.playerId(), corvinId, 6);
+        JSONObject scored = awaitMatch(four.vesper, "the scores", m -> standing(m, "Vesper").getInt("score") == 5
+                && standing(m, "Ilse").getInt("score") == 3 && standing(m, "Corvin").getInt("score") == 6);
+        JSONObject match = scored.getJSONObject("match");
+        assertEquals(8, team(match, 1).getInt("score"), "Dusk: 5 + 3");
+        assertEquals(6, team(match, 2).getInt("score"), "Moss: 6 + 0");
+        assertEquals(1, match.getJSONArray("teams").getJSONObject(0).getInt("team"), "teams lead with the top score");
+
+        runOutTheClock(60);
+
+        JSONObject over = four.corvin.awaitNotice("Team Dusk wins the match with 8.");
+        JSONObject result = over.getJSONObject("match");
+        assertEquals("over", result.getString("phase"));
+        assertEquals("Team Dusk", result.getString("winner"), "the team, though Corvin has the top score of anyone");
+        assertEquals(1, result.getInt("winnerTeam"));
+        assertTrue(result.isNull("finalBlow"), "a match won on score has no final blow");
+    }
+
+    /** #19: two teams level at time go to sudden death; the others collapse; the last contending team wins. */
+    @Test
+    void suddenDeathIsBetweenTeams() {
+        dominion = raise("--match", "1", "--teams", "2");
+        List<TestSocket> fifth = new ArrayList<>();
+        Four four = beginTwoAgainstTwo(fifth);
+        TestSocket wren = fifth.getFirst();
+        wardEveryCommander();
+        int vesperId = four.vesper.playerId();
+        int corvinId = four.corvin.playerId();
+
+        putOut(four.ilse, "Ilse", corvinId);
+        destroySummons(wren.playerId(), vesperId, 10);
+        awaitMatch(four.vesper, "Dusk and Moss level", m -> team(m, 1).getInt("score") == 10 && team(m, 2).getInt("score") == 10);
+
+        runOutTheClock(60);
+
+        JSONObject sudden = four.vesper.awaitNotice(
+                "Time. Team Dusk and Team Moss are level on 10. Sudden death: no rises, last team standing wins.");
+        JSONObject status = sudden.getJSONObject("match");
+        assertEquals("sudden-death", status.getString("phase"));
+        List<Integer> stillIn = new ArrayList<>(List.of(vesperId, corvinId, four.brann.playerId()));
+        assertEquals(sorted(stillIn), sorted(status.getJSONArray("contenders").toList().stream().map(id -> (Integer) id).toList()),
+                "the contending teams' members still in; not Ilse, who is out, nor Wren");
+        assertEquals(0, status.getJSONObject("you").getInt("risesLeft"));
+        JSONObject wrenView = awaitMatch(wren, "Wren out", m -> m.getJSONObject("you").getBoolean("out"));
+        assertEquals(0, wrenView.getJSONObject("match").getJSONObject("you").getInt("risesLeft"));
+        Integer wrenCommander = onLoop(() -> dominion.engine().getPlayer(wren.playerId()).getNecromancerId());
+        assertNull(wrenCommander, "Blood's commander collapsed");
+
+        fell(corvinId, vesperId);
+        four.vesper.awaitNotice("Corvin has fallen and is out.");
+        fell(four.brann.playerId(), vesperId);
+        four.vesper.awaitNotice("Team Moss is out.");
+        JSONObject over = awaitMatch(four.vesper, "the match to end", m -> m.getString("phase").equals("over"));
+        assertEquals("Team Dusk", over.getJSONObject("match").getString("winner"));
+        assertEquals("Brann", over.getJSONObject("match").getJSONObject("finalBlow").getString("victim"));
+        awaitLongNotice(four.vesper, "Team Dusk is the last team standing.", 10);
+    }
+
+    /** #20: sudden death that runs out is a draw between the teams. */
+    @Test
+    void suddenDeathCanDrawBetweenTeams() {
+        dominion = raise("--match", "1", "--teams", "2");
+        Four four = beginTwoAgainstTwo();
+
+        runOutTheClock(60);
+        four.vesper.awaitNotice("Time. Team Dusk and Team Moss are level on 0. Sudden death: no rises, last team standing wins.");
+        runOutTheClock(180);
+
+        JSONObject over = four.corvin.awaitNotice("The match is drawn between Team Dusk and Team Moss.");
+        JSONObject result = over.getJSONObject("match");
+        assertEquals("over", result.getString("phase"));
+        assertTrue(result.getBoolean("draw"));
+        assertTrue(result.isNull("winner"));
+        assertTrue(result.isNull("winnerTeam"));
+        assertTrue(result.isNull("finalBlow"));
+    }
+
     /** #21: after the results the lobby opens with the teams as they were, nobody ready. */
     @Test
     void theLobbyKeepsTheTeams() {
@@ -280,6 +437,11 @@ class TeamMatchAcceptanceTest {
     }
 
     private Four beginTwoAgainstTwo() {
+        return beginTwoAgainstTwo(null);
+    }
+
+    /** As above, with {@code fifth} (if not null) seated last, alone on Blood. */
+    private Four beginTwoAgainstTwo(List<TestSocket> fifth) {
         TestSocket vesper = seat("Vesper", "HEXER");
         TestSocket corvin = seat("Corvin", "BULWARK");
         TestSocket ilse = seat("Ilse", "SEER");
@@ -290,8 +452,15 @@ class TeamMatchAcceptanceTest {
         awaitMatch(vesper, "two on Dusk and two on Moss", m -> seated(m) == 4 && standing(m, "Ilse").getInt("team") == 1
                 && standing(m, "Brann").getInt("team") == 2);
         Four four = new Four(vesper, corvin, ilse, brann);
-        four.all().forEach(socket -> ready(socket, true));
-        for (TestSocket socket : four.all()) {
+        List<TestSocket> everyone = new ArrayList<>(four.all());
+        if (fifth != null) {
+            TestSocket wren = seat("Wren", "HEXER");
+            awaitMatch(wren, "Wren on Blood", m -> seated(m) == 5 && standing(m, "Wren").getInt("team") == 3);
+            fifth.add(wren);
+            everyone.add(wren);
+        }
+        everyone.forEach(socket -> ready(socket, true));
+        for (TestSocket socket : everyone) {
             awaitMatch(socket, "the match to begin", m -> m.getString("phase").equals("running"));
             socket.awaitState(m -> !m.getJSONObject("you").isNull("necromancerId"));
         }
@@ -370,6 +539,68 @@ class TeamMatchAcceptanceTest {
             sleep(100);
         }
         return fail("player " + playerId + "'s commander never stood to be felled");
+    }
+
+    /**
+     * Puts a player out: fells their commander, lets it rise, fells it again, each blow by {@code byPlayerId}.
+     * Returns the tile of the second fall.
+     */
+    private Position putOut(TestSocket victim, String name, int byPlayerId) {
+        fell(victim.playerId(), byPlayerId);
+        victim.awaitNotice(name + " has fallen. One rise left.");
+        wardEveryCommander();
+        runTicks(dominion.engine().getRules().respawnTicks() + 5);
+        victim.awaitState(m -> !m.getJSONObject("you").isNull("necromancerId"));
+        wardEveryCommander();
+        Position tile = fell(victim.playerId(), byPlayerId);
+        victim.awaitNotice(name + " has fallen and is out.");
+        return tile;
+    }
+
+    /** Summons this many of the owner's first retinue type onto free ground and destroys them, credited to {@code byPlayerId}. */
+    private void destroySummons(int ownerId, int byPlayerId, int count) {
+        runOnLoop(() -> {
+            GameEngine engine = dominion.engine();
+            Player owner = engine.getPlayer(ownerId);
+            int spawned = 0;
+            for (int y = 0; y < engine.getMap().getHeight() && spawned < count; y++) {
+                for (int x = 0; x < engine.getMap().getWidth() && spawned < count; x++) {
+                    Position tile = new Position(x, y);
+                    if (!engine.isFree(tile)) continue;
+                    engine.spawn(owner.commander().retinue().getFirst(), ownerId, tile).takeDamage(1_000_000, byPlayerId);
+                    spawned++;
+                }
+            }
+        });
+    }
+
+    /** The match results recorded in the database: winner (null for a draw) and the standings JSON. */
+    private List<String[]> recorded() throws SQLException {
+        List<String[]> rows = new ArrayList<>();
+        try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + dir.resolve("matches.db"));
+             ResultSet result = connection.createStatement()
+                     .executeQuery("SELECT winner, standings FROM match_results ORDER BY id")) {
+            while (result.next()) rows.add(new String[] {result.getString("winner"), result.getString("standings")});
+        }
+        return rows;
+    }
+
+    private boolean everyTileVisible(JSONObject state) {
+        byte[] fog = Base64.getDecoder().decode(state.getString("fog"));
+        int tiles = dominion.map().getWidth() * dominion.map().getHeight();
+        for (int i = 0; i < tiles; i++) {
+            if ((fog[i >> 3] & (1 << (i & 7))) == 0) return false;
+        }
+        return true;
+    }
+
+    private static JSONObject unit(JSONObject state, Integer id) {
+        if (id == null) return null;
+        JSONArray units = state.getJSONArray("units");
+        for (int i = 0; i < units.length(); i++) {
+            if (units.getJSONObject(i).getInt("id") == id) return units.getJSONObject(i);
+        }
+        return null;
     }
 
     /** Wards every commander standing, so nothing falls while the clock is run on. */
