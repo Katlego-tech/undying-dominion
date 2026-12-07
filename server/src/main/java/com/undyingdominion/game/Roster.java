@@ -1,5 +1,6 @@
 package com.undyingdominion.game;
 
+import com.undyingdominion.world.Movement;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -259,6 +260,7 @@ public final class Roster {
                     .costs(-1, -1)
                     .rewards(COMMANDER_SOUL_VALUE, COMMANDER_XP_VALUE)
                     .look(look(u))
+                    .movement(movement(u))
                     .commander(true)
                     .chasesWhenIdle(false)
                     .neutral(false)
@@ -298,6 +300,7 @@ public final class Roster {
                     .rewards(a.soulValue, a.xpValue)
                     .splash(a.splash)
                     .look(look(u))
+                    .movement(movement(u))
                     .chasesWhenIdle(a.chases)
                     .neutral(false)
                     .build();
@@ -328,6 +331,17 @@ public final class Roster {
 
         private UnitType.Look look(JSONObject u) {
             return u.has("look") ? enumValue(UnitType.Look.class, string(u, "look"), "look") : UnitType.Look.HUMANOID;
+        }
+
+        /**
+         * How a unit moves: {@code GROUND} unless it says (structures-and-flight.md §6 roster.json). A
+         * structure, its {@code blocksSight} and a wall defender's {@code descend} are a campaign creature's alone.
+         */
+        private Movement movement(JSONObject u) {
+            for (String field : List.of("structure", "blocksSight", "descend")) {
+                if (u.has(field)) throw refuse(field + " is for campaign creatures");
+            }
+            return u.has("movement") ? enumValue(Movement.class, string(u, "movement"), "movement") : Movement.GROUND;
         }
 
         private Ability ability(JSONObject a, Map<String, UnitType> placeable) {

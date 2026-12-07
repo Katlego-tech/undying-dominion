@@ -1,5 +1,6 @@
 package com.undyingdominion.game;
 
+import com.undyingdominion.world.Movement;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.jupiter.api.Test;
@@ -332,6 +333,36 @@ class RosterTest {
         for (int i = 0; i < retinue.length(); i++) {
             retinue.getJSONObject(i).put("name", retinue.getJSONObject(i).getString("name") + suffix);
         }
+    }
+
+    // structures-and-flight.md §6 roster.json: a unit object may carry movement; structures and descend are a campaign's.
+    @Test
+    void aRosterUnitMayCarryMovementButNotAStructureOrDescend() throws IOException {
+        roster.all().forEach(c -> {
+            assertEquals(Movement.GROUND, c.unit().movement, c.id() + " walks: no movement in roster.json yet");
+            c.retinue().forEach(t -> assertEquals(Movement.GROUND, t.movement, c.id() + "." + t.name()));
+        });
+
+        JSONObject hexer = hexer();
+        renameUnits(hexer, "_WINGED");
+        hexer.getJSONObject("unit").put("movement", "FLIES");
+        hexer.getJSONArray("retinue").getJSONObject(1).put("movement", "CLIMBS");
+        Commander winged = load(new JSONArray().put(hexer)).get("HEXER");
+        assertEquals(Movement.FLIES, winged.unit().movement, "a commander's unit may fly");
+        assertEquals(Movement.CLIMBS, winged.retinue().get(1).movement, "and a retinue entry may carry movement too");
+        assertEquals(Movement.GROUND, winged.retinue().get(0).movement, "GROUND when left out");
+
+        assertRefused("roster.json: HEXER.unit: unknown movement SWIMS", h -> h.getJSONObject("unit").put("movement", "SWIMS"));
+        assertRefused("roster.json: HEXER.unit: structure is for campaign creatures",
+                h -> h.getJSONObject("unit").put("structure", "GATE"));
+        assertRefused("roster.json: HEXER.unit: descend is for campaign creatures",
+                h -> h.getJSONObject("unit").put("descend", 2));
+        assertRefused("roster.json: HEXER.unit: blocksSight is for campaign creatures",
+                h -> h.getJSONObject("unit").put("blocksSight", false));
+        assertRefused("roster.json: HEXER.retinue[0]: structure is for campaign creatures",
+                h -> h.getJSONArray("retinue").getJSONObject(0).put("structure", "BARRIER"));
+        assertRefused("roster.json: HEXER.retinue[0]: descend is for campaign creatures",
+                h -> h.getJSONArray("retinue").getJSONObject(0).put("movement", "CLIMBS").put("descend", 0));
     }
 
     @Test
