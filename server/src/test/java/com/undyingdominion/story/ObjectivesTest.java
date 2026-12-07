@@ -83,6 +83,8 @@ class ObjectivesTest {
         assertRefused("party: spawn 2: no rival team -1", c -> spawn(c.put("rivals", twoTeams()), 2).put("side", "RIVAL").put("team", -1));
         assertRefused("party: spawn 2: no rival team -2", c -> spawn(c.put("rivals", twoTeams()), 2).put("side", "RIVAL").put("team", -2));
         assertRefused("party: spawn 2: no rival team 0", c -> spawn(c, 2).put("side", "RIVAL"));
+        assertRefused("No unit type PARTY_NOBODY", c -> c.put("rivals", new JSONArray()
+                .put(new JSONObject().put("label", "The Lost").put("goal", "PARTY_NOBODY"))));
         assertRefused("party: trigger 0: spawn 0: no rival team 5", c -> c.put("rivals", twoTeams()).put("triggers", new JSONArray()
                 .put(new JSONObject().put("when", "AT_SECOND").put("seconds", 5).put("spawns", new JSONArray()
                         .put(new JSONObject().put("unit", "PARTY_GNAWER").put("side", "RIVAL").put("team", 5)

@@ -1193,17 +1193,29 @@ public class GameEngine {
                     guard(unit, target);
                 } else if (owner == Unit.ALLY) {
                     allies.act(unit);
-                } else if (owner <= Unit.rivalOwner(0)) {
+                } else if (isRival(unit)) {
                     march(unit, target);
                 } else {
                     roam(unit, target);
                 }
             }
-            case MOVE -> followOrder(unit);
+            case MOVE -> {
+                // A rival's only plain move is the way round a foe it couldn't reach: on its beat it marches again.
+                if (isRival(unit) && onBeat(unit)) {
+                    unit.orderIdle();
+                    march(unit, null);
+                } else {
+                    followOrder(unit);
+                }
+            }
             case ATTACK_MOVE -> {
                 if (target == null) target = acquire(unit);
                 if (target != null) {
-                    engage(unit, target, true);
+                    if (isRival(unit)) {
+                        rivalEngage(unit, target, true);
+                    } else {
+                        engage(unit, target, true);
+                    }
                 } else {
                     followOrder(unit);
                 }
@@ -1266,15 +1278,44 @@ public class GameEngine {
     private void march(Unit unit, Unit target) {
         if (target == null) target = acquire(unit);
         if (target != null) {
-            engage(unit, target, unit.getType().chasesWhenIdle);
+            rivalEngage(unit, target, unit.getType().chasesWhenIdle);
             return;
         }
         Unit goal = unit.getGoal() == null ? null : nearestOfType(unit, unit.getGoal());
         if (goal == null) {
             wander(unit);
-        } else if (tick % MARCH_TICKS == 0) {
+        } else if (onBeat(unit)) {
             unit.orderMove(goal.getPosition(), true);
         }
+    }
+
+    /** A rival team's unit: an owner of −2 or below. */
+    private static boolean isRival(Unit unit) {
+        return unit.getOwnerId() <= Unit.rivalOwner(0);
+    }
+
+    /** A rival's beat, every {@link #MARCH_TICKS} ticks, staggered by id so rivals don't all search on one tick. */
+    private boolean onBeat(Unit unit) {
+        return (tick + unit.getId()) % MARCH_TICKS == 0;
+    }
+
+    /**
+     * {@link #engage} for a rival, which lets go of a foe it has no way to: when the chase gives up, it drops
+     * the foe and walks on toward its goal with a plain move, which takes no new target, until its next beat
+     * (allies.md §3: it marches on, rather than stand forever before a foe across the rift). A rival with no
+     * goal keeps the wild's rule.
+     */
+    private void rivalEngage(Unit unit, Unit target, boolean chase) {
+        if (inRange(unit, target) || !chase) {
+            engage(unit, target, chase);
+            return;
+        }
+        if (stepToward(unit, target.getPosition(), true)) return;
+        Unit goal = unit.getGoal() == null ? null : nearestOfType(unit, unit.getGoal());
+        if (goal == null) return;
+        unit.clearTarget();
+        unit.clearPath();
+        unit.orderMove(goal.getPosition(), false);
     }
 
     /** The living unit of type {@code typeName} nearest to {@code unit}, ties to the lowest id; null when none lives. */
