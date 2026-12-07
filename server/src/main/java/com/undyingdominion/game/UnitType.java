@@ -99,6 +99,11 @@ public final class UnitType {
     public final List<Skill> skills;
     /** Where it may stand and route (docs/design/structures-and-flight.md §3). {@code GROUND} for every built-in type. */
     public final Movement movement;
+    /**
+     * For a climber: it comes down off a rampart only to chase a hostile within this many tiles
+     * (structures-and-flight.md §3 "Wall defenders"). 0, the default, never.
+     */
+    public final int descendRange;
     /** {@code NONE} for every unit; a barrier or a gate makes the type an inert structure (structures-and-flight.md §3). */
     public final Structure structure;
     /** Whether a standing structure of this type blocks ground sight. Only ever true for a structure. */
@@ -133,6 +138,7 @@ public final class UnitType {
         this.controlImmune = b.controlImmune;
         this.skills = List.copyOf(b.skills);
         this.movement = b.movement;
+        this.descendRange = b.descendRange;
         this.structure = b.structure;
         this.blocksSight = b.blocksSight;
     }
@@ -227,6 +233,7 @@ public final class UnitType {
         private int level;
         private Element element = Element.PHYSICAL;
         private Movement movement = Movement.GROUND;
+        private int descendRange;
         private Structure structure = Structure.NONE;
         private boolean blocksSight;
         private final Set<Element> immune = EnumSet.noneOf(Element.class);
@@ -284,6 +291,7 @@ public final class UnitType {
         public Builder controlImmune(boolean immune) { this.controlImmune = immune; return this; }
         public Builder skills(List<Skill> skills) { this.skills.addAll(skills); return this; }
         public Builder movement(Movement movement) { this.movement = movement; return this; }
+        public Builder descendRange(int tiles) { this.descendRange = tiles; return this; }
         public Builder structure(Structure structure) { this.structure = structure; return this; }
         public Builder blocksSight(boolean blocksSight) { this.blocksSight = blocksSight; return this; }
 
