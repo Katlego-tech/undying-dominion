@@ -63,7 +63,7 @@ class ProtocolSpecTest {
 
         for (String name : clientMessages()) {
             if (name.equals("join")) continue;
-            if (name.equals("ready")) continue;  // match servers only: everythingAMatchSendsIsDocumented
+            if (name.equals("ready") || name.equals("team")) continue;  // match servers only: everythingAMatchSendsIsDocumented
             if (name.equals("leave")) {
                 // Leaving ends the socket, so it is tried by a player of its own.
                 TestSocket leaver = socket(example("join").put("name", "Leaver"));
@@ -221,6 +221,9 @@ class ProtocolSpecTest {
         unpicked.send(example("ready"));
         assertEquals("Pick a commander first", unpicked.awaitType("error").getString("message"),
                 "the documented ready is understood");
+        unpicked.send(example("team"));
+        assertEquals("Teams are off in this match", unpicked.awaitType("error").getString("message"),
+                "the documented team is understood");
         unpicked.send(example("leave"));
         unpicked.awaitClose();
 
@@ -253,6 +256,45 @@ class ProtocolSpecTest {
         vesper.collect(300);
 
         for (TestSocket socket : List.of(unpicked, vesper, corvin, late)) checkAll(socket.history());
+        assertTrue(undocumented.isEmpty(), "sent by the server but not in asyncapi.json: " + undocumented);
+    }
+
+    @Test
+    void everythingATeamMatchSendsIsDocumented() throws Exception {
+        dominion = Dominion.raise(ServerOptions.parse(new String[] {
+                "-p", "0", "--db", db(), "--seed", "4", "-m", "classpath:/maps/arena.properties", "--match", "1", "--teams", "2"}));
+        TestSocket vesper = socket(example("join").put("name", "Vesper").put("commander", "HEXER"));
+        vesper.awaitType("welcome");
+        TestSocket corvin = socket(example("join").put("name", "Corvin").put("commander", "BULWARK"));
+        corvin.awaitType("welcome");
+        corvin.awaitState(m -> m.getJSONObject("match").getJSONArray("standings").length() == 2
+                && m.getJSONObject("match").getJSONObject("you").getInt("team") == 2);
+        TestSocket ilsa = socket(example("join").put("name", "Ilsa").put("commander", "SEER"));
+        ilsa.awaitState(m -> m.getJSONObject("match").getJSONObject("you").getInt("team") == 3);
+        ilsa.send(example("team"));
+        ilsa.awaitState(m -> m.getJSONObject("match").getJSONObject("you").getInt("team") == 2);
+        vesper.send(example("team"));
+        assertEquals("That team is full", vesper.awaitType("error").getString("message"));
+
+        for (TestSocket socket : List.of(vesper, corvin, ilsa)) socket.send(example("ready"));
+        corvin.awaitState(m -> m.getJSONObject("match").getString("phase").equals("running")
+                && !m.getJSONObject("you").isNull("necromancerId"));
+        vesper.awaitState(m -> !m.getJSONObject("you").isNull("necromancerId"));
+        // Vesper, alone on Dusk, falls twice: Dusk is out and Moss is the last team standing.
+        fellCommander(vesper.playerId(), corvin.playerId());
+        vesper.awaitNotice("Vesper has fallen. One rise left.");
+        runOnLoop(() -> {
+            GameEngine engine = dominion.engine();
+            for (int i = 0; i < engine.getRules().respawnTicks() + 10; i++) engine.tick();
+        });
+        vesper.awaitState(m -> !m.getJSONObject("you").isNull("necromancerId"));
+        fellCommander(vesper.playerId(), corvin.playerId());
+        JSONObject over = ilsa.awaitState(m -> m.getJSONObject("match").getString("phase").equals("over")
+                && !m.getJSONObject("match").isNull("winnerTeam"));
+        assertEquals("Team Moss", over.getJSONObject("match").getString("winner"));
+        vesper.collect(300);
+
+        for (TestSocket socket : List.of(vesper, corvin, ilsa)) checkAll(socket.history());
         assertTrue(undocumented.isEmpty(), "sent by the server but not in asyncapi.json: " + undocumented);
     }
 
