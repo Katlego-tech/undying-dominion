@@ -33,6 +33,10 @@ class AlliesTest {
     private static final UnitType POST = UnitType.register(UnitType.builder("ALLIES_TEST_POST", "Training Post")
             .stats(500, 0, 0, 10, 4).senses(0, 4).stationary(true).build());
 
+    /** Stands still and never strikes, and falls in a few blows: something for an ally to fight. */
+    private static final UnitType PREY = UnitType.register(UnitType.builder("ALLIES_TEST_PREY", "Straw Foe")
+            .stats(40, 0, 0, 10, 4).senses(0, 4).stationary(true).build());
+
     private static Campaign party;
     private static UnitType knight;
     private static UnitType seer;
@@ -261,7 +265,165 @@ class AlliesTest {
         assertTrue(wolf.isAlive());
     }
 
+    // #7
+    @Test
+    void stancesBehaveAsDrawn() {
+        Player vesper = join("Vesper", "NECROMANCER", 3, 3);
+        Unit necromancer = engine.commanderOf(vesper);
+
+        // FOLLOW: it closes to within 4 tiles of the nearest commander, and stops there.
+        Unit follower = engine.spawn(knight, Unit.ALLY, new Position(12, 3), Unit.Stance.FOLLOW, null);
+        pass(60);
+        assertEquals(4, follower.getPosition().distanceTo(necromancer.getPosition()), "it closes to 4 tiles, no nearer");
+        Position settled = follower.getPosition();
+        pass(30);
+        assertEquals(settled, follower.getPosition(), "within 4 it stays put");
+
+        // It follows where the commander goes.
+        engine.place(necromancer, new Position(3, 22));
+        necromancer.orderIdle();
+        pass(120);
+        assertTrue(follower.getPosition().distanceTo(necromancer.getPosition()) <= 4, "it follows: " + follower.getPosition());
+
+        // It fights an enemy near the leader, and not one far from it.
+        Unit near = engine.spawn(PREY, Unit.NEUTRAL, new Position(follower.getPosition().x() + 1, follower.getPosition().y()));
+        Unit far = engine.spawn(PREY, Unit.NEUTRAL, new Position(26, 26));
+        pass(100);
+        assertFalse(near.isAlive(), "the enemy beside the leader is slain");
+        assertTrue(far.isAlive() && far.getHp() == PREY.maxHp, "one far from the leader is left alone");
+
+        // The nearer of two commanders leads; with none alive it holds where it stands.
+        Player maren = join("Maren", "ELEMENTALIST", 26, 3);
+        engine.place(follower, new Position(20, 3));
+        pass(60);
+        assertTrue(follower.getPosition().distanceTo(engine.commanderOf(maren).getPosition()) <= 4, "it follows the nearer one");
+        engine.commanderOf(maren).takeDamage(10_000, Unit.NEUTRAL);
+        necromancer.takeDamage(10_000, Unit.NEUTRAL);
+        engine.tick();
+        Position left = follower.getPosition();
+        pass(40);
+        assertEquals(left, follower.getPosition(), "with no leader alive it holds where it stands");
+
+        // HOLD guards its post: it fights what comes within reach of it, then walks back.
+        Unit holder = engine.spawn(knight, Unit.ALLY, new Position(15, 15), Unit.Stance.HOLD, null);
+        Unit prey = engine.spawn(PREY, Unit.NEUTRAL, new Position(18, 15));
+        pass(100);
+        assertFalse(prey.isAlive(), "it fights within its aggro of its post");
+        assertTrue(holder.getPosition().distanceTo(new Position(15, 15)) <= 1, "and returns to its post");
+
+        // ROAM hunts as the wild do: anything in its aggro, from wherever it is.
+        Unit roamer = engine.spawn(knight, Unit.ALLY, new Position(10, 26), Unit.Stance.ROAM, null);
+        Unit quarry = engine.spawn(PREY, Unit.NEUTRAL, new Position(15, 26));
+        pass(100);
+        assertFalse(quarry.isAlive(), "the roamer hunts");
+        assertTrue(roamer.isAlive());
+    }
+
+    // #8
+    @Test
+    void aWaitingAllyJoins() {
+        Player vesper = join("Vesper", "NECROMANCER", 3, 3);
+        Player maren = join("Maren", "ELEMENTALIST", 3, 27);
+        Unit necromancer = engine.commanderOf(vesper);
+        Unit kestrel = engine.spawn(knight, Unit.ALLY, new Position(12, 3), Unit.Stance.WAIT, null);
+
+        engine.place(necromancer, new Position(8, 3));
+        necromancer.orderIdle();
+        pass(40);
+        assertEquals(Unit.Stance.WAIT, kestrel.getStance(), "4 tiles off is not close enough");
+        assertEquals(new Position(12, 3), kestrel.getPosition(), "a waiting ally holds");
+        assertFalse(vesper.takeNotices().contains("Kestrel joins you."));
+
+        engine.place(necromancer, new Position(9, 3));
+        engine.tick();
+        assertEquals(Unit.Stance.FOLLOW, kestrel.getStance(), "within 3 it joins");
+        assertEquals(List.of("Kestrel joins you."), vesper.takeNotices());
+        assertEquals(List.of("Kestrel joins you."), maren.takeNotices(), "every player hears it");
+
+        // Then it follows within 4 tiles and fights what the necromancer fights.
+        engine.place(necromancer, new Position(3, 20));
+        pass(120);
+        assertTrue(kestrel.getPosition().distanceTo(necromancer.getPosition()) <= 4, "it follows: " + kestrel.getPosition());
+        Unit foe = engine.spawn(PREY, Unit.NEUTRAL, new Position(necromancer.getPosition().x() + 2, necromancer.getPosition().y()));
+        pass(100);
+        assertFalse(foe.isAlive(), "it fights beside the necromancer");
+        assertTrue(vesper.takeNotices().stream().noneMatch(n -> n.endsWith("joins you.")), "it joins once");
+    }
+
+    // #9
+    @Test
+    void alliesUseTheirSkills() {
+        join("Vesper", "NECROMANCER", 3, 3);
+        Unit wren = engine.spawn(seer, Unit.ALLY, new Position(15, 15), Unit.Stance.HOLD, null);
+        Unit grazed = engine.spawn(knight, Unit.ALLY, new Position(17, 15), Unit.Stance.HOLD, null);
+        Unit wounded = engine.spawn(knight, Unit.ALLY, new Position(15, 18), Unit.Stance.HOLD, null);
+        grazed.takeDamage(50, Unit.NEUTRAL);
+        wounded.takeDamage(200, Unit.NEUTRAL);
+        engine.spawn(PREY, Unit.NEUTRAL, new Position(15, 20));  // a fight in sight: a creature casts only in one
+
+        engine.tick();
+
+        GameEvent cast = engine.getEvents().stream().filter(e -> e.kind() == GameEvent.Kind.CAST).findFirst().orElseThrow();
+        assertEquals(wren.getId(), cast.a(), "the healer casts");
+        assertEquals("party-mend", cast.ability());
+        assertEquals(wounded.getId(), cast.b(), "on the most wounded ally");
+        assertEquals(knight.maxHp - 200 + 30, wounded.getHp());
+    }
+
+    // #11
+    @Test
+    void alliesReplayFromASeedAndASave() {
+        List<String> first = march(5, -1);
+        assertEquals(first, march(5, -1), "two runs from one seed act alike");
+        assertTrue(first.stream().anyMatch(l -> l.contains("joins")), "the waiting ally joins in the run: " + first);
+        assertEquals(first, march(5, 150), "saved mid-run and resumed, the allies act alike");
+    }
+
     // ------------------------------------------------------------------ helpers
+
+    /**
+     * Allies of every stance among wandering wild creatures, the necromancer walking past the waiting one
+     * at tick 100; every tick, each ally's tile and every blow and cast, as lines. At {@code saveAt}
+     * (-1 for never) the world goes through a save and plays on from what it reads back.
+     */
+    private List<String> march(long seed, int saveAt) {
+        Random random = new Random(seed);
+        GameEngine world = new GameEngine(new GameMap(30, 30, List.of()),
+                GameRules.defaults().maxNeutrals(0).soulRegenPerSecond(0).corpses(true), random);
+        world.setStartArea(2, 2, 2, 2);
+        int id = world.allocatePlayerId();
+        world.submit(new Command.Join(id, "Vesper"));
+        world.tick();
+        List<Integer> allies = new ArrayList<>();
+        allies.add(world.spawn(knight, Unit.ALLY, new Position(8, 2), Unit.Stance.FOLLOW, null).getId());
+        allies.add(world.spawn(knight, Unit.ALLY, new Position(20, 20), Unit.Stance.ROAM, null).getId());
+        allies.add(world.spawn(knight, Unit.ALLY, new Position(10, 12), Unit.Stance.WAIT, null).getId());
+        allies.add(world.spawn(seer, Unit.ALLY, new Position(6, 6), Unit.Stance.HOLD, null).getId());
+        for (int i = 0; i < 4; i++) world.spawn(gnawer, Unit.NEUTRAL, new Position(14 + 3 * i, 8 + 4 * i));
+        List<String> lines = new ArrayList<>();
+        for (int t = 0; t < 400; t++) {
+            if (t == saveAt) world = CreatureMindTest.throughASave(world, random);
+            if (t == 100) {
+                Unit necromancer = world.commanderOf(world.getPlayer(id));
+                world.submit(new Command.Move(id, List.of(necromancer.getId()), new Position(10, 14), false));
+            }
+            world.tick();
+            for (int ally : allies) {
+                Unit unit = world.getUnit(ally);
+                lines.add(t + ":" + ally + (unit == null ? ":gone" : ":" + unit.getPosition() + ":" + unit.getStance()));
+            }
+            for (GameEvent e : world.getEvents()) {
+                if (e.kind() == GameEvent.Kind.ATTACK || e.kind() == GameEvent.Kind.CAST) lines.add(t + ":" + e);
+            }
+            for (String notice : world.getPlayer(id).takeNotices()) lines.add(t + ":" + notice);
+        }
+        return lines;
+    }
+
+    private void pass(int ticks) {
+        for (int i = 0; i < ticks; i++) engine.tick();
+    }
+
 
     private Unit only(UnitType type) {
         List<Unit> found = engine.getUnits().stream().filter(u -> u.getType() == type).toList();

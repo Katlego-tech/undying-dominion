@@ -90,6 +90,7 @@ public class GameEngine {
     private final Sides sides = new Sides();
     /** Chooses and casts the skills of creatures no player commands (docs/design/creature-skills.md §3). */
     private final CreatureMind mind = new CreatureMind(this, abilities);
+    private final AllyMind allies = new AllyMind(this);
     /** Each player's sight, worked out at most once a tick, for units deciding whether they notice a stealthed enemy. */
     private final Map<Integer, Visibility> sightThisTick = new HashMap<>();
     /**
@@ -1181,16 +1182,16 @@ public class GameEngine {
         if (duty != null && guardTick(unit, duty)) return;
 
         switch (unit.getOrder()) {
+            // Idle, four ways (allies.md §6): a player's unit guards, an ally follows its stance, and a
+            // rival team's unit and the wild roam. A rival has no march yet, so it roams as one with no goal.
             case IDLE -> {
-                if (unit.getOwnerId() != Unit.NEUTRAL) {
+                int owner = unit.getOwnerId();
+                if (owner > 0) {
                     guard(unit, target);
-                    return;
-                }
-                if (target == null) target = acquire(unit);
-                if (target != null) {
-                    engage(unit, target, unit.getType().chasesWhenIdle);
+                } else if (owner == Unit.ALLY) {
+                    allies.act(unit);
                 } else {
-                    wander(unit);
+                    roam(unit, target);
                 }
             }
             case MOVE -> followOrder(unit);
@@ -1213,23 +1214,41 @@ public class GameEngine {
      * unit with long senses (a raised hunter) can't chain from fight to fight across the map and die
      * alone.
      */
-    private void guard(Unit unit, Unit target) {
+    void guard(Unit unit, Unit target) {
         Position post = unit.getPost();
         if (post == null) {
             post = unit.getPosition();
             unit.setPost(post);
         }
-        int reach = unit.getType().aggroRange;
-        if (target != null && target.getPosition().distanceTo(post) > reach) {
+        if (defend(unit, target, post)) return;
+        if (unit.getPosition().distanceTo(post) > 1 && !stepToward(unit, post, false)) {
+            unit.setPost(unit.getPosition());  // the way back is gone: guard here instead
+        }
+    }
+
+    /**
+     * The fight half of {@link #guard}: an enemy within the unit's aggro range that is also within aggro
+     * range of {@code post}, the one it already has if that still holds. Returns whether it fights.
+     */
+    boolean defend(Unit unit, Unit target, Position post) {
+        if (target != null && target.getPosition().distanceTo(post) > unit.getType().aggroRange) {
             unit.clearTarget();
             unit.clearPath();
             target = null;
         }
         if (target == null) target = acquire(unit, post);
+        if (target == null) return false;
+        engage(unit, target, unit.getType().chasesWhenIdle);
+        return true;
+    }
+
+    /** The wild's idle rules: the nearest enemy in aggro, chased as its type chases, else a wander. */
+    void roam(Unit unit, Unit target) {
+        if (target == null) target = acquire(unit);
         if (target != null) {
             engage(unit, target, unit.getType().chasesWhenIdle);
-        } else if (unit.getPosition().distanceTo(post) > 1 && !stepToward(unit, post, false)) {
-            unit.setPost(unit.getPosition());  // the way back is gone: guard here instead
+        } else {
+            wander(unit);
         }
     }
 
@@ -1495,7 +1514,7 @@ public class GameEngine {
      * @return false when the unit has given up: no route exists, or it is next to a goal tile
      *         that someone else is standing on
      */
-    private boolean stepToward(Unit unit, Position goal, boolean chasing) {
+    boolean stepToward(Unit unit, Position goal, boolean chasing) {
         if (unit.getType().stationary) return false;
         if (tick < unit.getMoveReadyTick() || unit.has(Status.ROOTED)) return true;
 
