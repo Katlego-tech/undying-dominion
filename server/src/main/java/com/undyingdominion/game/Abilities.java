@@ -1,7 +1,9 @@
 package com.undyingdominion.game;
 
+import com.undyingdominion.world.Elevation;
 import com.undyingdominion.world.Movement;
 import com.undyingdominion.world.Position;
+import com.undyingdominion.world.Terrain;
 
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -299,6 +301,10 @@ final class Abilities {
             Position goal = target != null ? target.getPosition() : centre;
             Position landing;
             List<Position> passed = new ArrayList<>();
+            // A defender held on the wall dashes along the rampart only, unless at a hostile within its descend,
+            // which it may dash down to as a chase would come down (structures-and-flight.md §3 "Wall defenders").
+            boolean kept = engine.heldOnWall(caster) && (target == null || !caster.isHostileTo(target, engine.sides())
+                    || from.distanceTo(target.getPosition()) > caster.getType().descendRange);
             if (d.overTerrain() || caster.getType().movement == Movement.FLIES) {
                 Position end = from;
                 for (Position p : line(from, goal)) {
@@ -307,10 +313,12 @@ final class Abilities {
                     end = p;
                 }
                 landing = end.equals(from) ? null : engine.landingNear(end, 2, caster.getType());
+                if (kept && landing != null && engine.getMap().terrainAt(landing) != Terrain.RAMPART) landing = null;
             } else {
                 landing = from;
                 for (Position step : engine.pathFor(caster, goal)) {
                     if (passed.size() >= d.tiles() || !engine.isFree(step, caster.getType())) break;
+                    if (kept && engine.getMap().terrainAt(step) != Terrain.RAMPART) break;
                     passed.add(step);
                     landing = step;
                 }
@@ -341,9 +349,12 @@ final class Abilities {
             int dy = Integer.signum(unit.getPosition().y() - caster.getPosition().y());
             if (dx == 0 && dy == 0) return;
             Position to = unit.getPosition();
+            // A climber on the wall is pushed along it or stops: never off it (structures-and-flight.md §4).
+            boolean onWall = engine.elevation(unit) == Elevation.WALL;
             for (int i = 0; i < tiles; i++) {
                 Position next = to.offset(dx, dy);
                 if (!engine.isFree(next, unit.getType())) break;
+                if (onWall && engine.getMap().terrainAt(next) != Terrain.RAMPART) break;
                 to = next;
             }
             if (to.equals(unit.getPosition())) return;

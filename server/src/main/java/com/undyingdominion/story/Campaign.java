@@ -357,6 +357,12 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
         if (!built && c.has("blocksSight")) {
             throw new IllegalArgumentException("campaign.json: creature " + name + ": blocksSight is for structures");
         }
+        Movement movement = movement(name, c.optString("movement", "GROUND"));
+        if (c.has("descend") && movement != Movement.CLIMBS) {
+            throw new IllegalArgumentException("campaign.json: creature " + name + ": descend is for climbers");
+        }
+        int descend = c.optInt("descend", 0);
+        if (descend < 0) throw new IllegalArgumentException("campaign.json: creature " + name + ": descend must be 0 or more");
         // A structure: unraisable, worth nothing unless it says so, still, beyond control, drawn as a block.
         return UnitType.builder(name, c.getString("label"))
                 .stats(c.getInt("hp"), damage, c.optInt("range", 1),
@@ -376,7 +382,8 @@ public record Campaign(String title, List<Chapter> chapters, Path folder, Campai
                 .immune(elements(name, c.optJSONArray("immune")))
                 .resist(elements(name, c.optJSONArray("resist")))
                 .skills(skills)
-                .movement(movement(name, c.optString("movement", "GROUND")))
+                .movement(movement)
+                .descendRange(descend)
                 .build();
     }
 
