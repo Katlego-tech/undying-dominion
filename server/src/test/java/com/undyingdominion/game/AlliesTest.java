@@ -13,7 +13,9 @@ import org.junit.jupiter.api.Test;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -510,20 +512,145 @@ class AlliesTest {
         assertEquals(knight.maxHp - 200 + 30, wounded.getHp());
     }
 
+    // #10
+    @Test
+    void rivalsMarchOnTheirGoal() throws Exception {
+        // The race: two rival teams in the south corners, and the lord they both want, who comes at second 10
+        // with gnawers between him and the lances.
+        Chapter chapter = party.chapters().get(1);
+        assertEquals(List.of(new Campaign.Rival("The Grey Lances", "PARTY_LORD"), new Campaign.Rival("The Red Hounds", "PARTY_LORD")),
+                chapter.rivals());
+        engine = new GameEngine(party.loadMap(chapter), GameRules.defaults().maxNeutrals(0), new Random(2));
+        ChapterRun run = new ChapterRun(chapter, engine, new Random(2));
+        int id = engine.allocatePlayerId();
+        engine.submit(new Command.Join(id, "Vesper"));
+        engine.tick();
+        UnitType lance = UnitType.valueOf("PARTY_LANCE");
+        UnitType hound = UnitType.valueOf("PARTY_HOUND");
+        UnitType lord = UnitType.valueOf("PARTY_LORD");
+        List<Unit> lances = engine.getUnits().stream().filter(u -> u.getType() == lance).toList();
+        List<Unit> hounds = engine.getUnits().stream().filter(u -> u.getType() == hound).toList();
+        assertEquals(3, lances.size());
+        for (Unit unit : lances) {
+            assertEquals(Unit.rivalOwner(0), unit.getOwnerId());
+            assertEquals(Unit.Stance.RIVAL, unit.getStance());
+            assertEquals("PARTY_LORD", unit.getGoal(), "a rival marches on its team's goal");
+        }
+        assertEquals(Unit.rivalOwner(1), hounds.get(0).getOwnerId());
+        Set<Integer> lanceIds = lances.stream().map(Unit::getId).collect(Collectors.toSet());
+        Set<Integer> houndIds = hounds.stream().map(Unit::getId).collect(Collectors.toSet());
+        Map<Integer, Position> started = new HashMap<>();
+        for (Unit unit : engine.getUnits()) started.put(unit.getId(), unit.getPosition());
+
+        // Before the lord exists, they roam.
+        while (engine.getUnits().stream().noneMatch(u -> u.getType() == lord)) {
+            run.update();
+            engine.tick();
+        }
+        assertTrue(engine.getTick() >= 100, "the lord comes at second 10");
+        assertTrue(lances.stream().anyMatch(u -> !u.getPosition().equals(started.get(u.getId())))
+                        || hounds.stream().anyMatch(u -> !u.getPosition().equals(started.get(u.getId()))),
+                "with no goal in the world they roam");
+        Unit boss = engine.getUnits().stream().filter(u -> u.getType() == lord).findFirst().orElseThrow();
+        Set<Integer> gnawers = engine.getUnits().stream().filter(u -> u.getType() == gnawer).map(Unit::getId)
+                .collect(Collectors.toSet());
+        assertEquals(2, gnawers.size(), "the lord's gnawers stand between the lances and him");
+
+        // Then both teams march on it, cutting through the gnawers and fighting each other on the way.
+        List<GameEvent> attacks = new ArrayList<>();
+        for (int i = 0; i < 600; i++) {
+            run.update();
+            engine.tick();
+            engine.getEvents().stream().filter(e -> e.kind() == GameEvent.Kind.ATTACK).forEach(attacks::add);
+        }
+        assertTrue(attacks.stream().anyMatch(e -> lanceIds.contains(e.a()) && gnawers.contains(e.b())),
+                "the lances cut through the creatures in their way");
+        assertTrue(attacks.stream().anyMatch(e -> lanceIds.contains(e.a()) && houndIds.contains(e.b())
+                        || houndIds.contains(e.a()) && lanceIds.contains(e.b())),
+                "the two teams fight each other");
+        assertTrue(attacks.stream().anyMatch(e -> lanceIds.contains(e.a()) && e.b() == boss.getId()), "the lances reach the lord");
+        assertTrue(attacks.stream().anyMatch(e -> houndIds.contains(e.a()) && e.b() == boss.getId()), "so do the hounds");
+
+        setUp();
+        theNearestGoalDrawsThemAndATieGoesToTheLowestId();
+        setUp();
+        aRivalStillFightsWhatIsInItsAggroFirst();
+        setUp();
+        itAimsOnATwentyTickBeat();
+    }
+
+    /** An idle rival with its goal in the world waits for the beat, then attack-moves to the goal's tile. */
+    private void itAimsOnATwentyTickBeat() {
+        Unit lord = engine.spawn(UnitType.valueOf("PARTY_LORD"), Unit.NEUTRAL, new Position(25, 15));
+        while (engine.getTick() % GameEngine.MARCH_TICKS != 1) engine.tick();
+        Unit rival = engine.spawn(knight, Unit.rivalOwner(0), new Position(5, 15), Unit.Stance.RIVAL, "PARTY_LORD");
+        pass(GameEngine.MARCH_TICKS - 2);
+        assertEquals(Unit.Order.IDLE, rival.getOrder(), "between beats it waits");
+        assertEquals(new Position(5, 15), rival.getPosition());
+        pass(2);
+        assertEquals(Unit.Order.ATTACK_MOVE, rival.getOrder(), "on the beat it attack-moves");
+        pass(GameEngine.MARCH_TICKS * 2);
+        assertTrue(rival.getPosition().x() > 5, "toward the lord: " + rival.getPosition());
+        assertTrue(lord.isAlive());
+    }
+
+    /** Two of the goal at one distance: the lower id. A nearer one: that one. Each well outside its aggro. */
+    private void theNearestGoalDrawsThemAndATieGoesToTheLowestId() {
+        UnitType lord = UnitType.valueOf("PARTY_LORD");
+        Unit west = engine.spawn(lord, Unit.NEUTRAL, new Position(3, 15));
+        Unit east = engine.spawn(lord, Unit.NEUTRAL, new Position(27, 15));
+        Unit rival = engine.spawn(gnawer, Unit.rivalOwner(0), new Position(15, 15), Unit.Stance.RIVAL, "PARTY_LORD");
+        pass(80);
+        assertTrue(rival.getPosition().x() < 12, "a tie goes to the lower id, the west lord: " + rival.getPosition());
+        assertTrue(west.isAlive() && east.isAlive());
+
+        Unit near = engine.spawn(lord, Unit.NEUTRAL, new Position(27, 25));
+        Unit other = engine.spawn(gnawer, Unit.rivalOwner(1), new Position(22, 25), Unit.Stance.RIVAL, "PARTY_LORD");
+        pass(80);
+        assertTrue(other.getPosition().x() > 23, "the nearest of the goal draws it: " + other.getPosition());
+        assertTrue(near.isAlive());
+
+        // With no goal named, a rival roams as the wild do.
+        Unit aimless = engine.spawn(gnawer, Unit.rivalOwner(0), new Position(15, 5), Unit.Stance.RIVAL, null);
+        boolean moved = false;
+        for (int i = 0; i < 300 && !moved; i++) {
+            engine.tick();
+            moved = !aimless.getPosition().equals(new Position(15, 5));
+        }
+        assertTrue(moved, "a rival with no goal roams");
+    }
+
+    /** A foe in its aggro comes before the march, beat or no beat: the rival fights it at once, then marches on. */
+    private void aRivalStillFightsWhatIsInItsAggroFirst() {
+        UnitType lord = UnitType.valueOf("PARTY_LORD");
+        engine.spawn(lord, Unit.NEUTRAL, new Position(27, 15));
+        while (engine.getTick() % GameEngine.MARCH_TICKS != 1) engine.tick();
+        Unit rival = engine.spawn(knight, Unit.rivalOwner(0), new Position(5, 15), Unit.Stance.RIVAL, "PARTY_LORD");
+        Unit straw = engine.spawn(PREY, Unit.NEUTRAL, new Position(5, 17));  // behind it, in its aggro
+        pass(GameEngine.MARCH_TICKS - 4);
+        assertTrue(straw.getHp() < PREY.maxHp, "the foe in its aggro is fought before the next beat");
+        pass(100);
+        assertFalse(straw.isAlive(), "and slain");
+        pass(200);
+        assertTrue(rival.getPosition().x() > 20, "then it marches on: " + rival.getPosition());
+    }
+
     // #11
     @Test
     void alliesReplayFromASeedAndASave() {
         List<String> first = march(5, -1);
         assertEquals(first, march(5, -1), "two runs from one seed act alike");
         assertTrue(first.stream().anyMatch(l -> l.contains("joins")), "the waiting ally joins in the run: " + first);
-        assertEquals(first, march(5, 150), "saved mid-run and resumed, the allies act alike");
+        assertTrue(first.stream().anyMatch(l -> l.startsWith("200:") && l.contains("RIVAL")), "the rivals are in the run");
+        assertEquals(first, march(5, 150), "saved mid-run and resumed, the allies and rivals act alike");
     }
 
     // ------------------------------------------------------------------ helpers
 
     /**
-     * Allies of every stance among wandering wild creatures, the necromancer walking past the waiting one
-     * at tick 100; every tick, each ally's tile and every blow and cast, as lines. At {@code saveAt}
+     * Allies of every stance and two rival teams among wandering wild creatures, the necromancer walking past
+     * the waiting one at tick 100, and the rivals' goal arriving at 160, after the save; every tick, each
+     * ally's and rival's tile and every blow and cast, as lines. At {@code saveAt}
      * (-1 for never) the world goes through a save and plays on from what it reads back.
      */
     private List<String> march(long seed, int saveAt) {
@@ -534,12 +661,16 @@ class AlliesTest {
         int id = world.allocatePlayerId();
         world.submit(new Command.Join(id, "Vesper"));
         world.tick();
-        List<Integer> allies = new ArrayList<>();
-        allies.add(world.spawn(knight, Unit.ALLY, new Position(8, 2), Unit.Stance.FOLLOW, null).getId());
-        allies.add(world.spawn(knight, Unit.ALLY, new Position(20, 20), Unit.Stance.ROAM, null).getId());
-        allies.add(world.spawn(knight, Unit.ALLY, new Position(10, 12), Unit.Stance.WAIT, null).getId());
-        allies.add(world.spawn(seer, Unit.ALLY, new Position(6, 6), Unit.Stance.HOLD, null).getId());
+        List<Integer> watched = new ArrayList<>();
+        watched.add(world.spawn(knight, Unit.ALLY, new Position(8, 2), Unit.Stance.FOLLOW, null).getId());
+        watched.add(world.spawn(knight, Unit.ALLY, new Position(20, 20), Unit.Stance.ROAM, null).getId());
+        watched.add(world.spawn(knight, Unit.ALLY, new Position(10, 12), Unit.Stance.WAIT, null).getId());
+        watched.add(world.spawn(seer, Unit.ALLY, new Position(6, 6), Unit.Stance.HOLD, null).getId());
         for (int i = 0; i < 4; i++) world.spawn(gnawer, Unit.NEUTRAL, new Position(14 + 3 * i, 8 + 4 * i));
+        // Two rival teams, one marching on a goal that comes later (roaming till then), one with none.
+        watched.add(world.spawn(knight, Unit.rivalOwner(0), new Position(26, 3), Unit.Stance.RIVAL, "PARTY_LORD").getId());
+        watched.add(world.spawn(gnawer, Unit.rivalOwner(0), new Position(27, 4), Unit.Stance.RIVAL, "PARTY_LORD").getId());
+        watched.add(world.spawn(gnawer, Unit.rivalOwner(1), new Position(3, 26), Unit.Stance.RIVAL, null).getId());
         List<String> lines = new ArrayList<>();
         for (int t = 0; t < 400; t++) {
             if (t == saveAt) world = CreatureMindTest.throughASave(world, random);
@@ -547,8 +678,9 @@ class AlliesTest {
                 Unit necromancer = world.commanderOf(world.getPlayer(id));
                 world.submit(new Command.Move(id, List.of(necromancer.getId()), new Position(10, 14), false));
             }
+            if (t == 160) world.spawn(UnitType.valueOf("PARTY_LORD"), Unit.NEUTRAL, new Position(15, 25));
             world.tick();
-            for (int ally : allies) {
+            for (int ally : watched) {
                 Unit unit = world.getUnit(ally);
                 lines.add(t + ":" + ally + (unit == null ? ":gone" : ":" + unit.getPosition() + ":" + unit.getStance()));
             }

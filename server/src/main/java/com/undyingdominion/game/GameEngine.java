@@ -52,6 +52,9 @@ public class GameEngine {
 
     private final Queue<Command> inbox = new ConcurrentLinkedQueue<>();
     private final AtomicInteger nextPlayerId = new AtomicInteger(1);
+    /** How often an idle rival with nothing to fight re-aims at its goal (allies.md §3). */
+    static final int MARCH_TICKS = 20;
+
     private int nextUnitId = 1;
     private int nextCorpseId = 1;
     private int nextTrapId = 1;
@@ -1182,14 +1185,16 @@ public class GameEngine {
         if (duty != null && guardTick(unit, duty)) return;
 
         switch (unit.getOrder()) {
-            // Idle, four ways (allies.md §6): a player's unit guards, an ally follows its stance, and a
-            // rival team's unit and the wild roam. A rival has no march yet, so it roams as one with no goal.
+            // Idle, four ways (allies.md §6): a player's unit guards, an ally follows its stance, a rival
+            // team's unit marches on its goal, and the wild roam.
             case IDLE -> {
                 int owner = unit.getOwnerId();
                 if (owner > 0) {
                     guard(unit, target);
                 } else if (owner == Unit.ALLY) {
                     allies.act(unit);
+                } else if (owner <= Unit.rivalOwner(0)) {
+                    march(unit, target);
                 } else {
                     roam(unit, target);
                 }
@@ -1250,6 +1255,35 @@ public class GameEngine {
         } else {
             wander(unit);
         }
+    }
+
+    /**
+     * A rival team's idle tick (allies.md §3 "Rival teams"): it fights what is in its aggro, as the wild do;
+     * with nothing there, every {@link #MARCH_TICKS} ticks it attack-moves to the tile of the nearest living
+     * unit of its goal type, so it cuts through whatever it meets on the way. With no goal named, or none in
+     * the world yet, it roams. Read from the tick and the world alone, so a save replays it alike.
+     */
+    private void march(Unit unit, Unit target) {
+        if (target == null) target = acquire(unit);
+        if (target != null) {
+            engage(unit, target, unit.getType().chasesWhenIdle);
+            return;
+        }
+        Unit goal = unit.getGoal() == null ? null : nearestOfType(unit, unit.getGoal());
+        if (goal == null) {
+            wander(unit);
+        } else if (tick % MARCH_TICKS == 0) {
+            unit.orderMove(goal.getPosition(), true);
+        }
+    }
+
+    /** The living unit of type {@code typeName} nearest to {@code unit}, ties to the lowest id; null when none lives. */
+    private Unit nearestOfType(Unit unit, String typeName) {
+        Position from = unit.getPosition();
+        return units.values().stream()
+                .filter(u -> u != unit && u.isAlive() && u.getType().name().equals(typeName))
+                .min(Comparator.<Unit>comparingInt(u -> u.getPosition().distanceTo(from)).thenComparingInt(Unit::getId))
+                .orElse(null);
     }
 
     // ------------------------------------------------------------------ bodyguards (docs/design/bodyguards.md)

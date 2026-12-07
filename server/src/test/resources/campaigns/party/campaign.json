@@ -10,7 +10,13 @@
                         "effects": [{"kind": "heal", "amount": 30}]}
                      ]},
     "PARTY_GNAWER": {"label": "Gnawer", "level": 3, "hp": 60, "damage": 6, "aggro": 6, "vision": 7,
-                     "look": "BEAST"}
+                     "look": "BEAST"},
+    "PARTY_LANCE":  {"label": "Grey Lance", "level": 5, "hp": 220, "damage": 10, "aggro": 5, "vision": 7,
+                     "look": "HUMANOID"},
+    "PARTY_HOUND":  {"label": "Red Hound", "level": 5, "hp": 200, "damage": 9, "aggro": 5, "vision": 7,
+                     "look": "BEAST"},
+    "PARTY_LORD":   {"label": "Barrow Lord", "level": 9, "hp": 5000, "damage": 2, "aggro": 2, "vision": 4,
+                     "look": "HUMANOID", "boss": true, "stationary": true}
   },
   "chapters": [
     {
@@ -24,6 +30,21 @@
         {"unit": "PARTY_GNAWER", "at": [[9, 2], [9, 3]]}
       ],
       "victory": ["The field is clear."]
+    },
+    {
+      "id": "race", "title": "The Race", "source": "A test", "map": "maps/party.properties",
+      "start": {"area": [1, 1, 3, 3], "soul": 40},
+      "rivals": [{"label": "The Grey Lances", "goal": "PARTY_LORD"},
+                 {"label": "The Red Hounds", "goal": "PARTY_LORD"}],
+      "objective": {"kind": "KILL_BOSS", "unit": "PARTY_LORD", "text": "Take the Barrow Lord first"},
+      "spawns": [
+        {"unit": "PARTY_LANCE", "side": "RIVAL", "team": 0, "at": [[3, 16], [4, 17], [3, 18]]},
+        {"unit": "PARTY_HOUND", "side": "RIVAL", "team": 1, "at": [[26, 16], [25, 17], [26, 18]]}
+      ],
+      "triggers": [{"when": "AT_SECOND", "seconds": 10, "say": ["The lord wakes, and his gnawers with him."],
+                    "spawns": [{"unit": "PARTY_LORD", "at": [[16, 7]]},
+                               {"unit": "PARTY_GNAWER", "at": [[10, 11], [11, 10]]}]}],
+      "victory": ["The lord is taken."]
     }
   ]
 }

@@ -39,10 +39,15 @@ class ObjectivesTest {
         assertEquals(Spawn.Side.WILD, spawns.get(2).side(), "a spawn that says nothing is wild");
         assertEquals(null, spawns.get(2).stance());
 
-        // A rival spawn names its team; it is placed on that team's side, in the rival stance.
-        Campaign rivals = loadChanged(c -> c.getJSONArray("spawns").put(new JSONObject().put("unit", "PARTY_GNAWER")
-                .put("side", "RIVAL").put("team", 1).put("at", new JSONArray().put(new JSONArray().put(20).put(5)))));
+        // A rival spawn names its team; it is placed on that team's side, in the rival stance, marching on
+        // its team's goal. A rival with no goal named has none.
+        assertEquals(List.of(), Campaign.load(folder()).chapters().get(0).rivals(), "no rivals when unsaid");
+        Campaign rivals = loadChanged(c -> c.put("rivals", twoTeams()).getJSONArray("spawns").put(new JSONObject()
+                .put("unit", "PARTY_GNAWER").put("side", "RIVAL").put("team", 1)
+                .put("at", new JSONArray().put(new JSONArray().put(20).put(5)))));
         Chapter chapter = rivals.chapters().get(0);
+        assertEquals(List.of(new Campaign.Rival("The Grey Lances", "PARTY_LORD"), new Campaign.Rival("The Red Hounds", null)),
+                chapter.rivals());
         Spawn rival = chapter.spawns().get(3);
         assertEquals(Spawn.Side.RIVAL, rival.side());
         assertEquals(1, rival.team());
@@ -53,6 +58,25 @@ class ObjectivesTest {
         Unit placed = engine.getUnits().stream().filter(u -> u.getPosition().equals(new Position(20, 5))).findFirst().orElseThrow();
         assertEquals(Unit.rivalOwner(1), placed.getOwnerId());
         assertEquals(Unit.Stance.RIVAL, placed.getStance());
+        assertEquals(null, placed.getGoal(), "team 1 names no goal");
+        Campaign first = loadChanged(c -> c.put("rivals", twoTeams()).getJSONArray("spawns").put(new JSONObject()
+                .put("unit", "PARTY_GNAWER").put("side", "RIVAL").put("at", new JSONArray().put(new JSONArray().put(20).put(5)))));
+        engine = new GameEngine(first.loadMap(first.chapters().get(0)), GameRules.defaults().maxNeutrals(0), new Random(2));
+        new ChapterRun(first.chapters().get(0), engine, new Random(2));
+        placed = engine.getUnits().stream().filter(u -> u.getPosition().equals(new Position(20, 5))).findFirst().orElseThrow();
+        assertEquals(Unit.rivalOwner(0), placed.getOwnerId(), "team 0 when unsaid");
+        assertEquals("PARTY_LORD", placed.getGoal(), "team 0 marches on the lord");
+
+        // A rival's team must be one of the chapter's rivals: none past the end, none negative, none at all
+        // when the chapter has no rivals.
+        assertRefused("party: spawn 2: no rival team 2", c -> spawn(c.put("rivals", twoTeams()), 2).put("side", "RIVAL").put("team", 2));
+        assertRefused("party: spawn 2: no rival team -1", c -> spawn(c.put("rivals", twoTeams()), 2).put("side", "RIVAL").put("team", -1));
+        assertRefused("party: spawn 2: no rival team -2", c -> spawn(c.put("rivals", twoTeams()), 2).put("side", "RIVAL").put("team", -2));
+        assertRefused("party: spawn 2: no rival team 0", c -> spawn(c, 2).put("side", "RIVAL"));
+        assertRefused("party: trigger 0: spawn 0: no rival team 5", c -> c.put("rivals", twoTeams()).put("triggers", new JSONArray()
+                .put(new JSONObject().put("when", "AT_SECOND").put("seconds", 5).put("spawns", new JSONArray()
+                        .put(new JSONObject().put("unit", "PARTY_GNAWER").put("side", "RIVAL").put("team", 5)
+                                .put("at", new JSONArray().put(new JSONArray().put(9).put(9))))))));
 
         assertRefused("party: spawn 0: no side FRIEND", c -> spawn(c, 0).put("side", "FRIEND"));
         assertRefused("party: spawn 1: no stance GUARD", c -> spawn(c, 1).put("stance", "GUARD"));
@@ -70,6 +94,12 @@ class ObjectivesTest {
 
     static Path folder() throws URISyntaxException {
         return Path.of(ObjectivesTest.class.getResource("/campaigns/party/campaign.json").toURI()).getParent();
+    }
+
+    /** Two rival teams: the lances, who want the lord, and the hounds, who name no goal. */
+    private static JSONArray twoTeams() {
+        return new JSONArray().put(new JSONObject().put("label", "The Grey Lances").put("goal", "PARTY_LORD"))
+                .put(new JSONObject().put("label", "The Red Hounds"));
     }
 
     private static JSONObject spawn(JSONObject chapter, int index) {

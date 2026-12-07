@@ -320,13 +320,14 @@ public class ChapterRun {
 
     /**
      * Puts one of the spawn's units down on its side (allies.md §6): a wild creature, an ally with its
-     * stance, or a unit of rival team {@code team}.
+     * stance, or a unit of rival team {@code team}, marching on that team's goal.
      */
     private Unit place(Spawn spawn, UnitType type, Position position) {
         return switch (spawn.side()) {
             case WILD -> engine.spawn(type, Unit.NEUTRAL, position);
             case ALLY -> engine.spawn(type, Unit.ALLY, position, spawn.stance(), null);
-            case RIVAL -> engine.spawn(type, Unit.rivalOwner(spawn.team()), position, Unit.Stance.RIVAL, null);
+            case RIVAL -> engine.spawn(type, Unit.rivalOwner(spawn.team()), position, Unit.Stance.RIVAL,
+                    chapter.rivals().get(spawn.team()).goal());
         };
     }
 
